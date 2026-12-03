@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useOnboarding, ONBOARDING_STEPS, ROLE_TYPES, OPPORTUNITY_TYPES } from '../context/OnboardingContext';
 import { useTheme } from '../context/ThemeContext';
+import posthog, { isPostHogConfigured } from '../posthog';
 import {
   Rocket,
   User,
@@ -67,12 +68,18 @@ export default function OnboardingWizard() {
   const handleSkip = useCallback(async () => {
     setCompleted(true);
     await saveProfile({ completed: true });
+    if (isPostHogConfigured) {
+      posthog.capture('onboarding_skipped', { step });
+    }
     navigate('/');
-  }, [setCompleted, saveProfile, navigate]);
+  }, [setCompleted, saveProfile, navigate, step]);
 
   const handleFinish = useCallback(async () => {
     setCompleted(true);
     await saveProfile({ completed: true });
+    if (isPostHogConfigured) {
+      posthog.capture('onboarding_completed');
+    }
     navigate('/');
   }, [setCompleted, saveProfile, navigate]);
 

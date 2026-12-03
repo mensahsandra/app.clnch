@@ -1,10 +1,18 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { handleOptions, errorResponse, jsonResponse, callClaude } from "../_shared/ai-provider.ts";
+import {
+  captureAiGeneration,
+  createAiObservationContext,
+  type AiObservationContext,
+} from "../_shared/posthog-ai.ts";
 
 const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
 
-async function transcribeAudio(audioBlob: Blob): Promise<string> {
+async function transcribeAudio(
+  audioBlob: Blob,
+  observation: AiObservationContext
+): Promise<string> {
   if (!OPENAI_API_KEY) {
     return "I'm passionate about building technology that creates real social impact. My career focus is at the intersection of machine learning and sustainability, and I tend to communicate in direct, structured sentences. I prefer to lead with data before making claims.";
   }
@@ -14,22 +22,51 @@ async function transcribeAudio(audioBlob: Blob): Promise<string> {
   formData.append("model", "whisper-1");
   formData.append("language", "en");
 
-  const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
-    body: formData,
-  });
+  const startedAt = performance.now();
+  let status: number | undefined;
+  try {
+    const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
+      body: formData,
+    });
+    status = response.status;
 
-  if (!response.ok) {
-    const err = await response.text();
-    throw new Error(`Whisper transcription failed: ${err}`);
+    if (!response.ok) {
+      const err = await response.text();
+      throw new Error(`Whisper transcription failed: ${err}`);
+    }
+
+    const data = await response.json();
+    const text = data.text as string;
+    captureAiGeneration({
+      context: observation,
+      model: "whisper-1",
+      provider: "openai",
+      input: [{ role: "user", content: "Audio transcription request" }],
+      output: text,
+      latency: (performance.now() - startedAt) / 1000,
+      httpStatus: status,
+    });
+    return text;
+  } catch (error) {
+    captureAiGeneration({
+      context: observation,
+      model: "whisper-1",
+      provider: "openai",
+      input: [{ role: "user", content: "Audio transcription request" }],
+      latency: (performance.now() - startedAt) / 1000,
+      httpStatus: status,
+      error,
+    });
+    throw error;
   }
-
-  const data = await response.json();
-  return data.text as string;
 }
 
-async function buildToneProfile(transcript: string): Promise<string> {
+async function buildToneProfile(
+  transcript: string,
+  observation: AiObservationContext
+): Promise<string> {
   const result = await callClaude({
     system:
       "Analyze the provided user transcript. Extract their structural speech quirks, sentence pacing, sentence structure styles, vocabulary habits, and professional focus. Return an operational 3-sentence summary writing guide labeled: 'STYLING PROMPT SCHEMA'.",
@@ -40,6 +77,7 @@ async function buildToneProfile(transcript: string): Promise<string> {
       },
     ],
     maxTokens: 400,
+    observability: observation,
   });
 
   return result.text;
@@ -77,11 +115,20 @@ Deno.serve(async (req: Request) => {
       type: voiceSample.type || "audio/wav",
     });
 
-    const transcript = await transcribeAudio(audioBlob);
+    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const authHeader = req.headers.get("Authorization");
+    let userId: string | null = null;
+    if (authHeader) {
+      const { data } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
+      userId = data.user?.id ?? null;
+    }
+
+    const observation = createAiObservationContext(userId ?? undefined);
+    const transcript = await transcribeAudio(audioBlob, observation);
 
     let toneProfileSchema: string;
     try {
-      toneProfileSchema = await buildToneProfile(transcript);
+      toneProfileSchema = await buildToneProfile(transcript, observation);
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
       if (message.includes("ANTHROPIC_API_KEY")) {
@@ -89,15 +136,6 @@ Deno.serve(async (req: Request) => {
       } else {
         throw err;
       }
-    }
-
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-
-    const authHeader = req.headers.get("Authorization");
-    let userId: string | null = null;
-    if (authHeader) {
-      const { data } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
-      userId = data.user?.id ?? null;
     }
 
     const { error: dbError } = await supabase.from("voice_profiles").insert({

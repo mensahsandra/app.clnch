@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react';
 import FastCaptureModal, { type CaptureData } from './FastCaptureModal';
 import { useFastCapture } from '../context/FastCaptureContext';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
+import posthog, { isPostHogConfigured } from '../posthog';
 
 export default function FastCaptureFAB() {
   const [modalOpen, setModalOpen] = useState(false);
@@ -25,6 +26,13 @@ export default function FastCaptureFAB() {
       const messageContent = parts.join('\n\n') || 'Captured new content into this conversation.';
 
       await appendSessionMessage(data.targetSessionId, 'user', messageContent);
+      if (isPostHogConfigured) {
+        posthog.capture('capture_saved', {
+          destination: 'existing_chat',
+          has_link: Boolean(data.link),
+          attachment_count: data.screenshots?.length ?? 0,
+        });
+      }
       navigate(`/chat/${data.targetSessionId}`);
       return;
     }
@@ -40,6 +48,13 @@ export default function FastCaptureFAB() {
         categoryHints: data.categoryHints,
         screenshots: data.screenshots,
       });
+      if (isPostHogConfigured) {
+        posthog.capture('capture_saved', {
+          destination: 'new_chat',
+          has_link: true,
+          attachment_count: data.screenshots?.length ?? 0,
+        });
+      }
       return;
     }
 
@@ -72,6 +87,13 @@ export default function FastCaptureFAB() {
     const messageContent = parts.join('\n\n') || 'Captured item into CLNCH workspace.';
 
     await appendSessionMessage(session.id, 'user', messageContent);
+    if (isPostHogConfigured) {
+      posthog.capture('capture_saved', {
+        destination: 'new_chat',
+        has_link: Boolean(data.link),
+        attachment_count: data.screenshots?.length ?? 0,
+      });
+    }
     navigate(`/chat/${session.id}`);
   };
 

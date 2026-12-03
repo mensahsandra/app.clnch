@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { handleOptions, errorResponse, jsonResponse, callClaude } from "../_shared/ai-provider.ts";
+import { createAiObservationContext } from "../_shared/posthog-ai.ts";
 
 interface RefinementRequest {
   opportunityUrl?: string;
@@ -89,6 +90,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           },
         ],
         maxTokens: 800,
+        observability: createAiObservationContext(userId ?? undefined),
       });
       refinedAnswer = result.text || buildLocalRefinement(fieldLabel, rawText);
     } catch (err) {

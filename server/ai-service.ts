@@ -10,6 +10,11 @@ import {
   type ConversationMessage,
   type AssessmentResult,
 } from './context-builder.ts';
+import {
+  captureAiGeneration,
+  createAiObservationContext,
+  type AiObservationContext,
+} from './posthog-ai.ts';
 
 export interface StructuredExtraction {
   title: string;
@@ -76,7 +81,11 @@ const CANDIDATE_MODELS = [
   'gemini-3.1-flash-lite',
 ];
 
-async function generateWithFallback(contents: string | any[], isJson = false): Promise<string | null> {
+async function generateWithFallback(
+  contents: string | any[],
+  isJson = false,
+  observation = createAiObservationContext()
+): Promise<string | null> {
   const ai = getAiClient();
   if (!ai) {
     return null;
@@ -85,6 +94,7 @@ async function generateWithFallback(contents: string | any[], isJson = false): P
 
   for (const model of CANDIDATE_MODELS) {
     for (let attempt = 1; attempt <= 2; attempt++) {
+      const startedAt = performance.now();
       try {
         const response = await ai.models.generateContent({
           model,
@@ -96,8 +106,24 @@ async function generateWithFallback(contents: string | any[], isJson = false): P
         });
 
         const text = response.text?.trim();
+        captureAiGeneration({
+          context: observation,
+          model,
+          input: contents,
+          output: text,
+          inputTokens: response.usageMetadata?.promptTokenCount,
+          outputTokens: response.usageMetadata?.candidatesTokenCount,
+          latency: (performance.now() - startedAt) / 1000,
+        });
         if (text) return text;
       } catch (err: unknown) {
+        captureAiGeneration({
+          context: observation,
+          model,
+          input: contents,
+          latency: (performance.now() - startedAt) / 1000,
+          error: err,
+        });
         lastError = err;
         const status = (err as { status?: number })?.status;
         const errStr = String(err);
@@ -271,7 +297,8 @@ export async function extractOpportunityFromContent(
   url: string,
   markdown: string,
   metadata: { title?: string; description?: string; ogSiteName?: string },
-  contextHints?: { description?: string; categoryHints?: string[] }
+  contextHints?: { description?: string; categoryHints?: string[] },
+  observation?: AiObservationContext
 ): Promise<StructuredExtraction> {
   const apiKey = getGeminiApiKey();
 
@@ -304,7 +331,7 @@ ${hintText ? `\nUser Context:\n${hintText}` : ''}
 ${markdown.slice(0, 24000)}
 `;
 
-      const rawJson = await generateWithFallback(prompt, true);
+      const rawJson = await generateWithFallback(prompt, true, observation);
       if (rawJson) {
         const jsonMatch = rawJson.match(/\{[\s\S]*\}/);
         const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : JSON.parse(rawJson);
@@ -350,7 +377,8 @@ export async function chatWithOpportunityCoach(
   userProfile?: UserProfileContext,
   voiceProfile?: VoiceProfileContext,
   assessment?: AssessmentResult,
-  attachments?: Array<{ name?: string; type?: string; dataUrl?: string }>
+  attachments?: Array<{ name?: string; type?: string; dataUrl?: string }>,
+  observation?: AiObservationContext
 ): Promise<{ reply: string; source: string }> {
   const systemPrompt = buildAssistantSystemPrompt({
     opportunity,
@@ -397,7 +425,7 @@ Assistant:`;
     }
   }
 
-  const reply = await generateWithFallback(requestContents, false);
+  const reply = await generateWithFallback(requestContents, false, observation);
   if (!reply) {
     const oppTitle = opportunity.title || 'this opportunity';
     const org = opportunity.org ? ` by ${opportunity.org}` : '';
@@ -416,14 +444,15 @@ Assistant:`;
 
 export async function assessOpportunityEligibility(
   opportunity: OpportunityContext,
-  userProfile?: UserProfileContext
+  userProfile?: UserProfileContext,
+  observation?: AiObservationContext
 ): Promise<{ assessment: AssessmentResult; source: string }> {
   const systemPrompt = buildAssessmentSystemPrompt({
     opportunity,
     userProfile,
   });
 
-  const rawJson = await generateWithFallback(systemPrompt, true);
+  const rawJson = await generateWithFallback(systemPrompt, true, observation);
 
   if (!rawJson) {
     const hasReqs = Array.isArray(opportunity.requirements) && opportunity.requirements.length > 0;
@@ -486,7 +515,8 @@ export async function prepareActionFromIntent(
   userGoal: string,
   userProfile?: UserProfileContext,
   voiceProfile?: VoiceProfileContext,
-  parameters?: Record<string, unknown>
+  parameters?: Record<string, unknown>,
+  observation?: AiObservationContext
 ): Promise<{ preparedAction: PreparedActionData; source: string }> {
   const prompt = buildActionPreparationPrompt({
     opportunity,
@@ -497,7 +527,7 @@ export async function prepareActionFromIntent(
     parameters,
   });
 
-  const rawJson = await generateWithFallback(prompt, true);
+  const rawJson = await generateWithFallback(prompt, true, observation);
 
   if (!rawJson) {
     return {

@@ -19,6 +19,8 @@ import {
   isGeminiAvailable,
 } from './server/ai-service.ts';
 import type { UserProfileContext, VoiceProfileContext } from './server/context-builder.ts';
+import { createAiObservationContext } from './server/posthog-ai.ts';
+import { emitPostHogLog, shutdownPostHogLogs } from './server/posthog-logs.ts';
 import { ClnchAgent } from './server/agent/agent.ts';
 import { ToolRegistry } from './server/agent/registry.ts';
 import { registerAllClnchTools } from './server/agent/tools/index.ts';
@@ -61,7 +63,7 @@ const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabase
 
 async function resolveUserProfile(
   authHeader?: string
-): Promise<{ userProfile?: UserProfileContext; voiceProfile?: VoiceProfileContext }> {
+): Promise<{ userId?: string; userProfile?: UserProfileContext; voiceProfile?: VoiceProfileContext }> {
   if (!supabase || !authHeader || !authHeader.startsWith('Bearer ')) {
     return {};
   }
@@ -106,7 +108,7 @@ async function resolveUserProfile(
       ? { toneSchema: voice.tone_schema }
       : undefined;
 
-    return { userProfile, voiceProfile };
+    return { userId, userProfile, voiceProfile };
   } catch (err) {
     console.warn('[CLNCH Server] Profile resolution error:', err);
     return {};
@@ -142,6 +144,7 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
   }
 
   try {
+    const { userId } = await resolveUserProfile(req.headers.authorization);
     console.log(`[CLNCH Pipeline] Step 1: Retrieving web content with Firecrawl for ${parsedUrl.href}...`);
     const scraped = await scrapeUrl(parsedUrl.href);
 
@@ -150,12 +153,23 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
       parsedUrl.href,
       scraped.markdown,
       scraped.metadata,
-      contextHints
+      contextHints,
+      createAiObservationContext(userId)
     );
 
     console.log(`[CLNCH Pipeline] Success: Extracted "${structured.title}" (${structured.category})`);
+    emitPostHogLog('INFO', 'opportunity_extraction_completed', {
+      route: '/api/extract',
+      outcome: 'success',
+      provider: 'firecrawl_gemini',
+    });
     res.json(structured);
   } catch (err: unknown) {
+    emitPostHogLog('ERROR', 'opportunity_extraction_completed', {
+      route: '/api/extract',
+      outcome: 'failed',
+      provider: 'firecrawl_gemini',
+    });
     console.error('[CLNCH Pipeline] Extraction failed:', err);
     const message = err instanceof Error ? err.message : String(err);
     res.status(500).json({ error: message });
@@ -178,7 +192,7 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const { userId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
 
     const result = await chatWithOpportunityCoach(
       message,
@@ -187,7 +201,9 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
       pageContent,
       userProfile,
       voiceProfile,
-      assessment
+      assessment,
+      undefined,
+      createAiObservationContext(userId)
     );
 
     res.json(result);
@@ -209,9 +225,13 @@ app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile } = await resolveUserProfile(authHeader);
+    const { userId, userProfile } = await resolveUserProfile(authHeader);
 
-    const result = await assessOpportunityEligibility(opportunity, userProfile);
+    const result = await assessOpportunityEligibility(
+      opportunity,
+      userProfile,
+      createAiObservationContext(userId)
+    );
     res.json(result);
   } catch (err: unknown) {
     console.error('[CLNCH Assess] Assessment failed:', err);
@@ -236,7 +256,7 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const { userId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
 
     const result = await prepareActionFromIntent(
       opportunity,
@@ -244,7 +264,8 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
       userGoal || `Prepare ${actionType}`,
       userProfile,
       voiceProfile,
-      parameters
+      parameters,
+      createAiObservationContext(userId)
     );
 
     res.json(result);
@@ -267,9 +288,10 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const { userId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
 
     const effectiveOpportunity = context?.opportunity || {};
+    const observation = createAiObservationContext(userId);
 
     if (intent.kind === 'understand') {
       const urlToScrape = input?.content || context?.sourceUrl;
@@ -282,7 +304,8 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
         urlToScrape,
         scraped.markdown,
         scraped.metadata,
-        context?.activeTask?.notes ? { description: context.activeTask.notes } : undefined
+        context?.activeTask?.notes ? { description: context.activeTask.notes } : undefined,
+        observation
       );
       res.json({
         intent,
@@ -293,7 +316,7 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
     }
 
     if (intent.kind === 'assess_fit') {
-      const result = await assessOpportunityEligibility(effectiveOpportunity, userProfile);
+      const result = await assessOpportunityEligibility(effectiveOpportunity, userProfile, observation);
       res.json({
         intent,
         assessment: result.assessment,
@@ -311,7 +334,9 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
         context?.pageContent,
         userProfile,
         voiceProfile,
-        context?.assessment
+        context?.assessment,
+        undefined,
+        observation
       );
       res.json({
         intent,
@@ -330,7 +355,8 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
         userGoal,
         userProfile,
         voiceProfile,
-        intent.parameters
+        intent.parameters,
+        observation
       );
       res.json({
         intent,
@@ -543,8 +569,27 @@ async function start() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`CLNCH full-stack server running on http://0.0.0.0:${PORT}`);
+    emitPostHogLog('INFO', 'server_started', {
+      port: PORT,
+      runtime: 'express',
+    });
   });
 }
+
+let isShuttingDown = false;
+
+function flushPostHogLogsOnShutdown(): void {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+
+  void Promise.race([
+    shutdownPostHogLogs(),
+    new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+  ]).finally(() => process.exit(0));
+}
+
+process.once('SIGINT', flushPostHogLogsOnShutdown);
+process.once('SIGTERM', flushPostHogLogsOnShutdown);
 
 start().catch((err) => {
   console.error('Failed to start CLNCH server:', err);
