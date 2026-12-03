@@ -93,7 +93,7 @@ function resolveDocumentTitle(pathname: string, isAuthenticated: boolean): strin
   if (!isAuthenticated) {
     if (pathname === '/login') return 'Login | Clnch.tech';
     if (pathname === '/register') return 'Sign Up | Clnch.tech';
-    return 'Clnch.tech';
+    return 'WebApp | Clnch.tech';
   }
   if (pathname.startsWith('/chat/')) return 'Chat | Clnch.tech';
   return ROUTE_TITLES[pathname] ?? 'Home | Clnch.tech';
