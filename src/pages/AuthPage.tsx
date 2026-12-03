@@ -152,8 +152,12 @@ function KikaiTranslation({ side = 'left' }: { side?: 'left' | 'right' }) {
   );
 }
 
-export default function AuthPage() {
-  const [mode, setMode] = useState<'signup' | 'login'>('signup');
+interface AuthPageProps {
+  initialMode?: 'signup' | 'login';
+}
+
+export default function AuthPage({ initialMode }: AuthPageProps) {
+  const [mode, setMode] = useState<'signup' | 'login'>(initialMode ?? 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -173,8 +177,24 @@ export default function AuthPage() {
     textX: number; textBaseline: number;
     fontSize: number; letterSpacing: number;
   } | null>(null);
-  const { signIn, signUp, user, loading } = useAuth();
+  const { signIn, signUp } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (initialMode) {
+      setMode(initialMode);
+      setError('');
+    }
+  }, [initialMode]);
+
+  const switchMode = useCallback(
+    (nextMode: 'login' | 'signup') => {
+      setMode(nextMode);
+      setError('');
+      navigate(nextMode === 'login' ? '/login' : '/register');
+    },
+    [navigate]
+  );
 
   useLayoutEffect(() => {
     const compute = () => {
@@ -229,7 +249,7 @@ export default function AuthPage() {
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: window.location.origin + '/auth' },
+        options: { redirectTo: window.location.origin + '/' },
       });
       if (error) { setError(error.message); setSubmitting(false); }
     } catch {
@@ -408,6 +428,40 @@ export default function AuthPage() {
                         </p>
                       </div>
 
+                      {/* Login / Sign up selector */}
+                      <div
+                        className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/8 border border-white/10"
+                        role="tablist"
+                        aria-label="Choose login or sign up"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={mode === 'login'}
+                          onClick={() => switchMode('login')}
+                          className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                            mode === 'login'
+                              ? 'bg-[#E06D14] text-white shadow-sm'
+                              : 'text-white/70 hover:text-white hover:bg-white/6'
+                          }`}
+                        >
+                          Log in
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={mode === 'signup'}
+                          onClick={() => switchMode('signup')}
+                          className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                            mode === 'signup'
+                              ? 'bg-[#E06D14] text-white shadow-sm'
+                              : 'text-white/70 hover:text-white hover:bg-white/6'
+                          }`}
+                        >
+                          Sign up
+                        </button>
+                      </div>
+
                       {/* Google button */}
                       <button
                         type="button"
@@ -476,11 +530,11 @@ export default function AuthPage() {
                         <p className="text-center text-xs text-white/50">
                           {mode === 'signup' ? (
                             <>Already have an account?{' '}
-                              <button type="button" onClick={() => { setMode('login'); setError(''); }} className="text-[#E06D14] hover:underline cursor-pointer font-medium">Sign in</button>
+                              <button type="button" onClick={() => switchMode('login')} className="text-[#E06D14] hover:underline cursor-pointer font-medium">Sign in</button>
                             </>
                           ) : (
                             <>Don&apos;t have an account?{' '}
-                              <button type="button" onClick={() => { setMode('signup'); setError(''); }} className="text-[#E06D14] hover:underline cursor-pointer font-medium">Create account</button>
+                              <button type="button" onClick={() => switchMode('signup')} className="text-[#E06D14] hover:underline cursor-pointer font-medium">Create account</button>
                             </>
                           )}
                         </p>

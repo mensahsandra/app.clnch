@@ -86,11 +86,15 @@ const ROUTE_TITLES: Record<string, string> = {
   '/extensions': 'Extensions | Clnch.tech',
   '/docs': 'Help & Docs | Clnch.tech',
   '/settings': 'Settings | Clnch.tech',
-  '/auth': 'Sign In | Clnch.tech',
   '/onboarding': 'Onboarding | Clnch.tech',
 };
 
-function resolveDocumentTitle(pathname: string): string {
+function resolveDocumentTitle(pathname: string, isAuthenticated: boolean): string {
+  if (!isAuthenticated) {
+    if (pathname === '/login') return 'Login | Clnch.tech';
+    if (pathname === '/register') return 'Sign Up | Clnch.tech';
+    return 'Clnch.tech';
+  }
   if (pathname.startsWith('/chat/')) return 'Chat | Clnch.tech';
   return ROUTE_TITLES[pathname] ?? 'Home | Clnch.tech';
 }
@@ -101,7 +105,7 @@ function AppRoutes() {
   const location = useLocation();
 
   useEffect(() => {
-    const title = resolveDocumentTitle(location.pathname);
+    const title = resolveDocumentTitle(location.pathname, Boolean(user));
     document.title = title;
 
     const canonicalUrl = `https://app.clnch.tech${location.pathname === '/' ? '/' : location.pathname}`;
@@ -110,7 +114,7 @@ function AppRoutes() {
 
     const ogUrlEl = document.querySelector('meta[property="og:url"]');
     if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalUrl);
-  }, [location.pathname]);
+  }, [location.pathname, user]);
 
   if (loading) {
     return (
@@ -124,10 +128,22 @@ function AppRoutes() {
     <>
       <Routes>
         <Route
-          path="/auth"
+          path="/"
           element={
             !user ? (
               <AuthPage />
+            ) : !completed ? (
+              <Navigate to="/onboarding" replace />
+            ) : (
+              <Layout />
+            )
+          }
+        />
+        <Route
+          path="/login"
+          element={
+            !user ? (
+              <AuthPage initialMode="login" />
             ) : !completed ? (
               <Navigate to="/onboarding" replace />
             ) : (
@@ -136,10 +152,31 @@ function AppRoutes() {
           }
         />
         <Route
+          path="/register"
+          element={
+            !user ? (
+              <AuthPage initialMode="signup" />
+            ) : !completed ? (
+              <Navigate to="/onboarding" replace />
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
+        <Route
+          path="/auth"
+          element={
+            <Navigate
+              to={user ? (completed ? '/' : '/onboarding') : '/login'}
+              replace
+            />
+          }
+        />
+        <Route
           path="/onboarding"
           element={
             !user ? (
-              <Navigate to="/auth" replace />
+              <Navigate to="/login" replace />
             ) : completed ? (
               <Navigate to="/" replace />
             ) : (
@@ -151,7 +188,7 @@ function AppRoutes() {
           path="/*"
           element={
             !user ? (
-              <Navigate to="/auth" replace />
+              <Navigate to="/login" replace />
             ) : !completed ? (
               <Navigate to="/onboarding" replace />
             ) : (
