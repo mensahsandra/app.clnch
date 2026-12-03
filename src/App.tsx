@@ -1,0 +1,155 @@
+import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { OnboardingProvider, useOnboarding } from './context/OnboardingContext';
+import NavSidebar from './components/NavSidebar';
+import FastCaptureFAB from './components/FastCaptureFAB';
+import AMAPage from './pages/AMAPage';
+import FoundPage from './pages/FoundPage';
+import ChatPage from './pages/ChatPage';
+import ChatsPage from './pages/ChatsPage';
+import DiscoverPage from './pages/DiscoverPage';
+import TrackingPage from './pages/TrackingPage';
+import SettingsPage from './pages/SettingsPage';
+import DocsPage from './pages/DocsPage';
+import WorkflowsPage from './pages/WorkflowsPage';
+import ExtensionsPage from './pages/ExtensionsPage';
+import WrapPage from './pages/WrapPage';
+import CapturesPage from './pages/CapturesPage';
+import AuthPage from './pages/AuthPage';
+import OnboardingWizard from './pages/OnboardingWizard';
+import SpotlightTour from './components/SpotlightTour';
+import { SidebarProvider, useSidebar } from './context/SidebarContext';
+import { OpportunitiesProvider } from './context/OpportunitiesContext';
+import { FastCaptureProvider } from './context/FastCaptureContext';
+import { MonitoringProvider } from './context/MonitoringContext';
+import { WorkspaceProvider } from './context/WorkspaceContext';
+import { ThemeProvider } from './context/ThemeContext';
+import { MemoryProvider } from './context/MemoryContext';
+
+function Layout() {
+  const location = useLocation();
+  const { layoutMarginLeft } = useSidebar();
+  const isDirectChatPage = location.pathname.startsWith('/chat/');
+
+  return (
+    <div className="flex h-[100dvh] bg-cream overflow-hidden">
+      <NavSidebar />
+      <div
+        className="flex-1 min-w-0 flex flex-col overflow-hidden transition-[margin] duration-200"
+        style={{ marginLeft: layoutMarginLeft }}
+      >
+        {isDirectChatPage ? (
+          <Routes>
+            <Route path="/chat/:id" element={<ChatPage />} />
+          </Routes>
+        ) : (
+          <Routes>
+            <Route path="/" element={<AMAPage />} />
+            <Route path="/discover" element={<DiscoverPage />} />
+            <Route path="/tracking" element={<TrackingPage />} />
+            <Route path="/found" element={<FoundPage />} />
+            <Route path="/opportunities" element={<FoundPage />} />
+            <Route path="/chats" element={<ChatsPage />} />
+            <Route path="/captures" element={<CapturesPage />} />
+            <Route path="/memory" element={<Navigate to="/settings?tab=memory" replace />} />
+            <Route path="/memory-map" element={<Navigate to="/settings?tab=memory-map" replace />} />
+            <Route path="/wiki" element={<Navigate to="/settings?tab=wiki" replace />} />
+            <Route path="/reminders" element={<Navigate to="/settings?tab=reminders" replace />} />
+            <Route path="/about-you" element={<Navigate to="/settings?tab=about-you" replace />} />
+            <Route path="/imports" element={<Navigate to="/settings?tab=imports" replace />} />
+            <Route path="/workflows" element={<WorkflowsPage />} />
+            <Route path="/wrap" element={<WrapPage />} />
+            <Route path="/recap" element={<WrapPage />} />
+            <Route path="/extensions" element={<ExtensionsPage />} />
+            <Route path="/docs" element={<DocsPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Routes>
+        )}
+      </div>
+      <FastCaptureFAB />
+    </div>
+  );
+}
+
+function AppRoutes() {
+  const { user, loading } = useAuth();
+  const { completed } = useOnboarding();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-cream flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-burnt-orange border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Routes>
+        <Route
+          path="/auth"
+          element={
+            !user ? (
+              <AuthPage />
+            ) : !completed ? (
+              <Navigate to="/onboarding" replace />
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
+        <Route
+          path="/onboarding"
+          element={
+            !user ? (
+              <Navigate to="/auth" replace />
+            ) : completed ? (
+              <Navigate to="/" replace />
+            ) : (
+              <OnboardingWizard />
+            )
+          }
+        />
+        <Route
+          path="/*"
+          element={
+            !user ? (
+              <Navigate to="/auth" replace />
+            ) : !completed ? (
+              <Navigate to="/onboarding" replace />
+            ) : (
+              <Layout />
+            )
+          }
+        />
+      </Routes>
+      {user && completed && <SpotlightTour />}
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <BrowserRouter>
+        <AuthProvider>
+          <OnboardingProvider>
+            <MemoryProvider>
+              <SidebarProvider>
+                <OpportunitiesProvider>
+                  <MonitoringProvider>
+                    <FastCaptureProvider>
+                      <WorkspaceProvider>
+                        <AppRoutes />
+                      </WorkspaceProvider>
+                    </FastCaptureProvider>
+                  </MonitoringProvider>
+                </OpportunitiesProvider>
+              </SidebarProvider>
+            </MemoryProvider>
+          </OnboardingProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </ThemeProvider>
+  );
+}

@@ -1,0 +1,8 @@
+{
+  "name": "CLNCH app",
+  "description": "Opportunity discovery, intelligence, and management platform with fast capture, chat, and voice profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

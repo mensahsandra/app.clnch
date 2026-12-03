@@ -1,0 +1,257 @@
+import type {
+  AgentContext,
+  ContentUnderstanding,
+  CoreCapabilityName,
+  InquiryLifecycleStage,
+} from './types';
+
+export interface DecisionIntentClassification {
+  intent: 'inquiry' | 'research' | 'eligibility' | 'preparation' | 'status_update' | 'unclear';
+  confidence: number;
+  suggestedStage: InquiryLifecycleStage;
+}
+
+export interface NextCapabilityDecision {
+  capability: CoreCapabilityName | 'none';
+  parameters?: Record<string, unknown>;
+  reason: string;
+}
+
+export interface HumanReviewDecision {
+  requiresReview: boolean;
+  actionTitle?: string;
+  consequence?: string;
+  targetPayload?: Record<string, unknown>;
+}
+
+/**
+ * Architectural boundary interface for decision intelligence.
+ * In Step 3, the real TypeSafe / Jev decision engine implements this interface.
+ * In Step 4, content classification and understanding are added to the decision boundary.
+ */
+export interface DecisionPolicyBoundary {
+  readonly providerName: string;
+  readonly isConfigured: boolean;
+
+  classifyIntent(inquiry: string, context: AgentContext): Promise<DecisionIntentClassification>;
+  selectNextCapability(inquiry: string, context: AgentContext): Promise<NextCapabilityDecision>;
+  evaluateHumanReviewRequirement(actionType: string, payload: Record<string, unknown>): Promise<HumanReviewDecision>;
+  classifyContent?(content: { title?: string; text: string; url?: string; siteName?: string }): Promise<ContentUnderstanding>;
+}
+
+/**
+ * Default standard decision policy used when external decision engine (Jev) is not attached.
+ * Operates purely on explicit deterministic rules without calling external APIs.
+ */
+export class DeterministicRuleDecisionPolicy implements DecisionPolicyBoundary {
+  public readonly providerName = 'clnch-deterministic-baseline';
+  public readonly isConfigured = true;
+
+  public async classifyIntent(
+    inquiry: string,
+    _context: AgentContext
+  ): Promise<DecisionIntentClassification> {
+    const text = inquiry.toLowerCase();
+    if (text.includes('fit') || text.includes('eligible') || text.includes('qualif')) {
+      return { intent: 'eligibility', confidence: 0.9, suggestedStage: 'assess' };
+    }
+    if (text.includes('apply') || text.includes('draft') || text.includes('essay') || text.includes('submit')) {
+      return { intent: 'preparation', confidence: 0.9, suggestedStage: 'prepare' };
+    }
+    if (text.startsWith('http://') || text.startsWith('https://')) {
+      return { intent: 'research', confidence: 0.95, suggestedStage: 'understand' };
+    }
+    return { intent: 'inquiry', confidence: 0.7, suggestedStage: 'inquiry' };
+  }
+
+  public async selectNextCapability(
+    inquiry: string,
+    context: AgentContext
+  ): Promise<NextCapabilityDecision> {
+    const text = inquiry.toLowerCase();
+    if (text.startsWith('http://') || text.startsWith('https://') || !context.opportunity?.title) {
+      return { capability: 'retrieve_web', reason: 'Opportunity needs retrieval or update' };
+    }
+    if (text.includes('fit') || text.includes('assess')) {
+      return { capability: 'assess_fit', reason: 'User requested fit assessment' };
+    }
+    if (text.includes('draft') || text.includes('prepare') || text.includes('save')) {
+      return { capability: 'prepare_action', reason: 'User requested consequential action preparation' };
+    }
+    return { capability: 'get_context', reason: 'Gather contextual intelligence' };
+  }
+
+  public async evaluateHumanReviewRequirement(
+    actionType: string,
+    payload: Record<string, unknown>
+  ): Promise<HumanReviewDecision> {
+    // Under CLNCH core principle: All state mutations, status changes, and application drafts require human decision.
+    const isMutation = ['status_change', 'application_step', 'draft_answer', 'checklist_item'].includes(actionType);
+    return {
+      requiresReview: isMutation,
+      actionTitle: `Approve ${actionType.replace('_', ' ')}`,
+      consequence: isMutation
+        ? 'Executing this will record or mutate opportunity application state in your workspace.'
+        : 'Read-only action. No mutation.',
+      targetPayload: payload,
+    };
+  }
+
+  public async classifyContent(content: {
+    title?: string;
+    text: string;
+    url?: string;
+    siteName?: string;
+  }): Promise<ContentUnderstanding> {
+    const text = (content.text || '').toLowerCase();
+    const title = (content.title || '').toLowerCase();
+    const url = (content.url || '').toLowerCase();
+
+    // 1. Portfolio / Works detection
+    if (
+      url.includes('works') ||
+      url.includes('portfolio') ||
+      title.includes('portfolio') ||
+      text.includes('selected works') ||
+      text.includes('case studies') ||
+      text.includes('my projects') ||
+      (text.includes('art director') && text.includes('design'))
+    ) {
+      return {
+        category: 'portfolio',
+        isOpportunity: false,
+        title: content.title || 'Work & Portfolio Showcase',
+        summary: 'A creative or technical portfolio showcasing projects, selected works, and case studies.',
+        sourceUrl: content.url,
+        confidence: 0.92,
+      };
+    }
+
+    // 2. Research Paper detection
+    if (
+      text.includes('abstract') &&
+      (text.includes('arxiv') || text.includes('doi:') || text.includes('methodology') || text.includes('references'))
+    ) {
+      return {
+        category: 'research_paper',
+        isOpportunity: false,
+        title: content.title || 'Academic Research Paper',
+        summary: 'An academic research paper detailing experimental methodologies, findings, and analysis.',
+        sourceUrl: content.url,
+        confidence: 0.94,
+      };
+    }
+
+    // 3. Scholarship detection
+    if (text.includes('scholarship') || title.includes('scholarship') || text.includes('tuition assistance')) {
+      return {
+        category: 'scholarship',
+        isOpportunity: true,
+        title: content.title || 'Scholarship Opportunity',
+        summary: 'An academic scholarship or bursary offering financial assistance for studies.',
+        sourceUrl: content.url,
+        confidence: 0.95,
+      };
+    }
+
+    // 4. Job detection
+    if (
+      (text.includes('responsibilities') && text.includes('qualifications')) ||
+      text.includes('apply for this job') ||
+      title.includes('engineer') ||
+      title.includes('developer') ||
+      text.includes('compensation')
+    ) {
+      return {
+        category: 'job',
+        isOpportunity: true,
+        title: content.title || 'Job Listing',
+        summary: 'A career opening with specified role requirements, responsibilities, and qualifications.',
+        sourceUrl: content.url,
+        confidence: 0.92,
+      };
+    }
+
+    // 5. Grant detection
+    if (text.includes('grant') || text.includes('non-dilutive funding') || text.includes('funding amount')) {
+      return {
+        category: 'grant',
+        isOpportunity: true,
+        title: content.title || 'Grant Programme',
+        summary: 'A funding grant supporting innovative projects or research initiatives.',
+        sourceUrl: content.url,
+        confidence: 0.9,
+      };
+    }
+
+    // 6. Accelerator / Incubator detection
+    if (text.includes('accelerator') || text.includes('incubator') || text.includes('cohort') || text.includes('demo day')) {
+      return {
+        category: 'accelerator',
+        isOpportunity: true,
+        title: content.title || 'Venture Accelerator',
+        summary: 'A startup accelerator or incubator program supporting early-stage ventures.',
+        sourceUrl: content.url,
+        confidence: 0.9,
+      };
+    }
+
+    // 7. Fellowship detection
+    if (text.includes('fellowship') || title.includes('fellowship') || text.includes('fellows program')) {
+      return {
+        category: 'fellowship',
+        isOpportunity: true,
+        title: content.title || 'Fellowship Program',
+        summary: 'A funded fellowship supporting leaders, researchers, or innovators.',
+        sourceUrl: content.url,
+        confidence: 0.92,
+      };
+    }
+
+    // 8. Contact Page detection
+    if (url.includes('contact') || title.includes('contact') || text.includes('get in touch') || text.includes('send an inquiry')) {
+      return {
+        category: 'contact_page',
+        isOpportunity: false,
+        title: content.title || 'Contact Page',
+        summary: 'A direct contact directory or form to reach the organization or individual.',
+        sourceUrl: content.url,
+        confidence: 0.95,
+      };
+    }
+
+    // 9. Article / Blog post detection
+    if (url.includes('/blog/') || text.includes('min read') || (text.includes('author') && text.includes('published'))) {
+      return {
+        category: 'article',
+        isOpportunity: false,
+        title: content.title || 'Article',
+        summary: 'An informative article, blog post, or editorial analysis.',
+        sourceUrl: content.url,
+        confidence: 0.88,
+      };
+    }
+
+    // 10. Company / Organization website
+    if (text.includes('about us') || text.includes('our mission') || text.includes('services') || text.includes('products')) {
+      return {
+        category: 'company',
+        isOpportunity: false,
+        title: content.title || content.siteName || 'Company Page',
+        summary: 'An organizational or company profile describing services, mission, and activities.',
+        sourceUrl: content.url,
+        confidence: 0.85,
+      };
+    }
+
+    // Default general webpage
+    return {
+      category: 'webpage',
+      isOpportunity: false,
+      title: content.title || 'Webpage',
+      summary: 'General web content or resource.',
+      sourceUrl: content.url,
+      confidence: 0.75,
+    };
+  }
+}

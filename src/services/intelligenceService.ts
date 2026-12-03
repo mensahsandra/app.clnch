@@ -1,0 +1,273 @@
+import { supabase } from './supabase';
+import type { Opportunity, OpportunityCategory } from '../types';
+import type {
+  ClnchInput,
+  ClnchContext,
+  ClnchIntent,
+  ClnchPreparedAction,
+  ClnchResult,
+  AssessmentResultData,
+} from '../types/intelligence';
+
+export interface ExtractionResult {
+  title: string;
+  organization: string;
+  category: string;
+  requirements: string[];
+  deadline?: string;
+  deadline_text?: string;
+  location?: string;
+  description: string;
+  award_value?: string;
+  eligibility_regions?: string[];
+  application_url?: string;
+  link: string;
+  page_content?: string;
+  source: string;
+}
+
+export interface ChatReply {
+  reply: string;
+  source: string;
+}
+
+export type AssessmentResult = AssessmentResultData;
+
+export interface AssessmentResponse {
+  assessment: AssessmentResult;
+  source: string;
+}
+
+export interface PrepareActionResponse {
+  preparedAction: ClnchPreparedAction;
+  source: string;
+}
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const { data: { session } } = await supabase.auth.getSession();
+  if (session?.access_token) {
+    headers['Authorization'] = `Bearer ${session.access_token}`;
+  }
+  return headers;
+}
+
+// 1. Web Extraction (URL -> Firecrawl -> Gemini structured opportunity)
+export async function extractOpportunity(
+  url: string,
+  contextHints?: { description?: string; categoryHints?: string[] }
+): Promise<ExtractionResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/extract', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url, contextHints }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Extraction failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+// 2. Chat with Opportunity Coach (with full opportunity + user profile + assessment context)
+export async function chatWithAssistant(
+  message: string,
+  opportunity: {
+    title?: string;
+    org?: string;
+    category?: string;
+    deadline?: string;
+    deadline_text?: string;
+    requirements?: string[];
+    description?: string;
+    location?: string;
+    link?: string;
+    award_value?: string;
+    eligibility_regions?: string[];
+    application_url?: string;
+  },
+  conversationHistory?: { role: 'user' | 'assistant'; content: string }[],
+  pageContent?: string,
+  assessment?: AssessmentResult
+): Promise<ChatReply> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      message,
+      opportunity,
+      conversationHistory,
+      pageContent,
+      assessment,
+    }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Chat failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+// 3. Assess Fit & Eligibility
+export async function assessFit(opportunity: {
+  title?: string;
+  org?: string;
+  category?: string;
+  deadline?: string;
+  deadline_text?: string;
+  requirements?: string[];
+  description?: string;
+  location?: string;
+  link?: string;
+  award_value?: string;
+  eligibility_regions?: string[];
+  application_url?: string;
+}): Promise<AssessmentResponse> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/assess', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ opportunity }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Assessment failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+// 4. Action Preparation: "CLNCH CAN PREPARE. THE HUMAN DECIDES."
+export async function prepareAction(
+  opportunity: {
+    title?: string;
+    org?: string;
+    category?: string;
+    deadline?: string;
+    requirements?: string[];
+    description?: string;
+    location?: string;
+    link?: string;
+  },
+  actionType: 'status_change' | 'draft_answer' | 'application_step' | 'checklist_item',
+  userGoal?: string,
+  parameters?: Record<string, unknown>
+): Promise<PrepareActionResponse> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/prepare-action', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      opportunity,
+      actionType,
+      userGoal,
+      parameters,
+    }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Action preparation failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+// 5. Unified Core Intelligence Contract Entrypoint
+// INPUT -> CONTEXT -> INTENT -> UNDERSTAND -> REASON -> RESULT -> HUMAN DECISION
+export async function executeClnchIntelligence(
+  input: ClnchInput,
+  context: ClnchContext,
+  intent: ClnchIntent
+): Promise<ClnchResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/intelligence', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ input, context, intent }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Intelligence request failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+// 6. Intelligent Agent Inquiry Endpoint (Phase 3B - Step 4)
+// Coordinates input understanding, retrieval, artifacts, suggested actions, and human approval gates
+export async function executeAgentInquiry(
+  inquiry: string,
+  sessionId?: string,
+  context?: {
+    opportunityContext?: Record<string, unknown>;
+    conversationHistory?: { role: 'user' | 'assistant'; content: string }[];
+    currentStage?: string;
+    parameters?: Record<string, unknown>;
+    signal?: AbortSignal;
+  }
+): Promise<import('../types/intelligence').AgentInquiryResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/agent/inquiry', {
+    method: 'POST',
+    headers,
+    signal: context?.signal,
+    body: JSON.stringify({
+      inquiry,
+      sessionId,
+      opportunityContext: context?.opportunityContext,
+      conversationHistory: context?.conversationHistory,
+      currentStage: context?.currentStage,
+      parameters: context?.parameters,
+    }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Agent inquiry failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+export function normalizeCategory(raw: string): OpportunityCategory {
+  const lower = raw.toLowerCase();
+  if (lower.includes('fellow')) return 'fellowship';
+  if (lower.includes('grant')) return 'grant';
+  if (lower.includes('accel') || lower.includes('incubat')) return 'accelerator';
+  if (lower.includes('conference') || lower.includes('summit') || lower.includes('event')) return 'conference';
+  if (lower.includes('intern')) return 'internship';
+  if (lower.includes('job') || lower.includes('engineer') || lower.includes('career')) return 'job';
+  return 'fellowship';
+}
+
+export function extractionToOpportunity(extraction: ExtractionResult): Partial<Opportunity> {
+  const days = extraction.deadline
+    ? Math.max(0, Math.ceil((new Date(extraction.deadline).getTime() - Date.now()) / 86400000))
+    : 30;
+
+  return {
+    title: extraction.title,
+    org: extraction.organization,
+    category: normalizeCategory(extraction.category),
+    requirements: extraction.requirements,
+    deadline: extraction.deadline,
+    location: extraction.location,
+    description: extraction.description,
+    award_value: extraction.award_value,
+    eligibility_regions: extraction.eligibility_regions,
+    application_url: extraction.application_url,
+    link: extraction.link,
+    status: 'saved',
+    urgency: days <= 7 ? 'High' : days <= 21 ? 'Medium' : 'Low',
+    daysLeft: days,
+  };
+}

@@ -1,0 +1,267 @@
+export interface OpportunityContext {
+  title?: string;
+  org?: string;
+  category?: string;
+  deadline?: string;
+  deadline_text?: string;
+  requirements?: string[];
+  description?: string;
+  location?: string;
+  link?: string;
+  award_value?: string;
+  eligibility_regions?: string[];
+  application_url?: string;
+}
+
+export interface UserProfileContext {
+  fullName?: string;
+  preferredName?: string;
+  background?: string;
+  roleType?: string;
+  goals?: string;
+  opportunityTypes?: string[];
+}
+
+export interface VoiceProfileContext {
+  toneSchema?: string;
+}
+
+export interface ConversationMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AssessmentResult {
+  fit_rating: 'strong' | 'moderate' | 'weak';
+  summary: string;
+  matching_criteria: string[];
+  missing_criteria: string[];
+  recommendations: string[];
+}
+
+export function buildOpportunityContext(opp: OpportunityContext): string {
+  const parts: string[] = [];
+  if (opp.title) parts.push(`Title: ${opp.title}`);
+  if (opp.org) parts.push(`Organization: ${opp.org}`);
+  if (opp.category) parts.push(`Category: ${opp.category}`);
+  if (opp.deadline) parts.push(`Deadline: ${opp.deadline}`);
+  if (opp.deadline_text && opp.deadline_text !== opp.deadline) parts.push(`Deadline details: ${opp.deadline_text}`);
+  if (opp.location) parts.push(`Location: ${opp.location}`);
+  if (opp.award_value) parts.push(`Funding / Value: ${opp.award_value}`);
+  if (opp.link) parts.push(`Source URL: ${opp.link}`);
+  if (opp.application_url && opp.application_url !== opp.link) parts.push(`Application URL: ${opp.application_url}`);
+  if (opp.eligibility_regions?.length) parts.push(`Eligible Regions: ${opp.eligibility_regions.join(', ')}`);
+  if (opp.requirements?.length) {
+    parts.push(`Requirements:\n${opp.requirements.map((r) => `  - ${r}`).join('\n')}`);
+  }
+  if (opp.description) parts.push(`Description: ${opp.description}`);
+  if (parts.length === 0) {
+    return 'No specific opportunity loaded yet. The user is asking an initial opportunity inquiry or research question.';
+  }
+  return parts.join('\n');
+}
+
+export function buildUserProfileContext(profile: UserProfileContext): string {
+  const parts: string[] = [];
+  if (profile.preferredName || profile.fullName) {
+    parts.push(`Name: ${profile.preferredName || profile.fullName}`);
+  }
+  if (profile.roleType) parts.push(`Role / Title: ${profile.roleType}`);
+  if (profile.background) parts.push(`Background & Skills: ${profile.background}`);
+  if (profile.goals) parts.push(`Current Goals: ${profile.goals}`);
+  if (profile.opportunityTypes?.length) {
+    parts.push(`Target Opportunity Categories: ${profile.opportunityTypes.join(', ')}`);
+  }
+  return parts.join('\n');
+}
+
+export function buildVoiceProfileContext(voice: VoiceProfileContext): string {
+  if (!voice.toneSchema?.trim()) return '';
+  return `Voice Profile & Style Guide:\n${voice.toneSchema.trim()}\nMatch this voice and tone in any draft answers, personal statements, or communications you generate.`;
+}
+
+export interface AssistantSystemPromptOptions {
+  opportunity: OpportunityContext;
+  userProfile?: UserProfileContext;
+  voiceProfile?: VoiceProfileContext;
+  pageContent?: string;
+  assessment?: AssessmentResult;
+}
+
+export function buildAssistantSystemPrompt(opts: AssistantSystemPromptOptions): string {
+  const sections: string[] = [];
+
+  sections.push(
+    "You are CLNCH, an intelligent, perceptive opportunity advisor. " +
+    "Your core principle: You do not simply dump extracted database fields or regurgitate raw information. " +
+    "You understand what the user has given you, understand what they want, determine what is relevant, and then respond conversationally with only the useful insights and appropriate next steps. " +
+    "The conversation must feel like speaking with a sharp, candid human advisor, not a generic search bot or rigid database form."
+  );
+
+  sections.push("=== OPPORTUNITY CONTEXT ===\n" + buildOpportunityContext(opts.opportunity));
+
+  if (opts.userProfile) {
+    const profileText = buildUserProfileContext(opts.userProfile);
+    if (profileText) {
+      sections.push("=== USER PROFILE ===\n" + profileText);
+    }
+  }
+
+  if (opts.voiceProfile) {
+    const voiceText = buildVoiceProfileContext(opts.voiceProfile);
+    if (voiceText) {
+      sections.push("=== WRITING VOICE & TONE ===\n" + voiceText);
+    }
+  }
+
+  if (opts.assessment) {
+    sections.push(
+      `=== APPLICANT FIT ASSESSMENT ===\n` +
+      `Fit Rating: ${opts.assessment.fit_rating.toUpperCase()}\n` +
+      `Summary: ${opts.assessment.summary}\n` +
+      (opts.assessment.matching_criteria.length ? `Matching Criteria:\n${opts.assessment.matching_criteria.map(c => `  - ${c}`).join('\n')}\n` : '') +
+      (opts.assessment.missing_criteria.length ? `Identified Gaps:\n${opts.assessment.missing_criteria.map(c => `  - ${c}`).join('\n')}\n` : '') +
+      (opts.assessment.recommendations.length ? `Recommendations:\n${opts.assessment.recommendations.map(r => `  - ${r}`).join('\n')}` : '')
+    );
+  }
+
+  if (opts.pageContent?.trim()) {
+    const truncated = opts.pageContent.slice(0, 16000);
+    sections.push("=== SOURCE PAGE CONTENT ===\n" + truncated);
+  }
+
+  sections.push(
+    "=== TONE & CONVERSATIONAL RULES ===\n" +
+    "1. Never output rigid, robotic reports or raw markdown dumps like '### **Summary**' or '**Organization:** ...' or '* **Category:** ...'.\n" +
+    "2. Write in natural, flowing paragraphs. Use bullet points only when enumerating 3 or more distinct requirements or steps.\n" +
+    "3. First explain what you are looking at: whether it's a conventional application, rolling grant, speculative inquiry, partnership portal, or job opening, and what the entity actually values.\n" +
+    "4. Ground all statements in the opportunity context and source page. If details are missing or ambiguous, state that directly.\n" +
+    "5. Conclude with a helpful, natural question or offer for the next logical step (e.g. assessing fit, checking requirements, drafting an inquiry).\n" +
+    "6. Remember CLNCH principle: CLNCH can prepare; the human decides."
+  );
+
+  return sections.join("\n\n");
+}
+
+export interface ActionPreparationOptions {
+  opportunity: OpportunityContext;
+  userGoal: string;
+  actionType: 'status_change' | 'draft_answer' | 'application_step' | 'checklist_item';
+  userProfile?: UserProfileContext;
+  voiceProfile?: VoiceProfileContext;
+  parameters?: Record<string, unknown>;
+}
+
+export function buildActionPreparationPrompt(opts: ActionPreparationOptions): string {
+  const sections: string[] = [];
+
+  sections.push(
+    "You are CLNCH's action preparation engine. Under CLNCH core principle: 'CLNCH CAN PREPARE. THE HUMAN DECIDES.' " +
+    "Your responsibility is to prepare a structured consequential action or draft for the user to review, edit, approve, or reject. " +
+    "Do NOT assume the action is already performed. Clearly formulate what will happen if the user approves."
+  );
+
+  sections.push("=== OPPORTUNITY CONTEXT ===\n" + buildOpportunityContext(opts.opportunity));
+
+  if (opts.userProfile) {
+    const profileText = buildUserProfileContext(opts.userProfile);
+    if (profileText) sections.push("=== USER PROFILE ===\n" + profileText);
+  }
+
+  if (opts.voiceProfile) {
+    const voiceText = buildVoiceProfileContext(opts.voiceProfile);
+    if (voiceText) sections.push("=== WRITING VOICE & TONE ===\n" + voiceText);
+  }
+
+  sections.push(
+    `=== ACTION REQUEST ===\n` +
+    `Action Type: ${opts.actionType}\n` +
+    `Goal: ${opts.userGoal}\n` +
+    (opts.parameters ? `Parameters: ${JSON.stringify(opts.parameters)}\n` : '')
+  );
+
+  sections.push(
+    "=== OUTPUT FORMAT ===\n" +
+    "Respond with ONLY a valid JSON object strictly matching this schema:\n" +
+    "{\n" +
+    '  "title": "Clear concise title of the prepared action",\n' +
+    '  "description": "What was prepared and how it addresses the user goal",\n' +
+    '  "consequence": "Explicit statement of what will change or be saved if the user approves",\n' +
+    '  "targetPayload": {\n' +
+    '    "key": "specific data to apply upon human approval (e.g. newStatus, draftText, targetField, etc.)"\n' +
+    '  }\n' +
+    "}"
+  );
+
+  return sections.join("\n\n");
+}
+
+export interface AssessmentSystemPromptOptions {
+  opportunity: OpportunityContext;
+  userProfile?: UserProfileContext;
+}
+
+export function buildAssessmentSystemPrompt(opts: AssessmentSystemPromptOptions): string {
+  const sections: string[] = [];
+
+  sections.push(
+    "You are CLNCH's eligibility and fit assessment engine. " +
+    "Compare the opportunity's eligibility requirements, scope, and criteria against the user's background and goals. " +
+    "Provide a transparent, realistic assessment. Do not falsely flatter or inflate fit ratings."
+  );
+
+  sections.push("=== OPPORTUNITY DETAILS ===\n" + buildOpportunityContext(opts.opportunity));
+
+  if (opts.userProfile) {
+    const profileText = buildUserProfileContext(opts.userProfile);
+    if (profileText) {
+      sections.push("=== USER PROFILE ===\n" + profileText);
+    }
+  } else {
+    sections.push("=== USER PROFILE ===\nNo detailed profile provided yet. Base assessment on general requirements and standard applicant criteria.");
+  }
+
+  sections.push(
+    "=== OUTPUT FORMAT ===\n" +
+    "Respond with ONLY a valid JSON object strictly matching this schema:\n" +
+    "{\n" +
+    '  "fit_rating": "strong" | "moderate" | "weak",\n' +
+    '  "summary": "1-2 sentence honest summary of fit and readiness",\n' +
+    '  "matching_criteria": ["specific requirement or qualification the applicant clearly satisfies"],\n' +
+    '  "missing_criteria": ["unmet requirements, potential disqualifiers, or missing information"],\n' +
+    '  "recommendations": ["actionable recommendations to prepare, strengthen, or clarify their application"]\n' +
+    "}"
+  );
+
+  return sections.join("\n\n");
+}
+
+export const EXTRACTION_SYSTEM_PROMPT = `You are an expert opportunity extraction engine.
+Analyze the provided webpage content and extract a structured opportunity object.
+
+Return ONLY a valid JSON object conforming to this schema:
+{
+  "title": "Full title of the opportunity",
+  "organization": "Name of the issuing organization, university, foundation, or company",
+  "category": "One of: fellowship, grant, accelerator, job, conference, internship, events",
+  "requirements": ["List of eligibility requirements, qualifications, and application steps found"],
+  "deadline": "Exact deadline in YYYY-MM-DD format if clearly stated, otherwise empty string",
+  "deadline_text": "Exact deadline sentence or phrase as it appears on page (e.g. 'Rolling basis' or 'October 15, 2026')",
+  "location": "Physical location (City, Country), or 'Remote', or 'Global'",
+  "description": "Concise 2-3 sentence overview describing the opportunity, mission, and benefits",
+  "award_value": "Financial funding, stipend, grant value, or salary if mentioned (e.g. '$250,000' or '€5,000/month')",
+  "eligibility_regions": ["Eligible countries or regions (e.g. ['Global'], ['Sub-Saharan Africa'], ['United States'])"],
+  "application_url": "Direct application form URL if distinct from source page"
+}
+
+Extraction Guidelines:
+- Categorize accurately based on content:
+  - fellowship: funded research/leadership/creative fellowships (e.g. Thiel, Rhodes, Nieman)
+  - grant: non-dilutive funding, awards, catalyst funds
+  - accelerator: startup accelerators, incubators, cohort programs (e.g. YC, Techstars)
+  - job: employment, engineering, staff roles
+  - internship: student or early-career placements
+  - conference: symposiums, summits, events
+  - events: other events or general programs
+- Extract real requirements: education, age limits, venture stage, nationality, essays needed.
+- If no explicit deadline is given, keep deadline as empty string and set deadline_text to 'Rolling / Unspecified'.`;

@@ -1,0 +1,188 @@
+import type { OpportunityCategory, OpportunityStatus } from './index';
+
+export type ClnchInputType = 'url' | 'opportunity' | 'text' | 'document' | 'task';
+
+export interface ClnchInput {
+  type: ClnchInputType;
+  content: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface OpportunityContextData {
+  title?: string;
+  org?: string;
+  category?: OpportunityCategory | string;
+  deadline?: string;
+  deadline_text?: string;
+  requirements?: string[];
+  description?: string;
+  location?: string;
+  link?: string;
+  award_value?: string;
+  eligibility_regions?: string[];
+  application_url?: string;
+  status?: OpportunityStatus;
+}
+
+export interface UserProfileContextData {
+  fullName?: string;
+  preferredName?: string;
+  background?: string;
+  roleType?: string;
+  goals?: string;
+  opportunityTypes?: string[];
+}
+
+export interface VoiceProfileContextData {
+  toneSchema?: string;
+}
+
+export interface ConversationContextMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AssessmentResultData {
+  fit_rating: 'strong' | 'moderate' | 'weak';
+  summary: string;
+  matching_criteria: string[];
+  missing_criteria: string[];
+  recommendations: string[];
+}
+
+export interface ClnchContext {
+  sourceUrl?: string;
+  pageContent?: string;
+  opportunity?: OpportunityContextData;
+  userProfile?: UserProfileContextData;
+  voiceProfile?: VoiceProfileContextData;
+  assessment?: AssessmentResultData;
+  conversationHistory?: ConversationContextMessage[];
+  activeTask?: {
+    actionType: string;
+    targetState?: string;
+    notes?: string;
+  };
+}
+
+export type ClnchIntentKind =
+  | 'understand'
+  | 'assess_fit'
+  | 'chat'
+  | 'prepare_action'
+  | 'custom';
+
+export interface ClnchIntent {
+  kind: ClnchIntentKind;
+  userGoal?: string;
+  parameters?: Record<string, unknown>;
+}
+
+export type PreparedActionType =
+  | 'status_change'
+  | 'draft_answer'
+  | 'application_step'
+  | 'checklist_item';
+
+export interface ClnchPreparedAction {
+  id: string;
+  actionType: PreparedActionType;
+  title: string;
+  description: string;
+  targetPayload: Record<string, unknown>;
+  consequence: string;
+  status: 'pending_approval' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export interface ClnchResult {
+  intent: ClnchIntent;
+  text?: string;
+  structuredData?: Record<string, unknown>;
+  assessment?: AssessmentResultData;
+  preparedAction?: ClnchPreparedAction;
+  source: string;
+}
+
+export type ContentCategory =
+  | 'webpage'
+  | 'portfolio'
+  | 'company'
+  | 'job'
+  | 'scholarship'
+  | 'fellowship'
+  | 'grant'
+  | 'accelerator'
+  | 'university_programme'
+  | 'research_opportunity'
+  | 'research_paper'
+  | 'article'
+  | 'product'
+  | 'contact_page'
+  | 'application'
+  | 'form'
+  | 'document'
+  | 'terms_policy'
+  | 'image'
+  | 'link'
+  | 'unknown';
+
+export interface ContentUnderstanding {
+  category: ContentCategory;
+  isOpportunity: boolean;
+  title: string;
+  summary: string;
+  detectedIntent?: string;
+  sourceUrl?: string;
+  organization?: string;
+  keyDetails?: Record<string, unknown>;
+  confidence?: number;
+}
+
+export type ArtifactCategory = 'sources' | 'documents' | 'drafts' | 'research';
+
+export interface Artifact {
+  id: string;
+  category: ArtifactCategory;
+  title: string;
+  type?: string;
+  summary?: string;
+  content?: string;
+  url?: string;
+  mimeType?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ContextualSuggestedAction {
+  id: string;
+  label: string;
+  query: string;
+  type?: 'ask_query' | 'assess' | 'prepare' | 'open_url';
+  variant?: 'primary' | 'secondary' | 'outline' | 'external';
+  actionType?: 'status_change' | 'draft_answer' | 'application_step' | 'checklist_item';
+  targetUrl?: string;
+}
+
+export interface ProgressEvent {
+  stepNumber: number;
+  statusText: string;
+  timestamp: string;
+}
+
+export interface AgentInquiryResult {
+  status: 'IDLE' | 'UNDERSTANDING' | 'PLANNING' | 'EXECUTING_TOOL' | 'WAITING_FOR_USER' | 'WAITING_FOR_APPROVAL' | 'COMPLETED' | 'FAILED';
+  sessionId: string;
+  responseMessage: string;
+  currentStage: string;
+  needsUserInput: boolean;
+  requiresHumanApproval: boolean;
+  pendingApproval?: ClnchPreparedAction;
+  conversationTitle?: string;
+  contentUnderstanding?: ContentUnderstanding;
+  suggestedActions?: ContextualSuggestedAction[];
+  artifacts?: Artifact[];
+  progressEvents?: ProgressEvent[];
+  updatedOpportunity?: OpportunityContextData;
+  error?: string;
+}
