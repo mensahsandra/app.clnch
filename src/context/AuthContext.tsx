@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { supabase } from '../services/supabase';
+import { analytics } from '../services/analytics';
 import type { User, Session } from '@supabase/supabase-js';
 
 interface AuthContextValue {
@@ -43,6 +44,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const updateAuth = useCallback((s: Session | null, u: User | null) => {
     setSession(s);
     setUser(u);
+    if (u?.id) {
+      analytics.identifyUser(u.id);
+    }
     try {
       if (u) {
         localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
@@ -112,9 +116,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [updateAuth]);
 
   const signUp = useCallback(async (email: string, password: string) => {
+    analytics.trackAuthEvent('sign_up_submitted', { method: 'email_password' });
     const { data, error } = await supabase.auth.signUp({ email, password });
-    if (!error && data?.session) {
+    if (error) {
+      analytics.trackAuthEvent('auth_failed', { mode: 'sign_up', method: 'email_password' });
+      analytics.trackError('auth_sign_up', error);
+    } else if (data?.session) {
       updateAuth(data.session, data.session.user);
+      analytics.trackAuthEvent('sign_up_succeeded', { method: 'email_password' });
+    } else {
+      analytics.trackAuthEvent('sign_up_confirmation_required', { method: 'email_password' });
     }
     // needsConfirmation = signup succeeded but email confirmation is required before login
     const needsConfirmation = !error && !data.session;
@@ -123,13 +134,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (email: string, password: string) => {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (!error && data?.session) {
+    if (error) {
+      analytics.trackAuthEvent('auth_failed', { mode: 'sign_in', method: 'email_password' });
+      analytics.trackError('auth_sign_in', error);
+    } else if (data?.session) {
       updateAuth(data.session, data.session.user);
+      analytics.trackAuthEvent('sign_in_succeeded', { method: 'email_password' });
     }
     return { error: error as Error | null };
   }, [updateAuth]);
 
   const signOut = useCallback(async () => {
+    analytics.trackAuthEvent('signed_out');
+    analytics.resetIdentity();
     isManualSignOutRef.current = true;
     updateAuth(null, null);
     try {

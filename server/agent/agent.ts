@@ -1,5 +1,4 @@
 import type {
-  AgentContext,
   AgentInput,
   AgentResult,
   Artifact,
@@ -18,6 +17,8 @@ import {
   generateContextualSuggestedActions,
   buildNaturalInitialResponse,
 } from './inquiry-context';
+import type { RetrieveWebOutput } from './tools/retrieve-web.tool';
+import { posthogTelemetry } from '../usage';
 
 export interface AgentDependencies {
   registry: ToolRegistry;
@@ -54,7 +55,20 @@ export class ClnchAgent {
    */
   public async execute(input: AgentInput): Promise<AgentResult> {
     const state = new AgentState(input);
+    const traceOutcome = await posthogTelemetry.runResilientTrace(
+      {
+        name: 'clnch_agent_inquiry',
+        userId: state.userId || 'anonymous',
+        accountId: state.context.accountId || state.userId || 'anonymous',
+        sessionId: state.sessionId,
+        feature: 'agent_orchestration',
+      },
+      async () => this.executeWithinTrace(input, state)
+    );
+    return traceOutcome.result;
+  }
 
+  private async executeWithinTrace(input: AgentInput, state: AgentState): Promise<AgentResult> {
     try {
       // 1. Stage: UNDERSTANDING
       state.transitionTo('UNDERSTANDING', `Analyzing inquiry: "${input.inquiry}"`);
@@ -66,23 +80,31 @@ export class ClnchAgent {
       // Check if URL context needs retrieval
       if (isDirectUrl && this.registry.has('retrieve_web')) {
         const targetUrl = urlMatch![0];
-        const host = new URL(targetUrl).hostname.replace(/^www\./, '');
+        let host = 'webpage';
+        let pathHint = '';
+        try {
+          const parsedTarget = new URL(targetUrl);
+          host = parsedTarget.hostname.replace(/^www\./, '');
+          pathHint = parsedTarget.pathname.replace(/[-_/]/g, ' ').trim();
+        } catch {
+          state.fail('Invalid URL format provided.');
+          return state.toResult();
+        }
+
         state.emitProgress(`Reading webpage from ${host}...`);
 
-        const execId = state.recordToolStart('retrieve_web', { url: targetUrl });
+        const execId = state.recordToolStart('retrieve_web', { url: targetUrl, mode: 'url_extraction' });
         const startTime = Date.now();
-        const toolResult = await this.registry.execute('retrieve_web', { url: targetUrl }, state.context);
+        const toolResult = await this.registry.execute(
+          'retrieve_web',
+          { url: targetUrl, mode: 'url_extraction' },
+          state.context
+        );
         state.recordToolCompletion(execId, toolResult, Date.now() - startTime);
 
         if (toolResult.success && toolResult.data) {
           state.emitProgress('Analyzing content and structure...');
-          const scraped = toolResult.data as {
-            url: string;
-            title?: string;
-            description?: string;
-            siteName?: string;
-            markdown: string;
-          };
+          const scraped = toolResult.data as RetrieveWebOutput;
 
           // Categorize content and determine if it's an opportunity
           const understanding = this.decisionPolicy.classifyContent
@@ -104,7 +126,7 @@ export class ClnchAgent {
           state.conversationTitle = deriveHumanConversationTitle(understanding, input.inquiry);
           state.suggestedActions = generateContextualSuggestedActions(understanding, input.inquiry);
 
-          // Add verified artifacts
+          // Add verified source artifact with explicit retrieval provenance
           const sourceArtifact: Artifact = {
             id: `art_src_${Date.now()}`,
             category: 'sources',
@@ -116,6 +138,12 @@ export class ClnchAgent {
               siteName: scraped.siteName,
               category: understanding.category,
               domain: host,
+              retrieved: true,
+              provider: scraped.provider,
+              capability: scraped.capability,
+              status: scraped.status,
+              provenance: scraped.provenance,
+              routing: scraped.routing,
             },
             createdAt: new Date().toISOString(),
           };
@@ -130,6 +158,8 @@ export class ClnchAgent {
             metadata: {
               category: understanding.category,
               isOpportunity: understanding.isOpportunity,
+              provider: scraped.provider,
+              provenance: scraped.provenance,
             },
             createdAt: new Date().toISOString(),
           };
@@ -148,19 +178,36 @@ export class ClnchAgent {
 
           // Generate natural conversational response
           state.emitProgress('Synthesizing response and recommendations...');
-          const initialResponse = buildNaturalInitialResponse(
+          let initialResponse = buildNaturalInitialResponse(
             understanding,
             scraped.markdown.slice(0, 800),
             input.inquiry
           );
+          if (scraped.status === 'partial' && scraped.provenance?.limitations?.length) {
+            initialResponse += `\n\nNote: ${scraped.provenance.limitations[0]}`;
+          }
 
           state.complete(initialResponse);
           return state.toResult();
         } else {
+          const errorCode = String(toolResult.metadata?.errorCode || '');
+          const errorMsg = toolResult.error || 'Live content retrieval failed.';
+
+          // Never classify or proceed on invalid URLs or blocked internal SSRF targets
+          if (
+            errorCode === 'SSRF_BLOCKED' ||
+            errorCode === 'INVALID_URL' ||
+            errorCode === 'UNTRUSTED_ACTION_BLOCKED' ||
+            /prohibited|invalid url|blocked/i.test(errorMsg)
+          ) {
+            state.fail(errorMsg);
+            return state.toResult();
+          }
+
           // Graceful handling when external URL cannot be live-scraped (e.g. offline sandbox or external block)
+          // Communicate uncertainty transparently and avoid fabricating page facts.
           state.emitProgress('Analyzing URL context and structure...');
-          const pathHint = new URL(targetUrl).pathname.replace(/[-_/]/g, ' ').trim();
-          const fallbackText = `${pathHint ? `${pathHint} ` : ''}${host} portfolio works projects case studies`;
+          const fallbackText = `${pathHint ? `${pathHint} ` : ''}${host}`;
 
           const understanding = this.decisionPolicy.classifyContent
             ? await this.decisionPolicy.classifyContent({
@@ -173,7 +220,7 @@ export class ClnchAgent {
                 category: 'webpage' as const,
                 isOpportunity: false,
                 title: pathHint || host,
-                summary: `Webpage context from ${targetUrl}`,
+                summary: `Unretrieved webpage reference at ${targetUrl}`,
                 sourceUrl: targetUrl,
               };
 
@@ -187,8 +234,13 @@ export class ClnchAgent {
             title: understanding.title,
             type: 'webpage',
             url: targetUrl,
-            content: `Source link at ${targetUrl}`,
-            metadata: { domain: host, retrieved: false },
+            content: `Source link at ${targetUrl} (live retrieval unavailable: ${errorMsg})`,
+            metadata: {
+              domain: host,
+              retrieved: false,
+              limitation: errorMsg,
+              routing: toolResult.metadata?.routing,
+            },
             createdAt: new Date().toISOString(),
           });
 
@@ -197,8 +249,8 @@ export class ClnchAgent {
             category: 'research',
             title: `${understanding.category === 'portfolio' ? 'Showcase Overview' : 'Page Context'}`,
             type: 'structured_notes',
-            content: understanding.summary,
-            metadata: { category: understanding.category },
+            content: `${understanding.summary} (Note: Live page content could not be retrieved: ${errorMsg})`,
+            metadata: { category: understanding.category, retrieved: false },
             createdAt: new Date().toISOString(),
           });
 
@@ -213,7 +265,9 @@ export class ClnchAgent {
           }
 
           state.emitProgress('Synthesizing response and recommendations...');
-          const initialResponse = buildNaturalInitialResponse(understanding, undefined, input.inquiry);
+          const initialResponse =
+            buildNaturalInitialResponse(understanding, undefined, input.inquiry) +
+            `\n\nI could not retrieve the full live webpage right now (${errorMsg}), so these initial observations come only from the URL context rather than verified page text.`;
           state.complete(initialResponse);
           return state.toResult();
         }
@@ -227,13 +281,18 @@ export class ClnchAgent {
       state.currentStage = classification.suggestedStage;
 
       // 2. Stage: PLANNING
-      state.transitionTo('PLANNING', `Classified as ${classification.intent} (${Math.round(classification.confidence * 100)}% confidence)`);
+      state.transitionTo(
+        'PLANNING',
+        `Classified as ${classification.intent} (${Math.round(classification.confidence * 100)}% confidence)`
+      );
       state.emitProgress('Evaluating best next action...');
 
       const capabilityDecision = await this.decisionPolicy.selectNextCapability(
         input.inquiry,
         state.context
       );
+
+      let retrievedPageContent: string | undefined;
 
       // Check if capability is available in registry
       if (capabilityDecision.capability !== 'none' && this.registry.has(capabilityDecision.capability)) {
@@ -252,7 +311,6 @@ export class ClnchAgent {
             createdAt: new Date().toISOString(),
           };
 
-          // Also record draft artifact for prepared action
           const draftArtifact: Artifact = {
             id: `art_draft_${Date.now()}`,
             category: 'drafts',
@@ -269,7 +327,11 @@ export class ClnchAgent {
         }
 
         // Execute read-only or pre-approved tool
-        state.emitProgress(`Gathering data via ${toolName.replace(/_/g, ' ')}...`);
+        state.emitProgress(
+          toolName === 'retrieve_web'
+            ? 'Searching verified sources...'
+            : `Gathering data via ${toolName.replace(/_/g, ' ')}...`
+        );
         const execId = state.recordToolStart(toolName, capabilityDecision.parameters || {});
         const startTime = Date.now();
         const toolResult = await this.registry.execute(
@@ -277,11 +339,66 @@ export class ClnchAgent {
           capabilityDecision.parameters || {},
           state.context
         );
-        state.recordToolCompletion(execId, toolResult, Date.now() - startTime);
+        const toolLatencyMs = Date.now() - startTime;
+        state.recordToolCompletion(execId, toolResult, toolLatencyMs);
+        posthogTelemetry.recordAgentStep({
+          name: `agent_tool:${toolName}`,
+          toolName,
+          userId: state.userId || 'anonymous',
+          accountId: state.context.accountId || state.userId || 'anonymous',
+          sessionId: state.sessionId,
+          status: toolResult.success ? 'success' : 'failed',
+          latencyMs: toolLatencyMs,
+          metadata: {
+            stage: state.currentStage,
+          },
+        });
 
         if (!toolResult.success) {
           state.fail(toolResult.error || `Tool ${toolName} failed.`);
           return state.toResult();
+        }
+
+        // Record discovery or Alexandria specialized sources and pass to Gemini synthesis
+        if (toolName === 'retrieve_web' && toolResult.data) {
+          const webOut = toolResult.data as RetrieveWebOutput;
+          retrievedPageContent = webOut.markdown;
+
+          if (Array.isArray(webOut.sources)) {
+            webOut.sources.slice(0, 6).forEach((src, idx) => {
+              state.addArtifact({
+                id: `art_disc_src_${Date.now()}_${idx}`,
+                category: 'sources',
+                title: src.title || src.url,
+                type: 'webpage',
+                url: src.url,
+                content: src.snippet || `Source discovered via ${webOut.provider}`,
+                metadata: {
+                  provider: src.provider || webOut.provider,
+                  capability: webOut.capability,
+                  publishedDate: src.publishedDate,
+                  retrievedAt: webOut.provenance?.retrievedAt,
+                },
+                createdAt: new Date().toISOString(),
+              });
+            });
+          }
+
+          state.addArtifact({
+            id: `art_web_res_${Date.now()}`,
+            category: 'research',
+            title: webOut.title || 'Web Intelligence Findings',
+            type: 'structured_notes',
+            content: webOut.markdown.slice(0, 1200),
+            metadata: {
+              provider: webOut.provider,
+              capability: webOut.capability,
+              provenance: webOut.provenance,
+              routing: webOut.routing,
+              usageAttribution: webOut.usageAttribution,
+            },
+            createdAt: new Date().toISOString(),
+          });
         }
 
         // If tool generated assessment data, record research artifact
@@ -327,11 +444,17 @@ export class ClnchAgent {
           input.inquiry,
           state.context.opportunity || {},
           state.context.conversationHistory,
-          undefined,
+          retrievedPageContent,
           state.context.userProfile,
           state.context.voiceProfile,
           undefined,
-          attachments
+          attachments,
+          {
+            userId: state.userId,
+            accountId: state.context.accountId,
+            sessionId: state.sessionId,
+            feature: 'agent_orchestration',
+          }
         );
 
         state.complete(coachResponse.reply);

@@ -6,6 +6,16 @@ import type {
   AssessmentResult,
 } from '../context-builder';
 
+export type { ConversationMessage };
+
+export type CoreCapabilityName =
+  | 'retrieve_web'
+  | 'get_context'
+  | 'get_profile'
+  | 'assess_fit'
+  | 'prepare_action'
+  | 'request_approval';
+
 export type InquiryLifecycleStage =
   | 'inquiry'
   | 'understand'
@@ -101,6 +111,7 @@ export interface AgentInput {
   inquiry: string;
   sessionId?: string;
   userId?: string;
+  accountId?: string;
   opportunityContext?: OpportunityContext;
   conversationHistory?: ConversationMessage[];
   userProfile?: UserProfileContext;
@@ -113,6 +124,7 @@ export interface AgentInput {
 export interface AgentContext {
   sessionId: string;
   userId?: string;
+  accountId?: string;
   opportunity?: OpportunityContext;
   userProfile?: UserProfileContext;
   voiceProfile?: VoiceProfileContext;

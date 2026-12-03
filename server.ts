@@ -10,7 +10,14 @@ import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
-import { scrapeUrl } from './server/web-intelligence.ts';
+import {
+  scrapeUrl,
+  routeWebIntelligence,
+  discoverAlexandriaTools,
+  getWebHealthSnapshotAsync,
+  WebRetrievalErrorWithCode,
+} from './server/web-intelligence.ts';
+import { validateTargetUrl, assertReadOnlyBrowserGoal } from './server/web/security.ts';
 import {
   extractOpportunityFromContent,
   chatWithOpportunityCoach,
@@ -36,6 +43,17 @@ import {
   deleteCustomConnector,
   testCustomConnectorEndpoint,
 } from './server/integrations/customConnectors.ts';
+import {
+  sharedUsageLedgerStore,
+  UsageStoreUnavailableError,
+  posthogTelemetry,
+  resolveAccountId,
+  isAuthorizedAdmin,
+  type TimeRangePreset,
+  type UsageAnalyticsFilter,
+  type UsageBillingStatus,
+  type CostAlertRuleType,
+} from './server/usage/index.ts';
 
 const PORT = 3000;
 const app = express();
@@ -59,21 +77,31 @@ const supabaseUrl = process.env.VITE_SUPABASE_URL || '';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-async function resolveUserProfile(
-  authHeader?: string
-): Promise<{ userProfile?: UserProfileContext; voiceProfile?: VoiceProfileContext }> {
+interface ResolvedAuthContext {
+  userId?: string;
+  accountId?: string;
+  email?: string;
+  isAdmin: boolean;
+  userProfile?: UserProfileContext;
+  voiceProfile?: VoiceProfileContext;
+}
+
+async function resolveUserProfile(authHeader?: string): Promise<ResolvedAuthContext> {
   if (!supabase || !authHeader || !authHeader.startsWith('Bearer ')) {
-    return {};
+    return { isAdmin: false };
   }
 
   const token = authHeader.replace('Bearer ', '').trim();
-  if (!token || token === 'placeholder-anon-key') return {};
+  if (!token || token === 'placeholder-anon-key') return { isAdmin: false };
 
   try {
     const { data: userData, error: userError } = await supabase.auth.getUser(token);
-    if (userError || !userData?.user?.id) return {};
+    if (userError || !userData?.user?.id) return { isAdmin: false };
 
     const userId = userData.user.id;
+    const accountId = resolveAccountId(userData.user) || userId;
+    const email = typeof userData.user.email === 'string' ? userData.user.email : undefined;
+    const isAdmin = isAuthorizedAdmin(userData.user);
 
     // Fetch user profile
     const { data: profile } = await supabase
@@ -106,65 +134,170 @@ async function resolveUserProfile(
       ? { toneSchema: voice.tone_schema }
       : undefined;
 
-    return { userProfile, voiceProfile };
+    posthogTelemetry.identifyUser({
+      userId,
+      accountId,
+      roleType: userProfile?.roleType,
+    });
+
+    return { userId, accountId, email, isAdmin, userProfile, voiceProfile };
   } catch (err) {
     console.warn('[CLNCH Server] Profile resolution error:', err);
-    return {};
+    return { isAdmin: false };
   }
 }
 
-// 1. Health check endpoint
-app.get('/api/health', (req: Request, res: Response) => {
+function resolveSessionId(req: Request, bodySessionId?: unknown): string {
+  const headerSession =
+    typeof req.headers['x-session-id'] === 'string' ? req.headers['x-session-id'].trim() : '';
+  if (typeof bodySessionId === 'string' && bodySessionId.trim()) {
+    return bodySessionId.trim();
+  }
+  if (headerSession) return headerSession;
+  return `http_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function resolveDistinctId(req: Request, userId?: string): string | undefined {
+  if (userId && userId !== 'anonymous') return userId;
+  const raw = req.headers['x-posthog-distinct-id'];
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return /^[A-Za-z0-9._:-]{1,128}$/.test(trimmed) ? trimmed : undefined;
+}
+
+async function requireAdminOperator(
+  req: Request,
+  res: Response
+): Promise<ResolvedAuthContext | null> {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  if (!auth.userId) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return null;
+  }
+  if (!auth.isAdmin) {
+    res.status(403).json({ error: 'Forbidden: operator privileges required.' });
+    return null;
+  }
+  return auth;
+}
+
+function mapRetrievalHttpStatus(err: unknown): number {
+  if (err instanceof WebRetrievalErrorWithCode) {
+    switch (err.code) {
+      case 'INVALID_URL':
+      case 'SSRF_BLOCKED':
+      case 'INVALID_REQUEST':
+      case 'UNTRUSTED_ACTION_BLOCKED':
+      case 'CONTRACT_VALIDATION_FAILED':
+        return 400;
+      case 'QUOTA_EXCEEDED':
+        return 402;
+      case 'CONFIGURATION_ERROR':
+        return 500;
+      case 'MISSING_CREDENTIALS':
+        return 503;
+      case 'RATE_LIMIT':
+        return 429;
+      case 'TIMEOUT':
+        return 504;
+      default:
+        return 502;
+    }
+  }
+  return 500;
+}
+
+// 1. Health check endpoint (never exposes secrets or keys)
+app.get('/api/health', async (_req: Request, res: Response): Promise<void> => {
+  const webIntelligence = await getWebHealthSnapshotAsync();
   res.json({
     status: 'ok',
-    firecrawlConfigured: !!process.env.FIRECRAWL_API_KEY,
+    firecrawlConfigured: webIntelligence.providers.firecrawl?.configured ?? false,
+    tavilyConfigured: webIntelligence.providers.tavily?.configured ?? false,
+    tinyfishConfigured: webIntelligence.providers.tinyfish?.configured ?? false,
+    exaConfigured: webIntelligence.providers.exa?.configured ?? false,
     geminiConfigured: isGeminiAvailable(),
     supabaseConfigured: !!supabase,
+    posthogConfigured: posthogTelemetry.isConfigured(),
+    usagePersistenceBackend: sharedUsageLedgerStore.getPersistenceBackend(),
+    posthogHealth: posthogTelemetry.getHealth(),
+    webIntelligence,
   });
 });
 
 // 2. Web understanding & extraction pipeline
-// URL -> Firecrawl -> relevant content -> AI interpretation -> structured opportunity data
+// URL -> WebRetrievalRouter (Firecrawl v2 / TinyFish fallback) -> AI interpretation -> structured opportunity data
 app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
-  const { url, contextHints } = req.body || {};
+  const { url, contextHints, requiresInteraction, requiresJavascript, sessionId: bodySessionId } = req.body || {};
 
   if (!url || typeof url !== 'string') {
     res.status(400).json({ error: 'A valid URL string is required.' });
     return;
   }
 
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(url.trim());
-  } catch {
-    res.status(400).json({ error: 'Invalid URL format provided.' });
+  const urlCheck = validateTargetUrl(url);
+  if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+    res.status(400).json({ error: urlCheck.error || 'Invalid or disallowed URL.', code: urlCheck.code });
     return;
   }
 
   try {
-    console.log(`[CLNCH Pipeline] Step 1: Retrieving web content with Firecrawl for ${parsedUrl.href}...`);
-    const scraped = await scrapeUrl(parsedUrl.href);
+    const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+    const sessionId = resolveSessionId(req, bodySessionId);
+    const distinctId = resolveDistinctId(req, userId);
+
+    console.log(`[CLNCH Pipeline] Step 1: Retrieving web content via WebRetrievalRouter for ${urlCheck.normalizedUrl}...`);
+    const scraped = await scrapeUrl(urlCheck.normalizedUrl, {
+      requiresInteraction: Boolean(requiresInteraction),
+      requiresJavascript: Boolean(requiresJavascript),
+      userId: userId || 'anonymous',
+      accountId: accountId || userId || 'anonymous',
+      sessionId,
+      feature: 'web_retrieval',
+    });
 
     console.log(`[CLNCH Pipeline] Step 2: Interpreting content with Gemini AI (${scraped.markdown.length} chars)...`);
     const structured = await extractOpportunityFromContent(
-      parsedUrl.href,
+      urlCheck.normalizedUrl,
       scraped.markdown,
       scraped.metadata,
-      contextHints
+      contextHints,
+      {
+        userId: userId || 'anonymous',
+        accountId: accountId || userId || 'anonymous',
+        sessionId,
+        distinctId,
+        feature: 'ai_extraction',
+      }
     );
 
     console.log(`[CLNCH Pipeline] Success: Extracted "${structured.title}" (${structured.category})`);
-    res.json(structured);
+    res.json({
+      ...structured,
+      retrievalMetadata: scraped.retrievalResult
+        ? {
+            provider: scraped.retrievalResult.provider,
+            capability: scraped.retrievalResult.capability,
+            status: scraped.retrievalResult.status,
+            retrievedAt: scraped.retrievalResult.retrievedAt,
+            provenance: scraped.retrievalResult.provenance,
+            routing: scraped.retrievalResult.routing,
+          }
+        : undefined,
+    });
   } catch (err: unknown) {
     console.error('[CLNCH Pipeline] Extraction failed:', err);
     const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: message });
+    res.status(mapRetrievalHttpStatus(err)).json({
+      error: message,
+      code: err instanceof WebRetrievalErrorWithCode ? err.code : 'EXTRACTION_FAILED',
+    });
   }
 });
 
 // 3. AI Assistant chat endpoint with full shared context (opportunity + profile + assessment)
 app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
-  const { message, opportunity, conversationHistory, pageContent, assessment } = req.body || {};
+  const { message, opportunity, conversationHistory, pageContent, assessment, sessionId: bodySessionId } = req.body || {};
 
   if (!message || typeof message !== 'string') {
     res.status(400).json({ error: 'Message text is required.' });
@@ -178,7 +311,9 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const { userId, accountId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const sessionId = resolveSessionId(req, bodySessionId);
+    const distinctId = resolveDistinctId(req, userId);
 
     const result = await chatWithOpportunityCoach(
       message,
@@ -187,7 +322,15 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
       pageContent,
       userProfile,
       voiceProfile,
-      assessment
+      assessment,
+      undefined,
+      {
+        userId: userId || 'anonymous',
+        accountId: accountId || userId || 'anonymous',
+        sessionId,
+        distinctId,
+        feature: 'ai_chat',
+      }
     );
 
     res.json(result);
@@ -200,7 +343,7 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
 
 // 4. Eligibility and fit assessment endpoint
 app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
-  const { opportunity } = req.body || {};
+  const { opportunity, sessionId: bodySessionId } = req.body || {};
 
   if (!opportunity || typeof opportunity !== 'object') {
     res.status(400).json({ error: 'Opportunity context is required for assessment.' });
@@ -209,9 +352,17 @@ app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile } = await resolveUserProfile(authHeader);
+    const { userId, accountId, userProfile } = await resolveUserProfile(authHeader);
+    const sessionId = resolveSessionId(req, bodySessionId);
+    const distinctId = resolveDistinctId(req, userId);
 
-    const result = await assessOpportunityEligibility(opportunity, userProfile);
+    const result = await assessOpportunityEligibility(opportunity, userProfile, {
+      userId: userId || 'anonymous',
+      accountId: accountId || userId || 'anonymous',
+      sessionId,
+      distinctId,
+      feature: 'ai_assessment',
+    });
     res.json(result);
   } catch (err: unknown) {
     console.error('[CLNCH Assess] Assessment failed:', err);
@@ -222,7 +373,7 @@ app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
 
 // 5. Action preparation endpoint: "CLNCH CAN PREPARE. THE HUMAN DECIDES."
 app.post('/api/prepare-action', async (req: Request, res: Response): Promise<void> => {
-  const { opportunity, actionType, userGoal, parameters } = req.body || {};
+  const { opportunity, actionType, userGoal, parameters, sessionId: bodySessionId } = req.body || {};
 
   if (!opportunity || typeof opportunity !== 'object') {
     res.status(400).json({ error: 'Opportunity context is required.' });
@@ -236,7 +387,9 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const { userId, accountId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const sessionId = resolveSessionId(req, bodySessionId);
+    const distinctId = resolveDistinctId(req, userId);
 
     const result = await prepareActionFromIntent(
       opportunity,
@@ -244,7 +397,14 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
       userGoal || `Prepare ${actionType}`,
       userProfile,
       voiceProfile,
-      parameters
+      parameters,
+      {
+        userId: userId || 'anonymous',
+        accountId: accountId || userId || 'anonymous',
+        sessionId,
+        distinctId,
+        feature: 'ai_action_prep',
+      }
     );
 
     res.json(result);
@@ -258,7 +418,7 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
 // 6. Unified Core Intelligence Contract endpoint
 // INPUT -> CONTEXT -> INTENT -> UNDERSTAND -> REASON -> RESULT -> HUMAN DECISION
 app.post('/api/intelligence', async (req: Request, res: Response): Promise<void> => {
-  const { input, context, intent } = req.body || {};
+  const { input, context, intent, sessionId: bodySessionId } = req.body || {};
 
   if (!intent || !intent.kind) {
     res.status(400).json({ error: 'Valid intent with "kind" property is required.' });
@@ -267,33 +427,55 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const { userId, accountId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const sessionId = resolveSessionId(req, bodySessionId || context?.sessionId);
+    const distinctId = resolveDistinctId(req, userId);
+    const effectiveTracking = {
+      userId: userId || 'anonymous',
+      accountId: accountId || userId || 'anonymous',
+      sessionId,
+      distinctId,
+    };
 
     const effectiveOpportunity = context?.opportunity || {};
 
     if (intent.kind === 'understand') {
       const urlToScrape = input?.content || context?.sourceUrl;
-      if (!urlToScrape) {
+      if (!urlToScrape || typeof urlToScrape !== 'string') {
         res.status(400).json({ error: 'URL input or context.sourceUrl is required for understand intent.' });
         return;
       }
-      const scraped = await scrapeUrl(urlToScrape);
+      const urlCheck = validateTargetUrl(urlToScrape);
+      if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+        res.status(400).json({ error: urlCheck.error || 'Invalid or disallowed URL.', code: urlCheck.code });
+        return;
+      }
+      const scraped = await scrapeUrl(urlCheck.normalizedUrl, {
+        ...effectiveTracking,
+        feature: 'web_retrieval',
+      });
       const structured = await extractOpportunityFromContent(
-        urlToScrape,
+        urlCheck.normalizedUrl,
         scraped.markdown,
         scraped.metadata,
-        context?.activeTask?.notes ? { description: context.activeTask.notes } : undefined
+        context?.activeTask?.notes ? { description: context.activeTask.notes } : undefined,
+        { ...effectiveTracking, feature: 'ai_extraction' }
       );
       res.json({
         intent,
         structuredData: structured,
-        source: 'firecrawl+gemini',
+        source: `${scraped.source}+${structured.source || 'gemini'}`,
+        provenance: scraped.retrievalResult?.provenance,
+        routing: scraped.retrievalResult?.routing,
       });
       return;
     }
 
     if (intent.kind === 'assess_fit') {
-      const result = await assessOpportunityEligibility(effectiveOpportunity, userProfile);
+      const result = await assessOpportunityEligibility(effectiveOpportunity, userProfile, {
+        ...effectiveTracking,
+        feature: 'ai_assessment',
+      });
       res.json({
         intent,
         assessment: result.assessment,
@@ -311,7 +493,9 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
         context?.pageContent,
         userProfile,
         voiceProfile,
-        context?.assessment
+        context?.assessment,
+        undefined,
+        { ...effectiveTracking, feature: 'ai_chat' }
       );
       res.json({
         intent,
@@ -330,7 +514,8 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
         userGoal,
         userProfile,
         voiceProfile,
-        intent.parameters
+        intent.parameters,
+        { ...effectiveTracking, feature: 'ai_action_prep' }
       );
       res.json({
         intent,
@@ -360,11 +545,14 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
 
   try {
     const authHeader = req.headers.authorization;
-    const { userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const { userId, accountId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const resolvedSessionId = resolveSessionId(req, sessionId);
 
     const result = await clnchAgent.execute({
       inquiry: inquiry.trim(),
-      sessionId,
+      sessionId: resolvedSessionId,
+      userId,
+      accountId,
       opportunityContext,
       conversationHistory: Array.isArray(conversationHistory) ? conversationHistory : [],
       userProfile,
@@ -378,6 +566,420 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
     console.error('[CLNCH Agent API] Inquiry execution failed:', err);
     const message = err instanceof Error ? err.message : String(err);
     res.status(500).json({ error: message });
+  }
+});
+
+// 7b. Centralized Web Intelligence Retrieval & Alexandria Discovery endpoints
+app.post('/api/web/retrieve', async (req: Request, res: Response): Promise<void> => {
+  const body = req.body || {};
+  const {
+    url,
+    query,
+    sessionId: bodySessionId,
+    feature,
+    intent,
+    interactionGoal,
+    requiresJavascript,
+    requiresInteraction,
+    allowFallback,
+    maxResults,
+    searchDepth,
+    topic,
+    includeDomains,
+    excludeDomains,
+    alexandriaTool,
+  } = body;
+
+  if (!url && !query && !alexandriaTool) {
+    res.status(400).json({ error: 'A valid url, query, or alexandriaTool payload is required.' });
+    return;
+  }
+
+  if (url) {
+    const urlCheck = validateTargetUrl(String(url));
+    if (!urlCheck.valid) {
+      res.status(400).json({ error: urlCheck.error, code: urlCheck.code });
+      return;
+    }
+  }
+
+  if (interactionGoal) {
+    const readOnlyCheck = assertReadOnlyBrowserGoal(String(interactionGoal), false);
+    if (!readOnlyCheck.allowed) {
+      res.status(400).json({ error: readOnlyCheck.reason, code: 'UNTRUSTED_ACTION_BLOCKED' });
+      return;
+    }
+  }
+
+  try {
+    const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+    const sessionId = resolveSessionId(req, bodySessionId);
+
+    // Explicitly sanitize alexandriaTool
+    const sanitizedAlexandriaTool =
+      alexandriaTool &&
+      typeof alexandriaTool === 'object' &&
+      typeof alexandriaTool.provider === 'string' &&
+      typeof alexandriaTool.capability === 'string'
+        ? {
+            provider: alexandriaTool.provider.trim(),
+            capability: alexandriaTool.capability.trim(),
+            options:
+              alexandriaTool.options && typeof alexandriaTool.options === 'object'
+                ? (alexandriaTool.options as Record<string, unknown>)
+                : undefined,
+          }
+        : undefined;
+
+    const result = await routeWebIntelligence({
+      url: typeof url === 'string' ? url.trim() : undefined,
+      query: typeof query === 'string' ? query.trim() : undefined,
+      userId: userId || 'anonymous',
+      accountId: accountId || userId || 'anonymous',
+      sessionId,
+      feature: typeof feature === 'string' && feature.trim() ? feature.trim() : undefined,
+      intent,
+      interactionGoal: typeof interactionGoal === 'string' ? interactionGoal : undefined,
+      requiresJavascript: Boolean(requiresJavascript),
+      requiresInteraction: Boolean(requiresInteraction),
+      allowFallback: allowFallback !== false,
+      maxResults: typeof maxResults === 'number' ? maxResults : undefined,
+      searchDepth,
+      topic,
+      includeDomains: Array.isArray(includeDomains) ? includeDomains : undefined,
+      excludeDomains: Array.isArray(excludeDomains) ? excludeDomains : undefined,
+      alexandriaTool: sanitizedAlexandriaTool,
+      humanApprovedAction: false, // Server endpoint enforces read-only retrieval boundary
+    });
+
+    if (result.status === 'failed') {
+      const code = result.error?.code;
+      const status =
+        code === 'INVALID_URL' ||
+        code === 'SSRF_BLOCKED' ||
+        code === 'INVALID_REQUEST' ||
+        code === 'CONTRACT_VALIDATION_FAILED' ||
+        code === 'UNTRUSTED_ACTION_BLOCKED'
+          ? 400
+          : code === 'QUOTA_EXCEEDED'
+            ? 402
+            : code === 'CONFIGURATION_ERROR'
+              ? 500
+              : code === 'MISSING_CREDENTIALS'
+                ? 503
+                : code === 'RATE_LIMIT'
+                  ? 429
+                  : code === 'TIMEOUT'
+                    ? 504
+                    : 502;
+      res.status(status).json(result);
+      return;
+    }
+
+    res.json(result);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/web/alexandria/discover', async (req: Request, res: Response): Promise<void> => {
+  const { query, toolDetail, limit, sessionId: bodySessionId } = req.body || {};
+  if (!query || typeof query !== 'string' || !query.trim()) {
+    res.status(400).json({ error: 'A non-empty query string is required to discover Alexandria tools.' });
+    return;
+  }
+
+  const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+  const sessionId = resolveSessionId(req, bodySessionId);
+
+  const discovery = await discoverAlexandriaTools(query.trim(), {
+    toolDetail: toolDetail === 'compact' || toolDetail === 'summary' || toolDetail === 'full' ? toolDetail : 'full',
+    limit: typeof limit === 'number' ? limit : 8,
+    userId: userId || 'anonymous',
+    accountId: accountId || userId || 'anonymous',
+    sessionId,
+  });
+
+  if (!discovery.success) {
+    const status =
+      discovery.error?.code === 'MISSING_CREDENTIALS'
+        ? 503
+        : discovery.error?.code === 'QUOTA_EXCEEDED'
+          ? 402
+          : discovery.error?.code === 'RATE_LIMIT'
+            ? 429
+            : 502;
+    res.status(status).json(discovery);
+    return;
+  }
+
+  res.json(discovery);
+});
+
+// 7c. Authenticated User-Scoped Usage Endpoints (strictly own usage only)
+app.get('/api/usage/me', async (req: Request, res: Response): Promise<void> => {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  if (!auth.userId) {
+    res.status(401).json({ error: 'Authentication required to view your usage summary.' });
+    return;
+  }
+
+  try {
+    const summary = await sharedUsageLedgerStore.getUserUsageSummary(
+      auth.userId,
+      auth.accountId || auth.userId
+    );
+    res.json(summary);
+  } catch (err: unknown) {
+    const status = err instanceof UsageStoreUnavailableError ? 503 : 500;
+    res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/usage/feedback', async (req: Request, res: Response): Promise<void> => {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  if (!auth.userId) {
+    res.status(401).json({ error: 'Authentication required to submit feedback.' });
+    return;
+  }
+
+  const { traceId, name, value, comment } = req.body || {};
+  if (!traceId || typeof traceId !== 'string' || !traceId.trim()) {
+    res.status(400).json({ error: 'Valid traceId string is required.' });
+    return;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    res.status(400).json({ error: 'Numeric feedback value is required.' });
+    return;
+  }
+
+  const outcome = await posthogTelemetry.submitUserFeedback({
+    userId: auth.userId,
+    traceId: traceId.trim(),
+    name: typeof name === 'string' && name.trim() ? name.trim() : 'user_feedback',
+    value,
+    comment: typeof comment === 'string' ? comment : undefined,
+  });
+
+  res.json(outcome);
+});
+
+// 7d. Operator-Restricted Admin Usage Intelligence Endpoints
+app.get('/api/admin/access', async (req: Request, res: Response): Promise<void> => {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  res.json({
+    authenticated: Boolean(auth.userId),
+    isAdmin: auth.isAdmin,
+  });
+});
+
+function parseAnalyticsFilterFromQuery(query: Request['query']): UsageAnalyticsFilter {
+  const presetRaw = typeof query.preset === 'string' ? query.preset : '30d';
+  const preset: TimeRangePreset =
+    presetRaw === 'today' || presetRaw === '7d' || presetRaw === '30d' || presetRaw === 'month' || presetRaw === 'custom'
+      ? presetRaw
+      : '30d';
+  const billingRaw = typeof query.billingStatus === 'string' ? query.billingStatus : undefined;
+  const billingStatus: UsageBillingStatus | undefined =
+    billingRaw === 'confirmed' ||
+    billingRaw === 'estimated' ||
+    billingRaw === 'unavailable' ||
+    billingRaw === 'provider_error' ||
+    billingRaw === 'discovery_free'
+      ? billingRaw
+      : undefined;
+
+  return {
+    preset,
+    startDate: typeof query.startDate === 'string' ? query.startDate : undefined,
+    endDate: typeof query.endDate === 'string' ? query.endDate : undefined,
+    provider: typeof query.provider === 'string' && query.provider !== 'all' ? query.provider : undefined,
+    userId: typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : undefined,
+    accountId: typeof query.accountId === 'string' && query.accountId.trim() ? query.accountId.trim() : undefined,
+    feature: typeof query.feature === 'string' && query.feature !== 'all' ? query.feature : undefined,
+    billingStatus,
+  };
+}
+
+app.get('/api/admin/usage/overview', async (req: Request, res: Response): Promise<void> => {
+  const admin = await requireAdminOperator(req, res);
+  if (!admin) return;
+
+  try {
+    const filter = parseAnalyticsFilterFromQuery(req.query);
+    const analytics = await sharedUsageLedgerStore.getOverviewAnalytics(filter);
+    res.json({
+      ...analytics,
+      posthogHealth: posthogTelemetry.getHealth(),
+    });
+  } catch (err: unknown) {
+    const status = err instanceof UsageStoreUnavailableError ? 503 : 500;
+    res.status(status).json({
+      error: err instanceof Error ? err.message : String(err),
+      code: err instanceof UsageStoreUnavailableError ? err.code : 'ADMIN_OVERVIEW_FAILED',
+    });
+  }
+});
+
+app.get('/api/admin/usage/events', async (req: Request, res: Response): Promise<void> => {
+  const admin = await requireAdminOperator(req, res);
+  if (!admin) return;
+
+  try {
+    const filter = parseAnalyticsFilterFromQuery(req.query);
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 500) : 200;
+    const events = await sharedUsageLedgerStore.listEvents(filter, limit);
+    res.json({ events });
+  } catch (err: unknown) {
+    const status = err instanceof UsageStoreUnavailableError ? 503 : 500;
+    res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/admin/pricing', async (req: Request, res: Response): Promise<void> => {
+  const admin = await requireAdminOperator(req, res);
+  if (!admin) return;
+
+  const { provider, capabilityOrModel, unitType, unitPriceUsd, outputUnitPriceUsd, cachedUnitPriceUsd, notes } =
+    req.body || {};
+
+  if (!provider || typeof provider !== 'string' || !capabilityOrModel || typeof capabilityOrModel !== 'string') {
+    res.status(400).json({ error: 'provider and capabilityOrModel are required.' });
+    return;
+  }
+
+  const validUnitTypes = ['per_1m_tokens', 'per_credit', 'per_request', 'per_step'];
+  if (!validUnitTypes.includes(unitType)) {
+    res.status(400).json({ error: `unitType must be one of ${validUnitTypes.join(', ')}` });
+    return;
+  }
+
+  if (unitPriceUsd !== null && (typeof unitPriceUsd !== 'number' || !Number.isFinite(unitPriceUsd) || unitPriceUsd < 0)) {
+    res.status(400).json({ error: 'unitPriceUsd must be null or a non-negative finite number.' });
+    return;
+  }
+
+  try {
+    const saved = await sharedUsageLedgerStore.upsertPricingConfig({
+      provider: provider.trim(),
+      capabilityOrModel: capabilityOrModel.trim(),
+      unitType,
+      unitPriceUsd,
+      outputUnitPriceUsd: typeof outputUnitPriceUsd === 'number' && Number.isFinite(outputUnitPriceUsd) ? outputUnitPriceUsd : null,
+      cachedUnitPriceUsd: typeof cachedUnitPriceUsd === 'number' && Number.isFinite(cachedUnitPriceUsd) ? cachedUnitPriceUsd : null,
+      notes: typeof notes === 'string' ? notes.trim() : undefined,
+      updatedBy: admin.email || admin.userId,
+    });
+    res.json({ success: true, config: saved });
+  } catch (err: unknown) {
+    const status = err instanceof UsageStoreUnavailableError ? 503 : 500;
+    res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/admin/alerts/rules', async (req: Request, res: Response): Promise<void> => {
+  const admin = await requireAdminOperator(req, res);
+  if (!admin) return;
+
+  const { id, ruleType, name, enabled, thresholdValue, windowHours, provider, accountId, cooldownMinutes } =
+    req.body || {};
+
+  const validRuleTypes: CostAlertRuleType[] = [
+    'monthly_spend_threshold',
+    'provider_spike',
+    'account_spend_threshold',
+    'repeated_provider_errors',
+    'cost_divergence',
+  ];
+
+  if (!validRuleTypes.includes(ruleType)) {
+    res.status(400).json({ error: 'Valid ruleType is required.' });
+    return;
+  }
+  if (typeof thresholdValue !== 'number' || !Number.isFinite(thresholdValue) || thresholdValue < 0) {
+    res.status(400).json({ error: 'thresholdValue must be a non-negative number.' });
+    return;
+  }
+
+  try {
+    const rule = await sharedUsageLedgerStore.upsertAlertRule({
+      id: typeof id === 'string' && id.trim() ? id.trim() : `rule_${ruleType}_${Date.now()}`,
+      ruleType,
+      name: typeof name === 'string' && name.trim() ? name.trim() : ruleType,
+      enabled: typeof enabled === 'boolean' ? enabled : true,
+      thresholdValue,
+      windowHours: typeof windowHours === 'number' && Number.isFinite(windowHours) ? Math.max(1, windowHours) : 24,
+      provider: typeof provider === 'string' && provider.trim() ? provider.trim() : undefined,
+      accountId: typeof accountId === 'string' && accountId.trim() ? accountId.trim() : undefined,
+      cooldownMinutes:
+        typeof cooldownMinutes === 'number' && Number.isFinite(cooldownMinutes) ? Math.max(1, cooldownMinutes) : 60,
+      updatedBy: admin.email || admin.userId,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({ success: true, rule });
+  } catch (err: unknown) {
+    const status = err instanceof UsageStoreUnavailableError ? 503 : 500;
+    res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/admin/alerts/:id/ack', async (req: Request, res: Response): Promise<void> => {
+  const admin = await requireAdminOperator(req, res);
+  if (!admin) return;
+
+  try {
+    const alert = await sharedUsageLedgerStore.acknowledgeAlert(
+      req.params.id,
+      admin.email || admin.userId || 'admin'
+    );
+    if (!alert) {
+      res.status(404).json({ error: 'Alert not found.' });
+      return;
+    }
+    res.json({ success: true, alert });
+  } catch (err: unknown) {
+    const status = err instanceof UsageStoreUnavailableError ? 503 : 500;
+    res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/admin/reconcile', async (req: Request, res: Response): Promise<void> => {
+  const admin = await requireAdminOperator(req, res);
+  if (!admin) return;
+
+  const { provider, periodStart, periodEnd, providerReportedUsage, providerConfirmedBilledUsd, notes } = req.body || {};
+
+  if (!provider || typeof provider !== 'string' || !periodStart || !periodEnd) {
+    res.status(400).json({ error: 'provider, periodStart, and periodEnd are required.' });
+    return;
+  }
+
+  if (
+    typeof providerConfirmedBilledUsd !== 'number' ||
+    !Number.isFinite(providerConfirmedBilledUsd) ||
+    providerConfirmedBilledUsd < 0
+  ) {
+    res.status(400).json({ error: 'providerConfirmedBilledUsd must be a non-negative finite number.' });
+    return;
+  }
+
+  try {
+    const { reconciliation, alertGenerated } = await sharedUsageLedgerStore.reconcileProviderBilling({
+      provider: provider.trim(),
+      periodStart: String(periodStart),
+      periodEnd: String(periodEnd),
+      providerReportedUsage:
+        providerReportedUsage && typeof providerReportedUsage === 'object' ? providerReportedUsage : {},
+      providerConfirmedBilledUsd,
+      notes: typeof notes === 'string' ? notes.trim() : undefined,
+      createdBy: admin.email || admin.userId,
+    });
+    res.json({ success: true, reconciliation, alertGenerated });
+  } catch (err: unknown) {
+    const status = err instanceof UsageStoreUnavailableError ? 503 : 500;
+    res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -544,6 +1146,14 @@ async function start() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`CLNCH full-stack server running on http://0.0.0.0:${PORT}`);
   });
+
+  const handleShutdown = () => {
+    void posthogTelemetry.shutdown().finally(() => {
+      process.exit(0);
+    });
+  };
+  process.once('SIGTERM', handleShutdown);
+  process.once('SIGINT', handleShutdown);
 }
 
 start().catch((err) => {

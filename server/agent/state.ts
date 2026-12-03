@@ -50,6 +50,7 @@ export class AgentState {
     this.context = {
       sessionId: this.sessionId,
       userId: this.userId,
+      accountId: input.accountId || this.userId,
       opportunity: input.opportunityContext,
       userProfile: input.userProfile,
       voiceProfile: input.voiceProfile,

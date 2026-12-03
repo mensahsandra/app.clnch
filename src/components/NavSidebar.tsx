@@ -14,10 +14,12 @@ import {
   GitBranch,
   Scan,
   Target,
+  BarChart3,
 } from 'lucide-react';
 import { useSidebar } from '../context/SidebarContext';
 import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
+import { checkAdminAccess } from '../services/usageService';
 
 interface NavGroup {
   groupName?: string;
@@ -140,8 +142,30 @@ export default function NavSidebar() {
   const profileRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, session } = useAuth();
   const { profile: onboardingProfile } = useOnboarding();
+  const [isAdminOperator, setIsAdminOperator] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const token = session?.access_token;
+    if (!user || !token) {
+      setIsAdminOperator(false);
+      return;
+    }
+    checkAdminAccess(token)
+      .then((res) => {
+        if (active) {
+          setIsAdminOperator(Boolean(res.isAdmin));
+        }
+      })
+      .catch(() => {
+        if (active) setIsAdminOperator(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, session?.access_token]);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent | TouchEvent) {
@@ -307,6 +331,39 @@ export default function NavSidebar() {
             })}
           </div>
         ))}
+        {isAdminOperator && (
+          <div className="space-y-0.5">
+            <div className="mx-1 mb-2.5 h-px bg-gradient-to-r from-charcoal/14 via-charcoal/6 to-transparent" />
+            {expanded && (
+              <div className="px-2 mb-1 text-[9px] font-bold text-slate/55 uppercase tracking-wider">
+                OPERATOR
+              </div>
+            )}
+            <NavTooltip label="Usage Intelligence" show={!expanded}>
+              <button
+                type="button"
+                onClick={() => navigate('/admin/usage')}
+                aria-label="Usage Intelligence"
+                aria-current={isActive('/admin/usage') ? 'page' : undefined}
+                style={{
+                  color: isActive('/admin/usage') ? 'var(--color-accent)' : 'var(--sidebar-text)',
+                  backgroundColor: isActive('/admin/usage')
+                    ? 'var(--color-accent-subtle, rgba(244,115,22,0.12))'
+                    : 'transparent',
+                  fontWeight: isActive('/admin/usage') ? 600 : 500,
+                }}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange cursor-pointer hover:bg-cream-fill ${
+                  !expanded ? 'justify-center' : ''
+                }`}
+              >
+                <BarChart3 className="w-[17px] h-[17px] flex-shrink-0" aria-hidden="true" />
+                {expanded && (
+                  <span className="whitespace-nowrap overflow-hidden truncate">Usage Intelligence</span>
+                )}
+              </button>
+            </NavTooltip>
+          </div>
+        )}
       </nav>
 
       {/* Support & Settings links + User profile / Account footer */}

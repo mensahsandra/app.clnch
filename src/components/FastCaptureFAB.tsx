@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react';
 import FastCaptureModal, { type CaptureData } from './FastCaptureModal';
 import { useFastCapture } from '../context/FastCaptureContext';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
+import { analytics } from '../services/analytics';
 
 export default function FastCaptureFAB() {
   const [modalOpen, setModalOpen] = useState(false);
@@ -11,6 +12,13 @@ export default function FastCaptureFAB() {
   const navigate = useNavigate();
 
   const handleSubmit = async (data: CaptureData) => {
+    analytics.trackCaptureEvent('submitted', {
+      destination: data.destination,
+      has_url: Boolean(data.link && !data.sourceInfo?.hasSourceRemoved),
+      category_count: data.categoryHints?.length ?? 0,
+      has_screenshots: Boolean(data.screenshots?.length),
+    });
+
     // 1. Destination: Existing Chat
     if (data.destination === 'existing_chat' && data.targetSessionId) {
       const parts: string[] = [];
@@ -80,7 +88,13 @@ export default function FastCaptureFAB() {
       <button
         type="button"
         data-tour="fast-capture"
-        onClick={() => setModalOpen((prev) => !prev)}
+        onClick={() => {
+          setModalOpen((prev) => {
+            const next = !prev;
+            if (next) analytics.trackCaptureEvent('modal_opened');
+            return next;
+          });
+        }}
         aria-expanded={modalOpen}
         aria-label={modalOpen ? 'Close capture pad' : 'Bring to CLNCH'}
         title="Bring to CLNCH"

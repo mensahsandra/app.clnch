@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { analytics } from './analytics';
 import type { Opportunity, OpportunityCategory } from '../types';
 import type {
   ClnchInput,
@@ -48,6 +49,10 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   const { data: { session } } = await supabase.auth.getSession();
   if (session?.access_token) {
     headers['Authorization'] = `Bearer ${session.access_token}`;
+  }
+  const distinctId = analytics.getDistinctId();
+  if (distinctId) {
+    headers['X-PostHog-Distinct-Id'] = distinctId;
   }
   return headers;
 }

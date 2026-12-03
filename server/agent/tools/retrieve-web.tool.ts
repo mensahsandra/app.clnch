@@ -1,8 +1,32 @@
-import { scrapeUrl, type ScrapeResult } from '../../web-intelligence';
+import {
+  webRouter,
+  validateTargetUrl,
+  assertReadOnlyBrowserGoal,
+  type WebRetrievalResult,
+  type WebSourceReference,
+  type RetrievalProvenance,
+  type RetrievalRoutingMetadata,
+} from '../../web';
 import type { ToolDefinition, ToolResult, AgentContext } from '../types';
 
 export interface RetrieveWebInput {
-  url: string;
+  url?: string;
+  query?: string;
+  mode?:
+    | 'auto'
+    | 'url_extraction'
+    | 'web_discovery'
+    | 'semantic_discovery'
+    | 'specialized_data'
+    | 'browser_interaction';
+  interactionGoal?: string;
+  requiresJavascript?: boolean;
+  requiresInteraction?: boolean;
+  alexandriaTool?: {
+    provider: string;
+    capability: string;
+    options?: Record<string, unknown>;
+  };
 }
 
 export interface RetrieveWebOutput {
@@ -13,19 +37,57 @@ export interface RetrieveWebOutput {
   markdown: string;
   contentLength: number;
   source: string;
-  status: 'success';
+  provider: string;
+  capability: string;
+  status: 'success' | 'partial';
+  sources?: WebSourceReference[];
+  provenance?: RetrievalProvenance;
+  routing?: RetrievalRoutingMetadata;
+  usageAttribution?: WebRetrievalResult['usageAttribution'];
+  retrievalResult: WebRetrievalResult;
 }
 
 export const retrieveWebTool: ToolDefinition<RetrieveWebInput, RetrieveWebOutput> = {
   name: 'retrieve_web',
   description:
-    'Retrieves clean markdown webpage content and metadata from a target URL via Firecrawl web intelligence.',
+    'Retrieves web content, conducts web discovery, or inspects specialized connectors via the centralized CLNCH Web Intelligence Router (Firecrawl v2, Alexandria, Tavily, TinyFish, Exa).',
   schema: {
     fields: {
       url: {
         type: 'string',
-        description: 'The valid HTTP/HTTPS URL of the opportunity or webpage to retrieve.',
-        required: true,
+        description: 'Valid public HTTP/HTTPS URL to retrieve or interact with (read-only).',
+        required: false,
+      },
+      query: {
+        type: 'string',
+        description: 'Research or discovery query when searching across the web or Alexandria.',
+        required: false,
+      },
+      mode: {
+        type: 'string',
+        description:
+          'Routing mode: auto, url_extraction, web_discovery, semantic_discovery, specialized_data, or browser_interaction.',
+        required: false,
+      },
+      interactionGoal: {
+        type: 'string',
+        description: 'Read-only extraction instruction for dynamic/browser-rendered pages.',
+        required: false,
+      },
+      requiresJavascript: {
+        type: 'boolean',
+        description: 'Whether the target page requires JS rendering wait.',
+        required: false,
+      },
+      requiresInteraction: {
+        type: 'boolean',
+        description: 'Whether interactive read-only browser rendering (TinyFish) is needed.',
+        required: false,
+      },
+      alexandriaTool: {
+        type: 'object',
+        description: 'Optional inspected Firecrawl Alexandria tool descriptor and validated options.',
+        required: false,
       },
     },
   },
@@ -35,38 +97,100 @@ export const retrieveWebTool: ToolDefinition<RetrieveWebInput, RetrieveWebOutput
     requiresApproval: false,
   },
   validate(input: RetrieveWebInput) {
-    if (!input.url || typeof input.url !== 'string') {
-      return { valid: false, error: 'A valid URL string is required.' };
+    const hasUrl = typeof input.url === 'string' && input.url.trim().length > 0;
+    const hasQuery = typeof input.query === 'string' && input.query.trim().length > 0;
+    const hasAlexandria = Boolean(input.alexandriaTool?.provider && input.alexandriaTool?.capability);
+
+    if (!hasUrl && !hasQuery && !hasAlexandria) {
+      return {
+        valid: false,
+        error: 'A valid HTTP/HTTPS URL, search query, or Alexandria tool specification is required.',
+      };
     }
-    try {
-      const parsed = new URL(input.url.trim());
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return { valid: false, error: 'URL must use http or https protocol.' };
+
+    if (hasUrl) {
+      const check = validateTargetUrl(input.url!);
+      if (!check.valid) {
+        return { valid: false, error: check.error || 'Invalid or unsafe target URL.' };
       }
-    } catch {
-      return { valid: false, error: 'Invalid URL format provided.' };
     }
+
+    if (input.interactionGoal) {
+      const readOnlyCheck = assertReadOnlyBrowserGoal(input.interactionGoal, false);
+      if (!readOnlyCheck.allowed) {
+        return { valid: false, error: readOnlyCheck.reason };
+      }
+    }
+
     return { valid: true };
   },
   async execute(input: RetrieveWebInput, _context: AgentContext): Promise<ToolResult<RetrieveWebOutput>> {
     try {
-      const url = input.url.trim();
-      const scraped: ScrapeResult = await scrapeUrl(url);
+      const sanitizedAlexandriaTool = input.alexandriaTool
+        ? {
+            provider: String(input.alexandriaTool.provider),
+            capability: String(input.alexandriaTool.capability),
+            options:
+              input.alexandriaTool.options && typeof input.alexandriaTool.options === 'object'
+                ? input.alexandriaTool.options
+                : undefined,
+          }
+        : undefined;
+
+      const result = await webRouter.retrieve({
+        url: input.url?.trim(),
+        query: input.query?.trim(),
+        userId: _context.userId || 'anonymous',
+        accountId: _context.accountId || _context.userId || 'anonymous',
+        sessionId: _context.sessionId,
+        feature: 'agent_orchestration',
+        intent: input.mode ?? 'auto',
+        interactionGoal: input.interactionGoal,
+        requiresJavascript: input.requiresJavascript,
+        requiresInteraction: input.requiresInteraction,
+        alexandriaTool: sanitizedAlexandriaTool,
+      });
+
+      if (result.status === 'failed' || (!result.content && (!result.sources || result.sources.length === 0))) {
+        return {
+          success: false,
+          error: result.error?.message || 'Web intelligence retrieval returned no usable content.',
+          metadata: {
+            provider: result.provider,
+            capability: result.capability,
+            errorCode: result.error?.code,
+            routing: result.routing,
+            usageAttribution: result.usageAttribution,
+          },
+        };
+      }
 
       return {
         success: true,
         data: {
-          url,
-          title: scraped.metadata.title,
-          description: scraped.metadata.description,
-          siteName: scraped.metadata.ogSiteName,
-          markdown: scraped.markdown,
-          contentLength: scraped.markdown.length,
-          source: scraped.source,
-          status: 'success',
+          url: result.url || input.url?.trim() || '',
+          title: result.title || (result.metadata?.title as string | undefined),
+          description: result.description || (result.metadata?.description as string | undefined),
+          siteName: result.metadata?.ogSiteName as string | undefined,
+          markdown: result.content,
+          contentLength: result.content.length,
+          source: result.provider,
+          provider: result.provider,
+          capability: result.capability,
+          status: result.status === 'partial' ? 'partial' : 'success',
+          sources: result.sources,
+          provenance: result.provenance,
+          routing: result.routing,
+          usageAttribution: result.usageAttribution,
+          retrievalResult: result,
         },
         metadata: {
-          source: scraped.source,
+          source: result.provider,
+          capability: result.capability,
+          subCapability: result.subCapability,
+          routing: result.routing,
+          provenance: result.provenance,
+          usageAttribution: result.usageAttribution,
         },
       };
     } catch (err: unknown) {

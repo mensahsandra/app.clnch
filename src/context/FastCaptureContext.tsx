@@ -15,6 +15,7 @@ import {
 import { useOpportunities } from './OpportunitiesContext';
 import { useAuth } from './AuthContext';
 import { supabase } from '../services/supabase';
+import { analytics } from '../services/analytics';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
 import type { Opportunity } from '../types';
 
@@ -189,11 +190,26 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
 
         await appendSessionMessage(session.id, 'assistant', welcomeText);
 
+        analytics.trackCaptureEvent('succeeded', {
+          category: opp.category,
+          hostname: (() => {
+            try {
+              return new URL(url).hostname;
+            } catch {
+              return undefined;
+            }
+          })(),
+        });
+
         setStatus('success');
         setMessage(`Captured: ${opp.title}`);
         navigate(`/chat/${session.id}`);
         setTimeout(dismiss, 4000);
       } catch (err) {
+        analytics.trackCaptureEvent('failed', {
+          error_message: err instanceof Error ? err.message : 'Capture failed',
+        });
+        analytics.trackError('fast_capture', err);
         setStatus('error');
         setMessage(err instanceof Error ? err.message : 'Capture failed');
         setTimeout(dismiss, 5000);
@@ -217,6 +233,7 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
   );
 
   const captureFromClipboard = useCallback(async () => {
+    analytics.trackCaptureEvent('clipboard_attempted');
     try {
       const text = await navigator.clipboard.readText();
       const url = extractUrlFromText(text);
@@ -227,7 +244,8 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
         return;
       }
       await runCapture(url);
-    } catch {
+    } catch (err) {
+      analytics.trackError('fast_capture_clipboard', err);
       setStatus('error');
       setMessage('Allow clipboard access to use Fast-Capture');
       setTimeout(dismiss, 4000);

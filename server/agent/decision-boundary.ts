@@ -68,17 +68,47 @@ export class DeterministicRuleDecisionPolicy implements DecisionPolicyBoundary {
     inquiry: string,
     context: AgentContext
   ): Promise<NextCapabilityDecision> {
-    const text = inquiry.toLowerCase();
-    if (text.startsWith('http://') || text.startsWith('https://') || !context.opportunity?.title) {
-      return { capability: 'retrieve_web', reason: 'Opportunity needs retrieval or update' };
+    const trimmed = inquiry.trim();
+    const urlMatch = trimmed.match(/https?:\/\/[^\s]+/i);
+    if (urlMatch) {
+      return {
+        capability: 'retrieve_web',
+        parameters: { url: urlMatch[0], mode: 'url_extraction' },
+        reason: 'Inquiry contains an external URL requiring primary web retrieval.',
+      };
+    }
+
+    const text = trimmed.toLowerCase();
+    if (
+      /\b(search the web|find online|look up online|discover|web search|latest news|alexandria)\b/i.test(
+        text
+      )
+    ) {
+      return {
+        capability: 'retrieve_web',
+        parameters: {
+          query: trimmed,
+          mode: /\balexandria\b/i.test(text) ? 'specialized_data' : 'web_discovery',
+        },
+        reason: 'Inquiry requests live web discovery or specialized connector lookup.',
+      };
     }
     if (text.includes('fit') || text.includes('assess')) {
-      return { capability: 'assess_fit', reason: 'User requested fit assessment' };
+      if (context.opportunity?.title) {
+        return { capability: 'assess_fit', reason: 'User requested fit assessment' };
+      }
+      return {
+        capability: 'none',
+        reason: 'Eligibility question without loaded opportunity record; answer conversationally or request link.',
+      };
     }
     if (text.includes('draft') || text.includes('prepare') || text.includes('save')) {
       return { capability: 'prepare_action', reason: 'User requested consequential action preparation' };
     }
-    return { capability: 'get_context', reason: 'Gather contextual intelligence' };
+    if (context.userId) {
+      return { capability: 'get_context', reason: 'Gather authenticated contextual intelligence' };
+    }
+    return { capability: 'none', reason: 'Proceed to direct conversational synthesis' };
   }
 
   public async evaluateHumanReviewRequirement(

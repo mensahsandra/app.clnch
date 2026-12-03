@@ -113,15 +113,15 @@ export const getContextTool: ToolDefinition<GetContextInput, GetContextOutput> =
         const oppRecord = await fetchOpportunity(String(session.opportunity_id), context.userId);
         if (oppRecord) {
           oppContext = {
-            title: (oppRecord.title as string) || session.opportunity_title,
-            org: (oppRecord.organization as string) || session.opportunity_org,
+            title: (oppRecord.title as string) || (session.opportunity_title as string | undefined),
+            org: (oppRecord.organization as string) || (session.opportunity_org as string | undefined),
             category: (oppRecord.category as string) || undefined,
             requirements: (oppRecord.requirements as string[]) || undefined,
             deadline: (oppRecord.deadline as string) || undefined,
             location: (oppRecord.location as string) || undefined,
             description: (oppRecord.description as string) || undefined,
             award_value: (oppRecord.award_value as string) || undefined,
-            link: (oppRecord.link as string) || session.opportunity_link,
+            link: (oppRecord.link as string) || (session.opportunity_link as string | undefined),
             application_url: (oppRecord.application_url as string) || undefined,
           };
         }

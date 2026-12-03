@@ -1,3 +1,13 @@
+import {
+  webRouter,
+  getWebIntelligenceHealth,
+  getWebIntelligenceHealthAsync,
+  type AlexandriaDiscoveredTool,
+  type WebIntelligenceHealthSnapshot,
+  type WebRetrievalRequest,
+  type WebRetrievalResult,
+} from './web';
+
 export interface ScrapeResult {
   markdown: string;
   metadata: {
@@ -5,66 +15,154 @@ export interface ScrapeResult {
     description?: string;
     ogSiteName?: string;
   };
-  source: 'firecrawl' | 'fallback';
+  source: 'firecrawl' | 'tinyfish' | 'fallback';
+  retrievalResult?: WebRetrievalResult;
+}
+
+export class WebRetrievalErrorWithCode extends Error {
+  public readonly code: string;
+  public readonly httpStatus?: number;
+  public readonly result?: WebRetrievalResult;
+
+  constructor(message: string, code: string, httpStatus?: number, result?: WebRetrievalResult) {
+    super(message);
+    this.name = 'WebRetrievalErrorWithCode';
+    this.code = code;
+    this.httpStatus = httpStatus;
+    this.result = result;
+  }
 }
 
 export function getFirecrawlApiKey(): string | null {
   return process.env.FIRECRAWL_API_KEY?.trim() || null;
 }
 
-export async function scrapeUrl(url: string): Promise<ScrapeResult> {
-  const apiKey = getFirecrawlApiKey();
+/**
+ * Backward-compatible single-URL extraction facade backed by the centralized
+ * CLNCH WebRetrievalRouter (Firecrawl v2 primary + bounded TinyFish fallback).
+ */
+export async function scrapeUrl(
+  url: string,
+  options?: Pick<
+    WebRetrievalRequest,
+    | 'requiresJavascript'
+    | 'requiresInteraction'
+    | 'interactionGoal'
+    | 'allowFallback'
+    | 'timeoutMs'
+    | 'userId'
+    | 'accountId'
+    | 'sessionId'
+    | 'feature'
+    | 'requestId'
+  >
+): Promise<ScrapeResult> {
+  const result = await webRouter.retrieve({
+    url,
+    userId: options?.userId,
+    accountId: options?.accountId,
+    sessionId: options?.sessionId,
+    feature: options?.feature || 'web_retrieval',
+    requestId: options?.requestId,
+    intent: options?.requiresInteraction || options?.interactionGoal ? 'browser_interaction' : 'url_extraction',
+    requiresJavascript: options?.requiresJavascript,
+    requiresInteraction: options?.requiresInteraction,
+    interactionGoal: options?.interactionGoal,
+    allowFallback: options?.allowFallback ?? true,
+    timeoutMs: options?.timeoutMs,
+  });
 
-  if (!apiKey) {
-    throw new Error(
-      'Web extraction provider is unconfigured: FIRECRAWL_API_KEY is not set in server environment.'
+  if (result.status === 'failed' || !result.content) {
+    const code = result.error?.code || 'PROVIDER_UNAVAILABLE';
+    const message =
+      result.error?.message ||
+      'Web content could not be retrieved from the target URL.';
+    throw new WebRetrievalErrorWithCode(
+      `Web extraction failed (${code}): ${message}`,
+      code,
+      result.error?.httpStatus,
+      result
     );
   }
 
-  // Use Firecrawl v1 scrape endpoint
-  try {
-    const response = await fetch('https://api.firecrawl.dev/v1/scrape', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        url,
-        formats: ['markdown'],
-      }),
-    });
+  return {
+    markdown: result.content,
+    metadata: {
+      title: result.title || (result.metadata?.title as string | undefined),
+      description: result.description || (result.metadata?.description as string | undefined),
+      ogSiteName: result.metadata?.ogSiteName as string | undefined,
+    },
+    source: result.provider === 'firecrawl' ? 'firecrawl' : result.provider === 'tinyfish' ? 'tinyfish' : 'fallback',
+    retrievalResult: result,
+  };
+}
 
-    const data = await response.json().catch(() => ({}));
+export async function routeWebIntelligence(request: WebRetrievalRequest): Promise<WebRetrievalResult> {
+  return webRouter.retrieve(request);
+}
 
-    if (!response.ok) {
-      const errMsg =
-        data.error || data.message || `Firecrawl request failed with status ${response.status}`;
-      throw new Error(`Firecrawl API error: ${errMsg}`);
-    }
-
-    const payload = data.data || data;
-    const markdown = payload.markdown || '';
-
-    if (!markdown || markdown.trim().length < 40) {
-      throw new Error(
-        'The target webpage returned empty or insufficient content. It may be behind an authentication wall or require client-side execution.'
-      );
-    }
-
-    return {
-      markdown: markdown.trim(),
-      metadata: {
-        title: payload.metadata?.title || undefined,
-        description: payload.metadata?.description || undefined,
-        ogSiteName: payload.metadata?.ogSiteName || undefined,
-      },
-      source: 'firecrawl',
-    };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    // As per specification: If Firecrawl is unavailable, do not silently treat a fallback as equivalent.
-    // Return a clear error identifying the Firecrawl failure.
-    throw new Error(`Web extraction failed via Firecrawl: ${message}`);
+export async function discoverWeb(
+  query: string,
+  options?: {
+    semantic?: boolean;
+    maxResults?: number;
+    searchDepth?: 'basic' | 'advanced';
+    topic?: 'general' | 'news' | 'finance';
+    includeDomains?: string[];
+    excludeDomains?: string[];
+    userId?: string;
+    accountId?: string;
+    sessionId?: string;
+    feature?: string;
+    requestId?: string;
   }
+): Promise<WebRetrievalResult> {
+  return webRouter.retrieve({
+    query,
+    userId: options?.userId,
+    accountId: options?.accountId,
+    sessionId: options?.sessionId,
+    feature: options?.feature || 'web_research',
+    requestId: options?.requestId,
+    intent: options?.semantic ? 'semantic_discovery' : 'web_discovery',
+    maxResults: options?.maxResults,
+    searchDepth: options?.searchDepth,
+    topic: options?.topic,
+    includeDomains: options?.includeDomains,
+    excludeDomains: options?.excludeDomains,
+  });
+}
+
+export async function discoverAlexandriaTools(
+  query: string,
+  options?: {
+    toolDetail?: 'compact' | 'summary' | 'full';
+    limit?: number;
+    userId?: string;
+    accountId?: string;
+    sessionId?: string;
+    feature?: string;
+    requestId?: string;
+  }
+): Promise<{
+  success: boolean;
+  tools: AlexandriaDiscoveredTool[];
+  error?: { code: string; message: string };
+}> {
+  return webRouter.discoverAlexandriaTools(query, options);
+}
+
+export async function queryAlexandria(request: WebRetrievalRequest): Promise<WebRetrievalResult> {
+  return webRouter.retrieve({
+    ...request,
+    intent: 'specialized_data',
+  });
+}
+
+export function getWebHealthSnapshot(): WebIntelligenceHealthSnapshot {
+  return getWebIntelligenceHealth();
+}
+
+export async function getWebHealthSnapshotAsync(): Promise<WebIntelligenceHealthSnapshot> {
+  return getWebIntelligenceHealthAsync();
 }

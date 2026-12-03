@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useOnboarding, ONBOARDING_STEPS, ROLE_TYPES, OPPORTUNITY_TYPES } from '../context/OnboardingContext';
 import { useTheme } from '../context/ThemeContext';
+import { analytics } from '../services/analytics';
 import {
   Rocket,
   User,
@@ -65,16 +66,24 @@ export default function OnboardingWizard() {
   }, [step, handleStep]);
 
   const handleSkip = useCallback(async () => {
+    analytics.trackOnboardingEvent('skipped', { step: safeStepIndex + 1 });
     setCompleted(true);
     await saveProfile({ completed: true });
     navigate('/');
-  }, [setCompleted, saveProfile, navigate]);
+  }, [safeStepIndex, setCompleted, saveProfile, navigate]);
 
   const handleFinish = useCallback(async () => {
+    analytics.trackOnboardingEvent('completed', {
+      steps_total: totalSteps,
+      opportunity_types_count: profile.opportunityTypes.length,
+      theme: profile.theme,
+      extension_installed: profile.extensionInstalled,
+      has_role_type: Boolean(profile.roleType),
+    });
     setCompleted(true);
     await saveProfile({ completed: true });
     navigate('/');
-  }, [setCompleted, saveProfile, navigate]);
+  }, [totalSteps, profile.opportunityTypes.length, profile.theme, profile.extensionInstalled, profile.roleType, setCompleted, saveProfile, navigate]);
 
   const handleThemeSelect = useCallback(
     (themeId: string) => {
@@ -114,6 +123,13 @@ export default function OnboardingWizard() {
       setAppTheme(profile.theme as 'warm' | 'forest' | 'clay' | 'system');
     }
   }, [profile.theme, setAppTheme]);
+
+  useEffect(() => {
+    analytics.trackOnboardingEvent('step_viewed', {
+      step_number: safeStepIndex + 1,
+      step_name: ONBOARDING_STEPS[safeStepIndex],
+    });
+  }, [safeStepIndex]);
 
   return (
     <div className="min-h-screen bg-cream flex flex-col items-center justify-center p-4 overflow-hidden">

@@ -31,6 +31,7 @@ import {
   Square,
 } from 'lucide-react';
 import { supabase } from '../services/supabase';
+import { analytics } from '../services/analytics';
 import { useOpportunities } from '../context/OpportunitiesContext';
 import {
   chatWithAssistant,
@@ -412,6 +413,9 @@ export default function ChatPage() {
     if (assessing || !opportunity) return;
     setAssessing(true);
     setAssessError(null);
+    analytics.trackResearchEvent('fit_assessment_started', {
+      category: opportunity.category,
+    });
     try {
       const result = await assessFit({
         title: opportunity.title,
@@ -429,6 +433,10 @@ export default function ChatPage() {
       });
       setAssessment(result.assessment);
       setStage('assess');
+      analytics.trackResearchEvent('fit_assessment_completed', {
+        fit_rating: result.assessment.fit_rating,
+        category: opportunity.category,
+      });
 
       if (sessionId) {
         saveSessionMetadata(sessionId, {
@@ -447,6 +455,8 @@ export default function ChatPage() {
       setMessages((prev) => [...prev, summaryMsg]);
       saveMessage(summaryMsg);
     } catch (err) {
+      analytics.trackResearchEvent('fit_assessment_failed');
+      analytics.trackError('fit_assessment', err);
       setAssessError(err instanceof Error ? err.message : 'Assessment failed');
     } finally {
       setAssessing(false);
@@ -474,6 +484,9 @@ export default function ChatPage() {
       setPreparedAction(res.preparedAction);
       setShowApprovalModal(true);
       setStage('prepare');
+      analytics.trackResearchEvent('action_prepared', {
+        action_type: res.preparedAction.actionType,
+      });
       if (sessionId) {
         saveSessionMetadata(sessionId, {
           preparedActions: [res.preparedAction],
@@ -535,9 +548,11 @@ export default function ChatPage() {
         setMessages((prev) => [...prev, confirmMsg]);
         saveMessage(confirmMsg);
       }
+      analytics.trackResearchEvent('action_approved', { action_type: action.actionType });
       setShowApprovalModal(false);
       setPreparedAction(null);
     } catch (err) {
+      analytics.trackError('approve_action', err);
       console.error('Failed to execute approved action:', err);
     } finally {
       setIsExecutingAction(false);
@@ -545,6 +560,9 @@ export default function ChatPage() {
   };
 
   const handleRejectAction = () => {
+    analytics.trackResearchEvent('action_rejected', {
+      action_type: preparedAction?.actionType,
+    });
     setShowApprovalModal(false);
     setPreparedAction(null);
   };
@@ -567,6 +585,12 @@ export default function ChatPage() {
     const isUrl = Boolean(queryText.match(/https?:\/\//i));
     setProgressStatus(isUrl ? 'Reading webpage…' : 'Analyzing context…');
     saveMessage(userMsg);
+    const startedAt = Date.now();
+    analytics.trackResearchEvent('agent_inquiry_started', {
+      has_url: isUrl,
+      stage,
+      has_opportunity_context: Boolean(opportunity),
+    });
 
     try {
       const conversationHistory = messages.map((m) => ({ role: m.role, content: m.content }));
@@ -584,6 +608,15 @@ export default function ChatPage() {
         } : undefined,
         conversationHistory,
         currentStage: stage,
+      });
+
+      analytics.trackResearchEvent('agent_inquiry_completed', {
+        has_url: isUrl,
+        latency_ms: Date.now() - startedAt,
+        understanding_category: res.contentUnderstanding?.category,
+        is_opportunity: res.contentUnderstanding?.isOpportunity,
+        artifacts_count: res.artifacts?.length ?? 0,
+        requires_approval: Boolean(res.pendingApproval),
       });
 
       const assistantMsg: Message = {
@@ -627,6 +660,11 @@ export default function ChatPage() {
       }
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Failed to get response';
+      analytics.trackResearchEvent('agent_inquiry_failed', {
+        has_url: isUrl,
+        latency_ms: Date.now() - startedAt,
+      });
+      analytics.trackError('agent_inquiry', err);
       setError(errorMsg);
       const assistantMsg: Message = {
         id: (Date.now() + 1).toString(),
@@ -724,6 +762,7 @@ export default function ChatPage() {
         return;
     }
     if (shareUrl) window.open(shareUrl, '_blank', 'width=600,height=500');
+    analytics.trackResearchEvent('coach_shared', { platform });
     setShowShareMenu(false);
   };
 
@@ -1017,7 +1056,10 @@ export default function ChatPage() {
         </div>
 
         {/* Message Timeline */}
-        <div className="flex-1 overflow-y-auto scrollbar-thin px-6 py-5 space-y-5 relative z-10">
+        <div
+          data-ph-mask="true"
+          className="flex-1 overflow-y-auto scrollbar-thin px-6 py-5 space-y-5 relative z-10 ph-no-capture"
+        >
           {opportunity?.link && (
             <div className="mb-2 max-w-3xl">
               <WebPreviewCard

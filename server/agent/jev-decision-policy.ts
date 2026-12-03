@@ -59,8 +59,8 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
         inquiry: inquiry.trim(),
         hasOpportunity: Boolean(context.opportunity?.title),
         opportunityTitle: context.opportunity?.title || null,
-        currentStage: context.lifecycleStage,
-        hasUserProfile: Boolean(context.userProfile?.name),
+        currentStage: context.currentStage,
+        hasUserProfile: Boolean(context.userProfile?.preferredName || context.userProfile?.fullName),
       };
 
       const response = await this.client.evaluate(state, {
@@ -85,7 +85,7 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
         eligibility: 'assess',
         preparation: 'prepare',
         research: 'understand',
-        status_update: 'track',
+        status_update: 'monitor',
         inquiry: 'inquiry',
         unclear: 'inquiry',
       };
@@ -118,7 +118,7 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
     if (text.startsWith('http://') || text.startsWith('https://')) {
       return {
         capability: 'retrieve_web',
-        parameters: { url: inquiry.trim() },
+        parameters: { url: inquiry.trim(), mode: 'url_extraction' },
         reason: 'Inquiry contains a direct URL requiring web intelligence retrieval.',
       };
     }
@@ -132,9 +132,9 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
         inquiry: inquiry.trim(),
         hasOpportunity: Boolean(context.opportunity?.title),
         opportunityTitle: context.opportunity?.title || null,
-        hasUserProfile: Boolean(context.userProfile?.name),
-        hasVoiceProfile: Boolean(context.voiceProfile?.tone),
-        lifecycleStage: context.lifecycleStage,
+        hasUserProfile: Boolean(context.userProfile?.preferredName || context.userProfile?.fullName),
+        hasVoiceProfile: Boolean(context.voiceProfile?.toneSchema),
+        lifecycleStage: context.currentStage,
       };
 
       const response = await this.client.evaluate(state, {
@@ -142,6 +142,7 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
           type: 'choice',
           criteria: {
             retrieve_url: 'Inquiry contains a new external web URL or explicitly asks to fetch or scrape a web page link',
+            web_discovery: 'Inquiry explicitly asks to search the web or find external sources/connectors',
             assess_eligibility: 'Inquiry asks whether the applicant qualifies, meets criteria, or is eligible for the opportunity',
             prepare_application_draft: 'Inquiry asks to draft, write, prepare, or generate an application answer, proposal, or step',
             profile_inquiry: 'Inquiry is specifically asking about applicant profile details or past achievements',
@@ -155,18 +156,37 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
       // CLNCH deterministic code composition based on structured Jev judgments:
       if (taskAnswer === 'retrieve_url') {
         const urlMatch = inquiry.match(/https?:\/\/[^\s]+/i);
+        return urlMatch
+          ? {
+              capability: 'retrieve_web',
+              parameters: { url: urlMatch[0], mode: 'url_extraction' },
+              reason: 'Jev classified request as requiring external web page ingestion.',
+            }
+          : {
+              capability: 'retrieve_web',
+              parameters: { query: inquiry.trim(), mode: 'web_discovery' },
+              reason: 'Jev classified request as requiring external web lookup.',
+            };
+      }
+
+      if (taskAnswer === 'web_discovery') {
         return {
           capability: 'retrieve_web',
-          parameters: urlMatch ? { url: urlMatch[0] } : undefined,
-          reason: 'Jev classified request as requiring external web page ingestion.',
+          parameters: { query: inquiry.trim(), mode: 'auto' },
+          reason: 'Jev classified request as requiring external web discovery.',
         };
       }
 
       if (taskAnswer === 'assess_eligibility') {
-        return {
-          capability: 'assess_fit',
-          reason: 'Jev classified request as requiring eligibility and fit assessment.',
-        };
+        return context.opportunity?.title
+          ? {
+              capability: 'assess_fit',
+              reason: 'Jev classified request as requiring eligibility and fit assessment.',
+            }
+          : {
+              capability: 'none',
+              reason: 'Eligibility inquiry without active opportunity record; handle conversationally.',
+            };
       }
 
       if (taskAnswer === 'prepare_application_draft') {
@@ -188,16 +208,16 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
         };
       }
 
-      if (!context.opportunity?.title) {
+      if (context.userId) {
         return {
           capability: 'get_context',
-          reason: 'CLNCH routing: Opportunity context is required before proceeding.',
+          reason: 'CLNCH routing: Gathering authenticated contextual intelligence for inquiry.',
         };
       }
 
       return {
-        capability: 'get_context',
-        reason: 'CLNCH routing: Gathering contextual intelligence for inquiry.',
+        capability: 'none',
+        reason: 'CLNCH routing: Proceed directly to conversational synthesis.',
       };
     } catch (err: unknown) {
       console.warn('[JevDecisionPolicy] Capability selection error, using deterministic fallback:', err);
@@ -327,7 +347,8 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
         },
       });
 
-      const catChoice = (response.answers.content_category as JevChoiceAnswer | undefined)?.choice;
+      const catAnswer = response.answers.content_category as JevChoiceAnswer | undefined;
+      const catChoice = catAnswer?.choice;
       const oppChoice = (response.answers.is_actionable_opportunity as JevChoiceAnswer | undefined)?.choice;
 
       const category = (catChoice || 'webpage') as ContentCategory;
@@ -339,7 +360,7 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
         title: content.title || content.siteName || `${category.replace(/_/g, ' ')}`,
         summary: `Understood as ${category.replace(/_/g, ' ')}. ${isOpportunity ? 'Represents an active opportunity.' : 'Informational context.'}`,
         sourceUrl: content.url,
-        confidence: response.answers.content_category?.confidence ?? 0.9,
+        confidence: catAnswer?.confidence ?? 0.9,
       };
     } catch (err: unknown) {
       console.warn('[JevDecisionPolicy] classifyContent error, falling back to deterministic baseline:', err);

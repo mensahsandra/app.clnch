@@ -16,9 +16,12 @@ import WorkflowsPage from './pages/WorkflowsPage';
 import ExtensionsPage from './pages/ExtensionsPage';
 import WrapPage from './pages/WrapPage';
 import CapturesPage from './pages/CapturesPage';
+import AdminUsagePage from './pages/AdminUsagePage';
 import AuthPage from './pages/AuthPage';
 import OnboardingWizard from './pages/OnboardingWizard';
 import SpotlightTour from './components/SpotlightTour';
+import AnalyticsConsentBanner from './components/AnalyticsConsentBanner';
+import { analytics } from './services/analytics';
 import { SidebarProvider, useSidebar } from './context/SidebarContext';
 import { OpportunitiesProvider } from './context/OpportunitiesContext';
 import { FastCaptureProvider } from './context/FastCaptureContext';
@@ -64,6 +67,7 @@ function Layout() {
             <Route path="/extensions" element={<ExtensionsPage />} />
             <Route path="/docs" element={<DocsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/admin/usage" element={<AdminUsagePage />} />
           </Routes>
         )}
       </div>
@@ -86,6 +90,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/extensions': 'Extensions | Clnch.tech',
   '/docs': 'Help & Docs | Clnch.tech',
   '/settings': 'Settings | Clnch.tech',
+  '/admin/usage': 'Usage Intelligence | Clnch.tech',
   '/onboarding': 'Onboarding | Clnch.tech',
 };
 
@@ -114,6 +119,8 @@ function AppRoutes() {
 
     const ogUrlEl = document.querySelector('meta[property="og:url"]');
     if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalUrl);
+
+    analytics.trackPageView(location.pathname, title);
   }, [location.pathname, user]);
 
   if (loading) {
@@ -198,6 +205,7 @@ function AppRoutes() {
         />
       </Routes>
       {user && completed && <SpotlightTour />}
+      <AnalyticsConsentBanner />
     </>
   );
 }

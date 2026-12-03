@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import Hls from 'hls.js';
 import { supabase } from '../services/supabase';
+import { analytics } from '../services/analytics';
 import {
   Rocket,
   CheckCircle2,
@@ -246,13 +247,21 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   const handleGoogleSignIn = useCallback(async () => {
     setSubmitting(true);
     setError('');
+    analytics.trackAuthEvent('oauth_started', { provider: 'google' });
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo: window.location.origin + '/' },
       });
-      if (error) { setError(error.message); setSubmitting(false); }
-    } catch {
+      if (error) {
+        analytics.trackAuthEvent('auth_failed', { mode: 'oauth', provider: 'google' });
+        analytics.trackError('auth_google_oauth', error);
+        setError(error.message);
+        setSubmitting(false);
+      }
+    } catch (err) {
+      analytics.trackAuthEvent('auth_failed', { mode: 'oauth', provider: 'google' });
+      analytics.trackError('auth_google_oauth', err);
       setError('Failed to initiate Google sign in');
       setSubmitting(false);
     }

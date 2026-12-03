@@ -51,7 +51,12 @@ export const assessFitTool: ToolDefinition<AssessFitInput, AssessFitOutput> = {
 
     try {
       const userProfile = context.userProfile;
-      const result = await assessOpportunityEligibility(oppToAssess, userProfile);
+      const result = await assessOpportunityEligibility(oppToAssess, userProfile, {
+        userId: context.userId,
+        accountId: context.accountId,
+        sessionId: context.sessionId,
+        feature: 'ai_assessment',
+      });
 
       return {
         success: true,

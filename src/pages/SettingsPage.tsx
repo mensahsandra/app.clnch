@@ -36,6 +36,7 @@ import { useMonitoring } from '../context/MonitoringContext';
 import { useTheme, ACCENT_OPTIONS } from '../context/ThemeContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useAuth } from '../context/AuthContext';
+import { analytics } from '../services/analytics';
 import {
   getArchivedGoals,
   restoreArchivedGoal,
@@ -223,6 +224,13 @@ export default function SettingsPage() {
   // Privacy state
   const [locationTracking, setLocationTracking] = useState(false);
   const [dataTraining, setDataTraining] = useState(true);
+  const [analyticsConsent, setAnalyticsConsent] = useState(() => analytics.hasConsent());
+
+  useEffect(() => {
+    return analytics.onConsentChange((state) => {
+      setAnalyticsConsent(state === 'granted');
+    });
+  }, []);
 
   // Capabilities state
   const [memoryEnabled, setMemoryEnabled] = useState(true);
@@ -754,6 +762,19 @@ export default function SettingsPage() {
 
           <SectionCard title="Data Tracking Controls">
             <SettingRow
+              label="Product Analytics & Session Telemetry"
+              description="Allow privacy-masked PostHog analytics to improve CLNCH reliability (inputs remain masked)"
+              checked={analyticsConsent}
+              onChange={(checked) => {
+                setAnalyticsConsent(checked);
+                if (checked) {
+                  analytics.grantConsent();
+                } else {
+                  analytics.denyConsent();
+                }
+              }}
+            />
+            <SettingRow
               label="Location Metadata Tracking"
               description="Enables geo-targeted event data processing"
               checked={locationTracking}
@@ -1023,7 +1044,7 @@ export default function SettingsPage() {
               </div>
 
               {useCustomKey && (
-                <div className="space-y-3 pt-2 animate-fade-in">
+                <div data-ph-mask="true" className="space-y-3 pt-2 animate-fade-in ph-no-capture">
                   <div>
                     <label className="text-xs font-medium text-slate mb-1 block">Provider</label>
                     <select

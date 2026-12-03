@@ -9,7 +9,10 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "lint:server": "tsc -p tsconfig.server.json --noEmit",
+    "test:web": "tsx server/web/verify-web-intelligence.ts",
+    "test:web:live": "tsx server/web/verify-web-live.ts --live"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -23,6 +26,8 @@
     "hls.js": "^1.7.3",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
+    "posthog-js": "^1.457.5",
+    "posthog-node": "^6.4.2",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "react-router-dom": "^7.18.3",

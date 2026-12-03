@@ -164,12 +164,14 @@ export async function initiateAppConnection(params: {
   try {
     const connectionRequest = await client.connectedAccounts.initiate({
       appName: params.appName.toLowerCase().replace(/\s+/g, ''),
-      redirectUrl: params.redirectUrl || undefined,
+      redirectUri: params.redirectUrl || undefined,
     });
 
     return {
       redirectUrl: connectionRequest?.redirectUrl,
-      connectionId: connectionRequest?.connectionId,
+      connectionId:
+        (connectionRequest as { connectedAccountId?: string; connectionId?: string })?.connectedAccountId ||
+        (connectionRequest as { connectionId?: string })?.connectionId,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to initiate app connection in Composio';
@@ -229,17 +231,21 @@ export async function executeComposioAction(params: {
 /**
  * Dynamically exports standard Composio tool definitions for the CLNCH Agent ToolRegistry.
  */
-export function createComposioAgentTools(): ToolDefinition[] {
+export function createComposioAgentTools(): ToolDefinition<any, any>[] {
   return [
     {
       name: 'composio_check_calendar',
       description: 'Check Google Calendar for upcoming schedule conflicts or interview slots using Composio.',
-      parameters: {
-        type: 'object',
-        properties: {
-          timeMin: { type: 'string', description: 'ISO 8601 start timestamp' },
-          timeMax: { type: 'string', description: 'ISO 8601 end timestamp' },
+      schema: {
+        fields: {
+          timeMin: { type: 'string', description: 'ISO 8601 start timestamp', required: false },
+          timeMax: { type: 'string', description: 'ISO 8601 end timestamp', required: false },
         },
+      },
+      security: {
+        requiresAuth: true,
+        isMutation: false,
+        requiresApproval: false,
       },
       execute: async (input: { timeMin?: string; timeMax?: string }) => {
         const res = await executeComposioAction({
@@ -250,25 +256,38 @@ export function createComposioAgentTools(): ToolDefinition[] {
           return {
             success: false,
             error: res.error,
-            source: 'composio',
+            metadata: { source: 'composio' },
           };
         }
         return {
           success: true,
           data: res.data,
-          source: 'composio_googlecalendar',
+          metadata: { source: 'composio_googlecalendar' },
         };
       },
     },
     {
       name: 'composio_search_emails',
       description: 'Search Gmail inbox for opportunity updates, interview requests, or decision notices using Composio.',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'Gmail search query, e.g. "interview" or "application status"' },
+      schema: {
+        fields: {
+          query: {
+            type: 'string',
+            description: 'Gmail search query, e.g. "interview" or "application status"',
+            required: true,
+          },
         },
-        required: ['query'],
+      },
+      security: {
+        requiresAuth: true,
+        isMutation: false,
+        requiresApproval: false,
+      },
+      validate: (input: { query?: string }) => {
+        if (!input?.query || typeof input.query !== 'string' || !input.query.trim()) {
+          return { valid: false, error: 'A non-empty email search query is required.' };
+        }
+        return { valid: true };
       },
       execute: async (input: { query: string }) => {
         const res = await executeComposioAction({
@@ -279,27 +298,40 @@ export function createComposioAgentTools(): ToolDefinition[] {
           return {
             success: false,
             error: res.error,
-            source: 'composio',
+            metadata: { source: 'composio' },
           };
         }
         return {
           success: true,
           data: res.data,
-          source: 'composio_gmail',
+          metadata: { source: 'composio_gmail' },
         };
       },
     },
     {
       name: 'composio_create_external_task',
       description: 'Create an external task or reminder in Notion, Linear, or GitHub via Composio.',
-      parameters: {
-        type: 'object',
-        properties: {
-          app: { type: 'string', enum: ['github', 'notion', 'linear'], description: 'Destination platform' },
-          title: { type: 'string', description: 'Title of the task or issue' },
-          description: { type: 'string', description: 'Detailed action instructions' },
+      schema: {
+        fields: {
+          app: { type: 'string', description: 'Destination platform: github, notion, or linear', required: true },
+          title: { type: 'string', description: 'Title of the task or issue', required: true },
+          description: { type: 'string', description: 'Detailed action instructions', required: false },
         },
-        required: ['app', 'title'],
+      },
+      security: {
+        requiresAuth: true,
+        isMutation: true,
+        requiresApproval: true,
+        consequence: 'Creates an external issue, task, or database page in the connected Notion, Linear, or GitHub account.',
+      },
+      validate: (input: { app?: string; title?: string }) => {
+        if (!input?.app || !['github', 'notion', 'linear'].includes(input.app)) {
+          return { valid: false, error: 'app must be one of github, notion, or linear.' };
+        }
+        if (!input?.title || typeof input.title !== 'string' || !input.title.trim()) {
+          return { valid: false, error: 'title is required to create an external task.' };
+        }
+        return { valid: true };
       },
       execute: async (input: { app: string; title: string; description?: string }) => {
         let actionName = 'GITHUB_CREATE_AN_ISSUE';
@@ -314,7 +346,7 @@ export function createComposioAgentTools(): ToolDefinition[] {
           success: res.success,
           data: res.data,
           error: res.error,
-          source: `composio_${input.app}`,
+          metadata: { source: `composio_${input.app}` },
         };
       },
     },

@@ -77,7 +77,13 @@ export const prepareActionTool: ToolDefinition<PrepareActionInput, PrepareAction
         input.userGoal.trim(),
         context.userProfile,
         context.voiceProfile,
-        input.parameters
+        input.parameters,
+        {
+          userId: context.userId,
+          accountId: context.accountId,
+          sessionId: context.sessionId,
+          feature: 'ai_action_prep',
+        }
       );
 
       // Force status to pending_approval — strictly no execution
