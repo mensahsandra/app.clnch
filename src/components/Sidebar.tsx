@@ -80,8 +80,13 @@ export default function Sidebar({ onClose }: SidebarProps) {
       <header className="sticky top-0 bg-cream/95 backdrop-blur-sm z-10 px-4 py-3 border-b border-card-border">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg overflow-hidden shadow-md">
-              <img src="/icons/clnch_icon.png" alt="CLNCH" className="w-full h-full object-cover" />
+            <div className="relative w-8 h-8 rounded-lg overflow-hidden bg-[#0E242B] border border-[#1B3A44] shadow-md">
+              <img
+                src="/assets/aistudio/clnch-paper-plane-transparent_d0c5ef19.png"
+                alt="CLNCH"
+                referrerPolicy="no-referrer"
+                className="w-[69px] h-[62px] max-w-none absolute left-[-25px] top-[-20.5px] pointer-events-none select-none"
+              />
             </div>
             <span className="text-charcoal font-bold text-lg tracking-wide uppercase">
               CLNCH

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { OnboardingProvider, useOnboarding } from './context/OnboardingContext';
@@ -71,9 +72,45 @@ function Layout() {
   );
 }
 
+const ROUTE_TITLES: Record<string, string> = {
+  '/': 'Home | Clnch.tech',
+  '/discover': 'Discover | Clnch.tech',
+  '/tracking': 'Tracking | Clnch.tech',
+  '/found': 'All | Clnch.tech',
+  '/opportunities': 'All | Clnch.tech',
+  '/chats': 'Chats | Clnch.tech',
+  '/captures': 'Captures | Clnch.tech',
+  '/workflows': 'Workflows | Clnch.tech',
+  '/wrap': 'Weekly Recap | Clnch.tech',
+  '/recap': 'Weekly Recap | Clnch.tech',
+  '/extensions': 'Extensions | Clnch.tech',
+  '/docs': 'Help & Docs | Clnch.tech',
+  '/settings': 'Settings | Clnch.tech',
+  '/auth': 'Sign In | Clnch.tech',
+  '/onboarding': 'Onboarding | Clnch.tech',
+};
+
+function resolveDocumentTitle(pathname: string): string {
+  if (pathname.startsWith('/chat/')) return 'Chat | Clnch.tech';
+  return ROUTE_TITLES[pathname] ?? 'Home | Clnch.tech';
+}
+
 function AppRoutes() {
   const { user, loading } = useAuth();
   const { completed } = useOnboarding();
+  const location = useLocation();
+
+  useEffect(() => {
+    const title = resolveDocumentTitle(location.pathname);
+    document.title = title;
+
+    const canonicalUrl = `https://app.clnch.tech${location.pathname === '/' ? '/' : location.pathname}`;
+    const canonicalEl = document.querySelector('link[rel="canonical"]');
+    if (canonicalEl) canonicalEl.setAttribute('href', canonicalUrl);
+
+    const ogUrlEl = document.querySelector('meta[property="og:url"]');
+    if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalUrl);
+  }, [location.pathname]);
 
   if (loading) {
     return (
