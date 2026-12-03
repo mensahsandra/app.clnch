@@ -28,6 +28,7 @@ import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useOpportunities } from '../context/OpportunitiesContext';
 import { useMonitoring } from '../context/MonitoringContext';
+import posthog, { isPostHogConfigured } from '../posthog';
 import { CheckCircle2, Info, ArrowUpDown, RotateCcw, Target, Sparkles } from 'lucide-react';
 import { matchDiscoverItemToProfile, type ProfileMatchResult } from '../utils/profileMatching';
 import {
@@ -357,6 +358,12 @@ export default function DiscoverPage() {
 
     const newOpp = createOpportunityFromDiscover(item);
     addOpportunity(newOpp);
+    if (isPostHogConfigured) {
+      posthog.capture('opportunity_saved', {
+        opportunity_category: item.category,
+        is_demo: Boolean(item.isDemo),
+      });
+    }
     return newOpp;
   };
 
@@ -365,6 +372,12 @@ export default function DiscoverPage() {
     const opp = handleSaveToOpportunities(item);
     const updated = startTrackingOpportunity(user?.id, opp.id, { stage: 'considering' });
     setTrackedMap(updated);
+    if (isPostHogConfigured) {
+      posthog.capture('opportunity_tracking_started', {
+        opportunity_category: item.category,
+        is_demo: Boolean(item.isDemo),
+      });
+    }
   };
 
   const getPursuitEntry = (item: DiscoverItem): TrackedOpportunityEntry | undefined => {
@@ -386,6 +399,11 @@ export default function DiscoverPage() {
         category: trackItem.category,
         email,
       });
+      if (isPostHogConfigured) {
+        posthog.capture('opportunity_monitor_created', {
+          opportunity_category: trackItem.category,
+        });
+      }
       setTrackItem(null);
     } catch {
       /* keep modal open on error */

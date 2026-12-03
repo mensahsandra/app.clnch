@@ -21,6 +21,7 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import { supabase } from '../services/supabase';
+import posthog, { isPostHogConfigured } from '../posthog';
 import type { Artifact } from '../types/intelligence';
 
 interface DocArticle {
@@ -157,6 +158,12 @@ export default function DocsPage() {
 
   const handleCopy = () => {
     navigator.clipboard.writeText(selectedArticle.content);
+    if (isPostHogConfigured) {
+      posthog.capture('documentation_copied', {
+        article_category: selectedArticle.category,
+        is_user_document: Boolean(selectedArticle.isUserDocument),
+      });
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -169,11 +176,20 @@ export default function DocsPage() {
     a.download = `${selectedArticle.title.replace(/[^a-z0-9_-]/gi, '_')}.md`;
     a.click();
     URL.revokeObjectURL(url);
+    if (isPostHogConfigured) {
+      posthog.capture('documentation_downloaded', {
+        article_category: selectedArticle.category,
+        is_user_document: Boolean(selectedArticle.isUserDocument),
+      });
+    }
   };
 
   const handleSendFeedback = (e: React.FormEvent) => {
     e.preventDefault();
     if (!feedbackMessage.trim()) return;
+    if (isPostHogConfigured) {
+      posthog.capture('feedback_submitted');
+    }
     setFeedbackSent(true);
     setFeedbackMessage('');
     setTimeout(() => setFeedbackSent(false), 3000);

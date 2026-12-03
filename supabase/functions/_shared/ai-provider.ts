@@ -1,3 +1,9 @@
+import {
+  captureAiGeneration,
+  createAiObservationContext,
+  type AiObservationContext,
+} from "./posthog-ai.ts";
+
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
@@ -15,6 +21,7 @@ export interface AIOptions {
   maxTokens?: number;
   model?: string;
   responseMimeType?: string;
+  observability?: AiObservationContext;
 }
 
 export interface AIResult {
@@ -38,6 +45,7 @@ export async function callGemini(opts: AIOptions): Promise<AIResult> {
     throw new Error("GEMINI_API_KEY is not configured. Set it as a Supabase edge function secret.");
   }
 
+  const observation = opts.observability ?? createAiObservationContext();
   const contents = [
     ...(opts.system ? [{ role: "user", parts: [{ text: `SYSTEM INSTRUCTIONS:\n${opts.system}` }] }, { role: "model", parts: [{ text: "Understood." }] }] : []),
     ...opts.messages.map((m) => ({
@@ -45,10 +53,16 @@ export async function callGemini(opts: AIOptions): Promise<AIResult> {
       parts: [{ text: m.content }],
     })),
   ];
+  const input = [
+    ...(opts.system ? [{ role: "system", content: opts.system }] : []),
+    ...opts.messages,
+  ];
 
   let lastError: unknown;
 
   for (const model of GEMINI_CANDIDATE_MODELS) {
+    const startedAt = performance.now();
+    let status: number | undefined;
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
       const response = await fetch(url, {
@@ -62,6 +76,7 @@ export async function callGemini(opts: AIOptions): Promise<AIResult> {
           },
         }),
       });
+      status = response.status;
 
       if (!response.ok) {
         const errText = await response.text();
@@ -70,10 +85,32 @@ export async function callGemini(opts: AIOptions): Promise<AIResult> {
 
       const data = await response.json();
       const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+      captureAiGeneration({
+        context: observation,
+        model,
+        provider: "gemini",
+        input,
+        output: text,
+        latency: (performance.now() - startedAt) / 1000,
+        maxTokens: opts.maxTokens ?? 1200,
+        httpStatus: status,
+        inputTokens: data.usageMetadata?.promptTokenCount,
+        outputTokens: data.usageMetadata?.candidatesTokenCount,
+      });
       if (text) {
         return { text, source: "gemini" };
       }
     } catch (err) {
+      captureAiGeneration({
+        context: observation,
+        model,
+        provider: "gemini",
+        input,
+        latency: (performance.now() - startedAt) / 1000,
+        maxTokens: opts.maxTokens ?? 1200,
+        httpStatus: status,
+        error: err,
+      });
       console.warn(`[Edge Function] Gemini model ${model} failed, attempting fallback...`, err);
       lastError = err;
     }
@@ -84,9 +121,10 @@ export async function callGemini(opts: AIOptions): Promise<AIResult> {
 
 // Aliased callClaude to callGemini when Anthropic is unavailable or preferred
 export async function callClaude(opts: AIOptions): Promise<AIResult> {
+  const observation = opts.observability ?? createAiObservationContext();
   // If GEMINI_API_KEY is present, use Gemini directly
   if (getGeminiApiKey()) {
-    return callGemini(opts);
+    return callGemini({ ...opts, observability: observation });
   }
 
   // Otherwise fallback to Anthropic
@@ -97,30 +135,63 @@ export async function callClaude(opts: AIOptions): Promise<AIResult> {
 
   const model = opts.model ?? "claude-sonnet-4-20250514";
   const maxTokens = opts.maxTokens ?? 1024;
+  const input = [
+    ...(opts.system ? [{ role: "system", content: opts.system }] : []),
+    ...opts.messages,
+  ];
+  const startedAt = performance.now();
+  let status: number | undefined;
 
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
+  try {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        system: opts.system,
+        messages: opts.messages,
+      }),
+    });
+    status = response.status;
+
+    if (!response.ok) {
+      const err = await response.text();
+      throw new Error(`Claude API error (${response.status}): ${err}`);
+    }
+
+    const data = await response.json();
+    const text = data.content?.[0]?.text ?? "";
+    captureAiGeneration({
+      context: observation,
       model,
-      max_tokens: maxTokens,
-      system: opts.system,
-      messages: opts.messages,
-    }),
-  });
-
-  if (!response.ok) {
-    const err = await response.text();
-    throw new Error(`Claude API error (${response.status}): ${err}`);
+      provider: "anthropic",
+      input,
+      output: text,
+      latency: (performance.now() - startedAt) / 1000,
+      maxTokens,
+      httpStatus: status,
+      inputTokens: data.usage?.input_tokens,
+      outputTokens: data.usage?.output_tokens,
+    });
+    return { text, source: "claude" };
+  } catch (error) {
+    captureAiGeneration({
+      context: observation,
+      model,
+      provider: "anthropic",
+      input,
+      latency: (performance.now() - startedAt) / 1000,
+      maxTokens,
+      httpStatus: status,
+      error,
+    });
+    throw error;
   }
-
-  const data = await response.json();
-  const text = data.content?.[0]?.text ?? "";
-  return { text, source: "claude" };
 }
 
 export function errorResponse(status: number, message: string): Response {

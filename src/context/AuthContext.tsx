@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { supabase } from '../services/supabase';
+import posthog, { isPostHogConfigured } from '../posthog';
 import type { User, Session } from '@supabase/supabase-js';
 
 interface AuthContextValue {
@@ -39,6 +40,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(getInitialSession);
   const [loading, setLoading] = useState(() => !getInitialUser());
   const isManualSignOutRef = useRef(false);
+  const identifiedUserIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!user || !isPostHogConfigured || identifiedUserIdRef.current === user.id) return;
+
+    if (identifiedUserIdRef.current) {
+      posthog.reset();
+    }
+
+    const personProperties: Record<string, string> = {};
+    if (user.email) personProperties.email = user.email;
+
+    const name = user.user_metadata.full_name ?? user.user_metadata.name;
+    if (typeof name === 'string') personProperties.name = name;
+
+    posthog.identify(user.id, personProperties);
+    identifiedUserIdRef.current = user.id;
+  }, [user]);
 
   const updateAuth = useCallback((s: Session | null, u: User | null) => {
     setSession(s);
@@ -131,6 +150,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     isManualSignOutRef.current = true;
+    if (isPostHogConfigured) {
+      posthog.reset();
+      identifiedUserIdRef.current = null;
+    }
     updateAuth(null, null);
     try {
       await supabase.auth.signOut();

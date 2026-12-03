@@ -31,6 +31,7 @@ import {
   Square,
 } from 'lucide-react';
 import { supabase } from '../services/supabase';
+import posthog, { isPostHogConfigured } from '../posthog';
 import { useOpportunities } from '../context/OpportunitiesContext';
 import {
   chatWithAssistant,
@@ -446,6 +447,12 @@ export default function ChatPage() {
       };
       setMessages((prev) => [...prev, summaryMsg]);
       saveMessage(summaryMsg);
+      if (isPostHogConfigured) {
+        posthog.capture('fit_assessment_completed', {
+          opportunity_category: opportunity.category,
+          has_deadline: Boolean(opportunity.deadline),
+        });
+      }
     } catch (err) {
       setAssessError(err instanceof Error ? err.message : 'Assessment failed');
     } finally {
@@ -534,6 +541,12 @@ export default function ChatPage() {
         };
         setMessages((prev) => [...prev, confirmMsg]);
         saveMessage(confirmMsg);
+        if (isPostHogConfigured) {
+          posthog.capture('prepared_action_approved', {
+            action_type: action.actionType,
+            new_status: newStatus,
+          });
+        }
       }
       setShowApprovalModal(false);
       setPreparedAction(null);
@@ -567,6 +580,9 @@ export default function ChatPage() {
     const isUrl = Boolean(queryText.match(/https?:\/\//i));
     setProgressStatus(isUrl ? 'Reading webpage…' : 'Analyzing context…');
     saveMessage(userMsg);
+    if (isPostHogConfigured) {
+      posthog.capture('chat_message_sent', { contains_url: isUrl });
+    }
 
     try {
       const conversationHistory = messages.map((m) => ({ role: m.role, content: m.content }));
