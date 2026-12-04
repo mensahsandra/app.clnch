@@ -63,6 +63,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (user?.id) {
+      analytics.identifyUser(user.id);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
     let isMounted = true;
 
     // 1. Fetch current session on mount

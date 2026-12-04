@@ -1143,6 +1143,8 @@ async function start() {
     });
   }
 
+  posthogTelemetry.init();
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`CLNCH full-stack server running on http://0.0.0.0:${PORT}`);
   });

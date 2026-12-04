@@ -108,13 +108,20 @@ class ClnchAnalytics {
     if (this.overrideKeyForTesting !== null) {
       return this.overrideKeyForTesting.trim();
     }
-    const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-    return (metaEnv?.VITE_POSTHOG_KEY || '').trim();
+    const rawKey =
+      typeof import.meta !== 'undefined' && import.meta.env
+        ? import.meta.env.VITE_POSTHOG_KEY
+        : undefined;
+    return typeof rawKey === 'string' ? rawKey.trim() : '';
   }
 
   private readEnvHost(): string {
-    const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-    return (metaEnv?.VITE_POSTHOG_HOST || DEFAULT_POSTHOG_HOST).trim().replace(/\/+$/, '');
+    const rawHost =
+      typeof import.meta !== 'undefined' && import.meta.env
+        ? import.meta.env.VITE_POSTHOG_HOST
+        : undefined;
+    const trimmed = typeof rawHost === 'string' && rawHost.trim() ? rawHost.trim() : DEFAULT_POSTHOG_HOST;
+    return trimmed.replace(/\/+$/, '');
   }
 
   public isConfigured(): boolean {
