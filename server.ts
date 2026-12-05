@@ -1129,7 +1129,8 @@ app.delete('/api/connectors/custom/:id', (req: Request, res: Response): void => 
 // Start Express server and mount Vite (when running outside serverless environments)
 async function start() {
   if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
-    const { createServer: createViteServer } = await import('vite');
+    const viteModuleName = 'vite';
+    const { createServer: createViteServer } = await import(/* @vite-ignore */ viteModuleName);
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
