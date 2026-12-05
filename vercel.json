@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "bun run vercel-build",
+  "functions": {
+    "api/index.mjs": {
+      "includeFiles": "api/_server.mjs"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",

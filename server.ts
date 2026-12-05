@@ -1,12 +1,15 @@
-// Load environment variables from .env
-import 'dotenv/config';
+// Load environment variables from .env only in non-serverless runtimes
+import dotenv from 'dotenv';
+if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  dotenv.config();
+}
 
 // Ensure quiet logging level for external SDKs
 if (!process.env.COMPOSIO_LOGGING_LEVEL) {
   process.env.COMPOSIO_LOGGING_LEVEL = 'error';
 }
 
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -16,7 +19,7 @@ import {
   getWebHealthSnapshotAsync,
   WebRetrievalErrorWithCode,
 } from './server/web-intelligence.ts';
-import { validateTargetUrl, assertReadOnlyBrowserGoal } from './server/web/security.ts';
+import { validateTargetUrl, assertReadOnlyBrowserGoal, redactSecrets } from './server/web/security.ts';
 import {
   extractOpportunityFromContent,
   chatWithOpportunityCoach,
@@ -41,6 +44,9 @@ import {
   saveCustomConnector,
   deleteCustomConnector,
   testCustomConnectorEndpoint,
+  CustomConnectorStoreError,
+  type CustomConnectorType,
+  type CustomConnectorAuthMethod,
 } from './server/integrations/customConnectors.ts';
 import {
   sharedUsageLedgerStore,
@@ -57,6 +63,27 @@ import {
 const PORT = 3000;
 const app = express();
 
+// Normalize pre-parsed req.body on Vercel serverless Node runtime before express.json() runs
+app.use((req: Request, _res: Response, next: NextFunction) => {
+  const reqWithBody = req as Request & { _body?: boolean; readableEnded?: boolean };
+  const bodyDesc = Object.getOwnPropertyDescriptor(req, 'body');
+  if (bodyDesc && typeof bodyDesc.get === 'function' && !bodyDesc.set) {
+    const preParsed = req.body;
+    if (bodyDesc.configurable) {
+      Object.defineProperty(req, 'body', {
+        value: preParsed,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
+  if (req.body !== undefined && reqWithBody.readableEnded) {
+    reqWithBody._body = true;
+  }
+  next();
+});
+
 app.use(express.json({ limit: '10mb' }));
 
 // Initialize CLNCH Agent Orchestrator with verified tool registry
@@ -72,8 +99,13 @@ for (const tool of composioTools) {
 const clnchAgent = new ClnchAgent({ registry: agentRegistry });
 
 // Supabase setup for server-side profile enrichment
-const supabaseUrl = process.env.VITE_SUPABASE_URL || '';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
+const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+const supabaseKey = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  ''
+).trim();
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
 interface ResolvedAuthContext {
@@ -208,20 +240,37 @@ function mapRetrievalHttpStatus(err: unknown): number {
 
 // 1. Health check endpoint (never exposes secrets or keys)
 app.get('/api/health', async (_req: Request, res: Response): Promise<void> => {
-  const webIntelligence = await getWebHealthSnapshotAsync();
-  res.json({
-    status: 'ok',
-    firecrawlConfigured: webIntelligence.providers.firecrawl?.configured ?? false,
-    tavilyConfigured: webIntelligence.providers.tavily?.configured ?? false,
-    tinyfishConfigured: webIntelligence.providers.tinyfish?.configured ?? false,
-    exaConfigured: webIntelligence.providers.exa?.configured ?? false,
-    geminiConfigured: isGeminiAvailable(),
-    supabaseConfigured: !!supabase,
-    posthogConfigured: posthogTelemetry.isConfigured(),
-    usagePersistenceBackend: sharedUsageLedgerStore.getPersistenceBackend(),
-    posthogHealth: posthogTelemetry.getHealth(),
-    webIntelligence,
-  });
+  try {
+    const webIntelligence = await getWebHealthSnapshotAsync();
+    res.json({
+      status: 'ok',
+      firecrawlConfigured: webIntelligence.providers.firecrawl?.configured ?? false,
+      tavilyConfigured: webIntelligence.providers.tavily?.configured ?? false,
+      tinyfishConfigured: webIntelligence.providers.tinyfish?.configured ?? false,
+      exaConfigured: webIntelligence.providers.exa?.configured ?? false,
+      geminiConfigured: isGeminiAvailable(),
+      supabaseConfigured: !!supabase,
+      posthogConfigured: posthogTelemetry.isConfigured(),
+      usagePersistenceBackend: sharedUsageLedgerStore.getPersistenceBackend(),
+      posthogHealth: posthogTelemetry.getHealth(),
+      webIntelligence,
+    });
+  } catch (err: unknown) {
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        component: 'clnch-api',
+        route: '/api/health',
+        message: safeMsg,
+      })
+    );
+    res.status(500).json({
+      status: 'error',
+      error: 'Health check failed.',
+      code: 'HEALTH_CHECK_FAILED',
+    });
+  }
 });
 
 // 2. Web understanding & extraction pipeline
@@ -285,10 +334,10 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
         : undefined,
     });
   } catch (err: unknown) {
-    console.error('[CLNCH Pipeline] Extraction failed:', err);
-    const message = err instanceof Error ? err.message : String(err);
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Pipeline] Extraction failed:', safeMsg);
     res.status(mapRetrievalHttpStatus(err)).json({
-      error: message,
+      error: safeMsg,
       code: err instanceof WebRetrievalErrorWithCode ? err.code : 'EXTRACTION_FAILED',
     });
   }
@@ -334,9 +383,9 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
 
     res.json(result);
   } catch (err: unknown) {
-    console.error('[CLNCH Chat] Chat failed:', err);
-    const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: message });
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Chat] Chat failed:', safeMsg);
+    res.status(500).json({ error: safeMsg });
   }
 });
 
@@ -364,9 +413,9 @@ app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
     });
     res.json(result);
   } catch (err: unknown) {
-    console.error('[CLNCH Assess] Assessment failed:', err);
-    const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: message });
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Assess] Assessment failed:', safeMsg);
+    res.status(500).json({ error: safeMsg });
   }
 });
 
@@ -408,9 +457,9 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
 
     res.json(result);
   } catch (err: unknown) {
-    console.error('[CLNCH PrepareAction] Preparation failed:', err);
-    const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: message });
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH PrepareAction] Preparation failed:', safeMsg);
+    res.status(500).json({ error: safeMsg });
   }
 });
 
@@ -526,9 +575,9 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
 
     res.status(400).json({ error: `Unsupported intent kind: ${intent.kind}` });
   } catch (err: unknown) {
-    console.error('[CLNCH Intelligence Gateway] Request failed:', err);
-    const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: message });
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Intelligence Gateway] Request failed:', safeMsg);
+    res.status(500).json({ error: safeMsg });
   }
 });
 
@@ -562,9 +611,9 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
 
     res.json(result);
   } catch (err: unknown) {
-    console.error('[CLNCH Agent API] Inquiry execution failed:', err);
-    const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: message });
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Agent API] Inquiry execution failed:', safeMsg);
+    res.status(500).json({ error: safeMsg });
   }
 });
 
@@ -1075,55 +1124,151 @@ app.post('/api/composio/disconnect', async (req: Request, res: Response): Promis
   res.json(result);
 });
 
-// Custom Connector endpoints (MCP and REST)
-app.get('/api/connectors/custom', (_req: Request, res: Response): void => {
-  const connectors = getCustomConnectors();
-  res.json({ connectors });
+// Custom Connector endpoints (MCP and REST — authenticated, user-scoped in Supabase)
+app.get('/api/connectors/custom', async (req: Request, res: Response): Promise<void> => {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  if (!auth.userId) {
+    res.status(401).json({ error: 'Authentication required to view custom connectors.' });
+    return;
+  }
+
+  try {
+    const connectors = await getCustomConnectors(auth.userId);
+    res.json({ connectors });
+  } catch (err: unknown) {
+    const status = err instanceof CustomConnectorStoreError ? err.statusCode : 500;
+    const code = err instanceof CustomConnectorStoreError ? err.code : 'CONNECTORS_LIST_FAILED';
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : 'Failed to list connectors.');
+    res.status(status).json({ error: safeMsg, code });
+  }
 });
 
 app.post('/api/connectors/custom/test', async (req: Request, res: Response): Promise<void> => {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  if (!auth.userId) {
+    res.status(401).json({ error: 'Authentication required to test custom connectors.' });
+    return;
+  }
+
   const { endpointUrl, type, authMethod, credential } = req.body || {};
+  const validTypes = new Set<CustomConnectorType>(['mcp_sse', 'mcp_stdio', 'rest_api']);
+  const validAuth = new Set<CustomConnectorAuthMethod>(['bearer', 'api_key_header', 'basic', 'none']);
+
+  const resolvedType: CustomConnectorType = validTypes.has(type) ? type : 'mcp_sse';
+  const resolvedAuth: CustomConnectorAuthMethod = validAuth.has(authMethod) ? authMethod : 'none';
 
   const testResult = await testCustomConnectorEndpoint({
     endpointUrl,
-    type: type || 'mcp_sse',
-    authMethod: authMethod || 'none',
-    credential,
+    type: resolvedType,
+    authMethod: resolvedAuth,
+    credential: typeof credential === 'string' ? credential : undefined,
   });
 
-  res.json(testResult);
+  res.status(testResult.success ? 200 : 400).json(testResult);
 });
 
-app.post('/api/connectors/custom', (req: Request, res: Response): void => {
-  const { name, type, endpointUrl, authMethod, credential, description } = req.body || {};
+app.post('/api/connectors/custom', async (req: Request, res: Response): Promise<void> => {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  if (!auth.userId) {
+    res.status(401).json({ error: 'Authentication required to save custom connectors.' });
+    return;
+  }
 
-  if (!name || typeof name !== 'string' || !endpointUrl || typeof endpointUrl !== 'string') {
+  const { name, type, endpointUrl, authMethod, credential, description, discoveredTools } = req.body || {};
+
+  if (!name || typeof name !== 'string' || !name.trim() || !endpointUrl || typeof endpointUrl !== 'string') {
     res.status(400).json({ error: 'Connector name and endpointUrl are required.' });
     return;
   }
 
-  const credentialMasked = credential
-    ? `${credential.slice(0, 3)}••••${credential.slice(-2)}`
+  const validTypes = new Set<CustomConnectorType>(['mcp_sse', 'mcp_stdio', 'rest_api']);
+  const validAuth = new Set<CustomConnectorAuthMethod>(['bearer', 'api_key_header', 'basic', 'none']);
+  const resolvedType: CustomConnectorType = validTypes.has(type) ? type : 'mcp_sse';
+  const resolvedAuth: CustomConnectorAuthMethod = validAuth.has(authMethod) ? authMethod : 'none';
+
+  const trimmedCred = typeof credential === 'string' ? credential.trim() : '';
+  const credentialMasked = trimmedCred
+    ? trimmedCred.length > 5
+      ? `${trimmedCred.slice(0, 3)}••••${trimmedCred.slice(-2)}`
+      : '••••••'
     : undefined;
 
-  const saved = saveCustomConnector({
-    name: name.trim(),
-    type: type || 'mcp_sse',
-    endpointUrl: endpointUrl.trim(),
-    authMethod: authMethod || 'none',
-    credentialMasked,
-    description: description?.trim() || undefined,
-    status: 'connected',
-    lastTestedAt: new Date().toISOString(),
-  });
+  try {
+    const saved = await saveCustomConnector(auth.userId, {
+      name: name.trim(),
+      type: resolvedType,
+      endpointUrl: endpointUrl.trim(),
+      authMethod: resolvedAuth,
+      credentialMasked,
+      description: typeof description === 'string' && description.trim() ? description.trim() : undefined,
+      status: 'connected',
+      lastTestedAt: new Date().toISOString(),
+      discoveredTools: Array.isArray(discoveredTools) ? discoveredTools : undefined,
+    });
 
-  res.json({ success: true, connector: saved });
+    res.json({ success: true, connector: saved });
+  } catch (err: unknown) {
+    const status = err instanceof CustomConnectorStoreError ? err.statusCode : 500;
+    const code = err instanceof CustomConnectorStoreError ? err.code : 'CONNECTOR_SAVE_FAILED';
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : 'Failed to save connector.');
+    res.status(status).json({ error: safeMsg, code });
+  }
 });
 
-app.delete('/api/connectors/custom/:id', (req: Request, res: Response): void => {
-  const { id } = req.params;
-  const deleted = deleteCustomConnector(id);
-  res.json({ success: deleted });
+app.delete('/api/connectors/custom/:id', async (req: Request, res: Response): Promise<void> => {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  if (!auth.userId) {
+    res.status(401).json({ error: 'Authentication required to delete custom connectors.' });
+    return;
+  }
+
+  try {
+    const { id } = req.params;
+    const deleted = await deleteCustomConnector(auth.userId, id);
+    if (!deleted) {
+      res.status(404).json({ success: false, error: 'Custom connector not found.' });
+      return;
+    }
+    res.json({ success: true });
+  } catch (err: unknown) {
+    const status = err instanceof CustomConnectorStoreError ? err.statusCode : 500;
+    const code = err instanceof CustomConnectorStoreError ? err.code : 'CONNECTOR_DELETE_FAILED';
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : 'Failed to delete connector.');
+    res.status(status).json({ success: false, error: safeMsg, code });
+  }
+});
+
+// Structured global JSON error handler (prevents raw stack trace exposure)
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
+  const errObj = err as { status?: number; type?: string; message?: string };
+  if (err instanceof SyntaxError || errObj?.type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'Invalid JSON request body.', code: 'INVALID_JSON' });
+    return;
+  }
+  if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
+    res.status(413).json({ error: 'Request payload exceeds size limit.', code: 'PAYLOAD_TOO_LARGE' });
+    return;
+  }
+
+  const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+  console.error(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      component: 'clnch-api',
+      method: req.method,
+      path: req.path,
+      message: safeMsg,
+    })
+  );
+  res.status(typeof errObj?.status === 'number' && errObj.status >= 400 && errObj.status < 600 ? errObj.status : 500).json({
+    error: 'An internal server error occurred.',
+    code: 'INTERNAL_SERVER_ERROR',
+  });
 });
 
 // Start Express server and mount Vite (when running outside serverless environments)

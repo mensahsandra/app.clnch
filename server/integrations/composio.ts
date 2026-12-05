@@ -3,14 +3,22 @@ if (!process.env.COMPOSIO_LOGGING_LEVEL) {
   process.env.COMPOSIO_LOGGING_LEVEL = 'error';
 }
 
-import { Composio, ComposioToolSet } from 'composio-core';
+import type { Composio, ComposioToolSet } from 'composio-core';
 import type { ToolDefinition } from '../agent/types';
 
+let composioSdkPromise: Promise<typeof import('composio-core')> | null = null;
 let cachedComposio: Composio | null = null;
 let cachedToolSet: ComposioToolSet | null = null;
 let lastKeyUsed: string = '';
 
 let runtimeCustomApiKey: string = '';
+
+async function loadComposioSdk(): Promise<typeof import('composio-core')> {
+  if (!composioSdkPromise) {
+    composioSdkPromise = import('composio-core');
+  }
+  return composioSdkPromise;
+}
 
 export function setRuntimeComposioKey(key: string): void {
   runtimeCustomApiKey = key.trim();
@@ -22,11 +30,11 @@ export function getComposioApiKey(): string {
   return runtimeCustomApiKey || process.env.COMPOSIO_API_KEY || '';
 }
 
-export function getComposioClient(overrideKey?: string): {
+export async function getComposioClient(overrideKey?: string): Promise<{
   client: Composio | null;
   toolSet: ComposioToolSet | null;
   error?: string;
-} {
+}> {
   const key = overrideKey?.trim() || getComposioApiKey();
   if (!key) {
     return { client: null, toolSet: null, error: 'COMPOSIO_API_KEY is not configured.' };
@@ -37,8 +45,9 @@ export function getComposioClient(overrideKey?: string): {
   }
 
   try {
-    const client = new Composio({ apiKey: key });
-    const toolSet = new ComposioToolSet({ apiKey: key });
+    const { Composio: ComposioCtor, ComposioToolSet: ComposioToolSetCtor } = await loadComposioSdk();
+    const client = new ComposioCtor({ apiKey: key });
+    const toolSet = new ComposioToolSetCtor({ apiKey: key });
     cachedComposio = client;
     cachedToolSet = toolSet;
     lastKeyUsed = key;
@@ -111,7 +120,7 @@ export async function getComposioStatus(overrideKey?: string): Promise<{
   }
 
   // 2. SDK fallback with guarded arguments
-  const { client, error } = getComposioClient(key);
+  const { client, error } = await getComposioClient(key);
   if (!client || error) {
     return {
       configured: false,
@@ -156,7 +165,7 @@ export async function initiateAppConnection(params: {
   redirectUrl?: string;
   overrideKey?: string;
 }): Promise<{ redirectUrl?: string; connectionId?: string; error?: string }> {
-  const { client, error } = getComposioClient(params.overrideKey);
+  const { client, error } = await getComposioClient(params.overrideKey);
   if (!client || error) {
     return { error: error || 'Composio not configured.' };
   }
@@ -186,7 +195,7 @@ export async function disconnectConnectedAccount(params: {
   connectionId: string;
   overrideKey?: string;
 }): Promise<{ success: boolean; message: string; error?: string }> {
-  const { client, error } = getComposioClient(params.overrideKey);
+  const { client, error } = await getComposioClient(params.overrideKey);
   if (!client || error) {
     return { success: false, message: 'Composio not configured.', error: error || 'Client uninitialized' };
   }
@@ -211,7 +220,7 @@ export async function executeComposioAction(params: {
   parameters: Record<string, unknown>;
   overrideKey?: string;
 }): Promise<{ success: boolean; data?: unknown; error?: string }> {
-  const { toolSet, error } = getComposioClient(params.overrideKey);
+  const { toolSet, error } = await getComposioClient(params.overrideKey);
   if (!toolSet || error) {
     return { success: false, error: error || 'Composio not configured.' };
   }
