@@ -1,34 +1,20 @@
-'use strict';
+import serverModule from './_server.cjs';
 
 const SERVERLESS_FLUSH_TIMEOUT_MS = 1500;
 
-let serverModule = null;
-let loadError = null;
+export default async function handler(req, res) {
+  const app = serverModule && (serverModule.app || serverModule.default);
+  const posthogTelemetry = serverModule && serverModule.posthogTelemetry;
 
-try {
-  serverModule = require('./_server.cjs');
-} catch (err) {
-  loadError = err;
-  const message = err instanceof Error ? err.message : String(err);
-  console.error('[CLNCH Vercel API] Failed to load server bundle:', message);
-}
-
-module.exports = async function handler(req, res) {
-  if (loadError || !serverModule || !serverModule.app) {
+  if (!app) {
+    console.error('[CLNCH Vercel API] Missing Express app export from ./_server.cjs');
     if (!res.headersSent) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json');
-      res.end(
-        JSON.stringify({
-          error: 'API runtime failed to initialize.',
-        })
-      );
+      res.end(JSON.stringify({ error: 'API runtime failed to initialize.' }));
     }
     return;
   }
-
-  const app = serverModule.app;
-  const posthogTelemetry = serverModule.posthogTelemetry;
 
   await new Promise((resolve) => {
     let settled = false;
@@ -60,4 +46,4 @@ module.exports = async function handler(req, res) {
       new Promise((resolve) => setTimeout(resolve, SERVERLESS_FLUSH_TIMEOUT_MS)),
     ]);
   }
-};
+}
