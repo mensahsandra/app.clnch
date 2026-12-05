@@ -8,7 +8,6 @@ if (!process.env.COMPOSIO_LOGGING_LEVEL) {
 
 import express, { type Request, type Response } from 'express';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
 import {
   scrapeUrl,
@@ -1127,15 +1126,16 @@ app.delete('/api/connectors/custom/:id', (req: Request, res: Response): void => 
   res.json({ success: deleted });
 });
 
-// Start Express server and mount Vite
+// Start Express server and mount Vite (when running outside serverless environments)
 async function start() {
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (!process.env.VERCEL) {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req: Request, res: Response) => {
@@ -1158,6 +1158,14 @@ async function start() {
   process.once('SIGINT', handleShutdown);
 }
 
-start().catch((err) => {
-  console.error('Failed to start CLNCH server:', err);
-});
+const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+if (isServerlessRuntime) {
+  posthogTelemetry.init();
+} else {
+  start().catch((err) => {
+    console.error('Failed to start CLNCH server:', err);
+  });
+}
+
+export { app, posthogTelemetry };
+export default app;

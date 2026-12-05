@@ -15,7 +15,10 @@ export interface CustomConnector {
   createdAt: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), '.data');
+const DATA_DIR =
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+    ? path.join('/tmp', 'clnch-data')
+    : path.join(process.cwd(), '.data');
 const CONNECTORS_FILE = path.join(DATA_DIR, 'custom-connectors.json');
 
 function ensureDataFile() {

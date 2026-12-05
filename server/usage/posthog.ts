@@ -83,10 +83,11 @@ class PostHogTelemetryManager {
     }
 
     try {
+      const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
       const client = new PostHog(token, {
         host: nextHost,
-        flushAt: 10,
-        flushInterval: 5000,
+        flushAt: isServerless ? 1 : 10,
+        flushInterval: isServerless ? 0 : 5000,
         requestTimeout: 5000,
         disableGeoip: true,
         privacyMode: true,
