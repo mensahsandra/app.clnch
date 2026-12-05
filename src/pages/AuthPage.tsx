@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import Hls from 'hls.js';
-import { supabase } from '../services/supabase';
+import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { analytics } from '../services/analytics';
 import {
   Rocket,
@@ -245,6 +245,10 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
 
 
   const handleGoogleSignIn = useCallback(async () => {
+    if (!isSupabaseConfigured) {
+      setError('Supabase is not configured in this deployment build (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+      return;
+    }
     setSubmitting(true);
     setError('');
     analytics.trackAuthEvent('oauth_started', { provider: 'google' });
@@ -270,6 +274,10 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (!isSupabaseConfigured) {
+      setError('Supabase is not configured in this deployment build (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+      return;
+    }
     if (password.length < 6) { setError('Password must be at least 6 characters'); return; }
     setSubmitting(true);
     try {
