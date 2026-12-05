@@ -1,13 +1,10 @@
-import serverModule from './_server.cjs';
+import { app, posthogTelemetry } from './_server.mjs';
 
 const SERVERLESS_FLUSH_TIMEOUT_MS = 1500;
 
 export default async function handler(req, res) {
-  const app = serverModule && (serverModule.app || serverModule.default);
-  const posthogTelemetry = serverModule && serverModule.posthogTelemetry;
-
   if (!app) {
-    console.error('[CLNCH Vercel API] Missing Express app export from ./_server.cjs');
+    console.error('[CLNCH Vercel API] Missing Express app export from ./_server.mjs');
     if (!res.headersSent) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json');
