@@ -1069,6 +1069,8 @@ app.get('/api/composio/apps', (_req: Request, res: Response): void => {
       { id: 'notion', name: 'Notion', category: 'Productivity', icon: 'file-text', description: 'Sync research notes, pages, and structured application databases.' },
       { id: 'linear', name: 'Linear', category: 'Project Management', icon: 'check-square', description: 'File tracking tickets and sync priority application tasks.' },
       { id: 'slack', name: 'Slack', category: 'Team & Community', icon: 'message-circle', description: 'Send updates and monitor opportunity community channels.' },
+      { id: 'googledocs', name: 'Google Docs', category: 'Productivity', icon: 'file-text', description: 'Search Docs, read content, and prepare application drafts.' },
+      { id: 'linkedin', name: 'LinkedIn', category: 'Professional Network', icon: 'linkedin', description: 'Reference profile context and prepare outreach drafts.' },
     ],
   });
 });

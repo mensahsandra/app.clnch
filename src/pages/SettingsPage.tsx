@@ -43,7 +43,6 @@ import ImportsPage from './ImportsPage';
 import WrapPage from './WrapPage';
 import ConnectorsManager from '../components/ConnectorsManager';
 import AiProvidersManager from '../components/AiProvidersManager';
-import CustomAndBrowserManager from '../components/CustomAndBrowserManager';
 
 type SettingsGroupId = 'general' | 'context' | 'tools' | 'privacy' | 'account';
 
@@ -89,9 +88,8 @@ const SETTINGS_CATEGORIES: SettingsGroupSpec[] = [
     label: 'Tools & AI',
     icon: Link2,
     subTabs: [
-      { id: 'connectors', label: 'Connected Apps' },
+      { id: 'connectors', label: 'Integrations' },
       { id: 'ai-providers', label: 'AI Providers' },
-      { id: 'custom-connectors', label: 'Custom & Browser' },
     ],
   },
   {
@@ -133,8 +131,8 @@ const TAB_ROUTE_MAP: Record<string, { group: SettingsGroupId; subTab: string }> 
 
   connectors: { group: 'tools', subTab: 'connectors' },
   'ai-providers': { group: 'tools', subTab: 'ai-providers' },
-  'custom-connectors': { group: 'tools', subTab: 'custom-connectors' },
-  extensions: { group: 'tools', subTab: 'custom-connectors' },
+  'custom-connectors': { group: 'tools', subTab: 'connectors' },
+  extensions: { group: 'tools', subTab: 'connectors' },
 
   privacy: { group: 'privacy', subTab: 'privacy' },
   capabilities: { group: 'privacy', subTab: 'capabilities' },
@@ -712,9 +710,12 @@ export default function SettingsPage() {
               )}
 
               {/* ── TOOLS & AI ── */}
-              {activeSubTab === 'connectors' && <ConnectorsManager />}
+              {activeSubTab === 'connectors' && (
+                <ConnectorsManager
+                  initialOpenCustom={searchParams.get('tab') === 'custom-connectors'}
+                />
+              )}
               {activeSubTab === 'ai-providers' && <AiProvidersManager />}
-              {activeSubTab === 'custom-connectors' && <CustomAndBrowserManager />}
 
               {/* ── PRIVACY & SAFETY ── */}
               {activeSubTab === 'privacy' && (
