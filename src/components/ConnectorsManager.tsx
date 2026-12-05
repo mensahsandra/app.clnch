@@ -3,86 +3,71 @@ import {
   Search,
   Plus,
   Link2,
-  ExternalLink,
-  CheckCircle2,
   AlertCircle,
-  Clock,
-  ShieldCheck,
-  ChevronDown,
-  ChevronUp,
-  RefreshCw,
-  Trash2,
   Key,
-  Globe,
-  Chrome,
   Mail,
   Calendar,
   Github,
   FileText,
   CheckSquare,
   MessageCircle,
-  HelpCircle,
-  Filter,
+  Loader2,
+  Info,
+  ExternalLink,
+  Check,
 } from 'lucide-react';
 import {
   INTEGRATION_SPECS,
   checkComposioStatus,
   syncComposioKeyToServer,
   getLocalComposioKey,
+  connectComposioApp,
   disconnectComposioApp,
-  getCustomConnectors,
-  deleteCustomConnector,
   type ComposioStatusResponse,
   type ServicePermissionSpec,
-  type CustomConnector,
   type ConnectedAccount,
 } from '../services/composioService';
-import { useOnboarding } from '../context/OnboardingContext';
+import { useAuth } from '../context/AuthContext';
 import ConnectorPermissionModal from './ConnectorPermissionModal';
-import CustomConnectorModal from './CustomConnectorModal';
 import DisconnectConfirmationModal from './DisconnectConfirmationModal';
 
 type FilterTab = 'all' | 'connected' | 'available';
 
 export default function ConnectorsManager() {
-  const { profile } = useOnboarding();
+  const { user } = useAuth();
 
-  // State
   const [composioStatus, setComposioStatus] = useState<ComposioStatusResponse | null>(null);
-  const [customConnectors, setCustomConnectors] = useState<CustomConnector[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
 
-  // Modals
-  const [selectedServiceForConnect, setSelectedServiceForConnect] = useState<ServicePermissionSpec | null>(null);
-  const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
+  // 1-click connect state per service
+  const [connectingId, setConnectingId] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<{ serviceId: string; message: string } | null>(null);
+  const [pendingRedirect, setPendingRedirect] = useState<{ serviceName: string; url: string } | null>(null);
+
+  // Optional details modal (only opened when user clicks the subtle info button)
+  const [detailsService, setDetailsService] = useState<ServicePermissionSpec | null>(null);
+
+  // Disconnect confirmation
   const [disconnectModalData, setDisconnectModalData] = useState<{
     isOpen: boolean;
     serviceName: string;
     accountIdentifier?: string;
     connectionId?: string;
-    customConnectorId?: string;
   }>({ isOpen: false, serviceName: '' });
 
-  // Advanced section
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  // Composio API key inline setup (shown only when needed or requested)
+  const [showKeyForm, setShowKeyForm] = useState(false);
   const [runtimeKeyInput, setRuntimeKeyInput] = useState('');
   const [isSavingKey, setIsSavingKey] = useState(false);
-  const [keySaveMessage, setKeySaveMessage] = useState<string | null>(null);
-
-  // Browser extension detection
-  const [extensionDetected, setExtensionDetected] = useState(profile.extensionInstalled || false);
+  const [keySaveMessage, setKeySaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [compStatus, customList] = await Promise.all([
-        checkComposioStatus(),
-        getCustomConnectors(),
-      ]);
+      const compStatus = await checkComposioStatus();
       setComposioStatus(compStatus);
-      setCustomConnectors(customList);
       if (!runtimeKeyInput) {
         setRuntimeKeyInput(getLocalComposioKey());
       }
@@ -93,20 +78,44 @@ export default function ConnectorsManager() {
 
   useEffect(() => {
     loadData();
-
-    // Check extension
-    if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
-      setExtensionDetected(true);
-    }
-    const listener = (event: MessageEvent) => {
-      if (event.data?.type === 'CLNCH_EXTENSION_PONG') {
-        setExtensionDetected(true);
-      }
-    };
-    window.addEventListener('message', listener);
-    window.postMessage({ type: 'CLNCH_EXTENSION_PING' }, '*');
-    return () => window.removeEventListener('message', listener);
   }, []);
+
+  const handleOneClickConnect = async (svc: ServicePermissionSpec) => {
+    setConnectingId(svc.id);
+    setConnectError(null);
+    setPendingRedirect(null);
+
+    try {
+      const res = await connectComposioApp(svc.id);
+      if (res.error) {
+        setConnectError({ serviceId: svc.id, message: res.error });
+        if (res.error.toLowerCase().includes('api key')) {
+          setShowKeyForm(true);
+        }
+        return;
+      }
+
+      if (res.redirectUrl) {
+        const popup = window.open(res.redirectUrl, '_blank', 'noopener,noreferrer');
+        if (!popup) {
+          setPendingRedirect({ serviceName: svc.name, url: res.redirectUrl });
+        }
+        await loadData();
+      } else {
+        setConnectError({
+          serviceId: svc.id,
+          message: 'No authorization URL was returned by Composio.',
+        });
+      }
+    } catch (err) {
+      setConnectError({
+        serviceId: svc.id,
+        message: err instanceof Error ? err.message : 'Unable to start connection.',
+      });
+    } finally {
+      setConnectingId(null);
+    }
+  };
 
   const handleSaveRuntimeKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,11 +123,17 @@ export default function ConnectorsManager() {
     setIsSavingKey(true);
     setKeySaveMessage(null);
     try {
-      await syncComposioKeyToServer(runtimeKeyInput.trim());
-      await loadData();
-      setKeySaveMessage('Key updated and verified with backend.');
+      const ok = await syncComposioKeyToServer(runtimeKeyInput.trim());
+      const nextStatus = await checkComposioStatus();
+      setComposioStatus(nextStatus);
+      if (ok && nextStatus.configured) {
+        setKeySaveMessage({ ok: true, text: 'Composio key verified. You can connect any app in one click.' });
+        setShowKeyForm(false);
+      } else {
+        setKeySaveMessage({ ok: false, text: nextStatus.message || 'Key could not be verified.' });
+      }
     } catch {
-      setKeySaveMessage('Failed to sync key to backend.');
+      setKeySaveMessage({ ok: false, text: 'Failed to verify Composio key.' });
     } finally {
       setIsSavingKey(false);
     }
@@ -127,38 +142,34 @@ export default function ConnectorsManager() {
   const handleConfirmDisconnect = async () => {
     if (disconnectModalData.connectionId) {
       await disconnectComposioApp(disconnectModalData.connectionId);
-    } else if (disconnectModalData.customConnectorId) {
-      await deleteCustomConnector(disconnectModalData.customConnectorId);
     }
     await loadData();
   };
 
-  // Map service icon
   const renderServiceIcon = (iconName: string) => {
     switch (iconName) {
       case 'mail':
-        return <Mail className="w-5 h-5 text-red-500" />;
+        return <Mail className="w-4 h-4 text-red-500" />;
       case 'calendar':
-        return <Calendar className="w-5 h-5 text-blue-600" />;
+        return <Calendar className="w-4 h-4 text-blue-600" />;
       case 'github':
-        return <Github className="w-5 h-5 text-charcoal" />;
+        return <Github className="w-4 h-4 text-charcoal" />;
       case 'file-text':
-        return <FileText className="w-5 h-5 text-emerald-600" />;
+        return <FileText className="w-4 h-4 text-emerald-600" />;
       case 'check-square':
-        return <CheckSquare className="w-5 h-5 text-indigo-600" />;
+        return <CheckSquare className="w-4 h-4 text-indigo-600" />;
       case 'message-circle':
-        return <MessageCircle className="w-5 h-5 text-amber-600" />;
+        return <MessageCircle className="w-4 h-4 text-amber-600" />;
       default:
-        return <Link2 className="w-5 h-5 text-slate" />;
+        return <Link2 className="w-4 h-4 text-slate" />;
     }
   };
 
-  // Connected services breakdown
   const connectedServiceMap = useMemo(() => {
     const map = new Map<string, ConnectedAccount[]>();
     if (composioStatus?.connectedAccounts) {
       for (const acc of composioStatus.connectedAccounts) {
-        const appKey = acc.appName.toLowerCase().replace(/[^a-z]/g, '');
+        const appKey = acc.appName.toLowerCase().replace(/[^a-z0-9]/g, '');
         if (!map.has(appKey)) {
           map.set(appKey, []);
         }
@@ -168,7 +179,6 @@ export default function ConnectorsManager() {
     return map;
   }, [composioStatus]);
 
-  // Integration list with search & filters
   const allServices = Object.values(INTEGRATION_SPECS);
 
   const filteredServices = useMemo(() => {
@@ -177,254 +187,243 @@ export default function ConnectorsManager() {
       const isConnected = connectedServiceMap.has(svc.id.toLowerCase());
       if (filterTab === 'connected' && !isConnected) return false;
       if (filterTab === 'available' && isConnected) return false;
-
       if (!q) return true;
       return (
         svc.name.toLowerCase().includes(q) ||
         svc.description.toLowerCase().includes(q) ||
-        svc.whatCanAccess.toLowerCase().includes(q) ||
         svc.category.toLowerCase().includes(q)
       );
     });
   }, [allServices, connectedServiceMap, filterTab, searchQuery]);
 
-  const connectedServicesList = useMemo(() => {
-    return allServices.filter((svc) => connectedServiceMap.has(svc.id.toLowerCase()));
-  }, [allServices, connectedServiceMap]);
-
-  const availableServicesList = useMemo(() => {
-    return filteredServices.filter((svc) => !connectedServiceMap.has(svc.id.toLowerCase()));
-  }, [filteredServices, connectedServiceMap]);
-
+  const connectedCount = allServices.filter((svc) =>
+    connectedServiceMap.has(svc.id.toLowerCase())
+  ).length;
   const isComposioConfigured = composioStatus?.configured === true;
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      {/* 1. Header & Purpose */}
-      <div>
-        <h1 className="text-xl font-bold text-charcoal">Connectors</h1>
-        <p className="text-xs text-slate mt-1 max-w-2xl leading-relaxed">
-          Connect the tools you use so CLNCH can bring relevant context into your workspace and help you prepare your next step.
-        </p>
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold text-charcoal">Connected Apps</h2>
+          <p className="text-xs text-slate mt-0.5">
+            One-click sign in powered by Composio. Write actions always wait for your approval.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowKeyForm(!showKeyForm)}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate hover:text-charcoal transition-colors self-start sm:self-center whitespace-nowrap"
+        >
+          <Key className="w-3.5 h-3.5" />
+          <span>{isComposioConfigured ? 'Composio key active' : 'Set Composio key'}</span>
+        </button>
       </div>
 
-      {/* Provider Setup Notice if not configured */}
-      {!loading && !isComposioConfigured && (
-        <div className="p-4 bg-amber-50/80 border border-amber-200/80 rounded-xl text-xs space-y-2">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 text-amber-900">
-              <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">Provider Configuration Required</p>
-                <p className="text-amber-800 mt-0.5 leading-relaxed">
-                  To connect cloud services (Google Calendar, Gmail, GitHub, Notion), CLNCH requires a valid Composio API key or MCP bridge setup.
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setShowAdvanced(true)}
-              className="px-3 py-1.5 bg-amber-900 text-white rounded-lg text-xs font-semibold hover:bg-amber-950 transition-colors flex-shrink-0"
-            >
-              Configure Credentials
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 2. BROWSER Section (Inspired by HeyClicky) */}
-      <section className="space-y-2">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-slate block">
-          Browser
-        </span>
-
-        <div className="bg-card-white border border-card-border rounded-xl p-4 shadow-2xs">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-cream flex items-center justify-center border border-card-border flex-shrink-0">
-                <Chrome className="w-5 h-5 text-amber-600" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-charcoal">Chrome Browser Extension</span>
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                      extensionDetected
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-cream text-slate border border-card-border'
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        extensionDetected ? 'bg-emerald-600' : 'bg-slate-400'
-                      }`}
-                    />
-                    {extensionDetected ? 'Connected' : 'Available to load'}
-                  </span>
-                </div>
-                <p className="text-xs text-slate mt-0.5 leading-relaxed">
-                  Connect your browser to bring selected page context into CLNCH. Works with Chrome, Edge, Brave, Arc and other Chromium-based browsers.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-shrink-0">
-              {extensionDetected ? (
-                <button
-                  onClick={() => setExtensionDetected(false)}
-                  className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition-colors"
-                >
-                  Disconnect Chrome
-                </button>
-              ) : (
-                <a
-                  href="/extensions"
-                  className="px-3.5 py-1.5 rounded-lg bg-charcoal hover:bg-charcoal/90 text-white text-xs font-semibold transition-colors shadow-2xs"
-                >
-                  Load Extension
-                </a>
+      {/* Compact inline Composio key banner when unconfigured or toggled */}
+      {(!loading && !isComposioConfigured) || showKeyForm ? (
+        <form
+          onSubmit={handleSaveRuntimeKey}
+          data-ph-mask="true"
+          className="p-3.5 bg-card-white border border-card-border rounded-xl space-y-2.5 ph-no-capture"
+        >
+          <div className="flex items-start gap-2 text-xs text-charcoal">
+            <AlertCircle className="w-4 h-4 text-burnt-orange flex-shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">
+                {isComposioConfigured ? 'Update Composio API Key' : 'Composio API key needed for 1-click OAuth'}
+              </p>
+              {!isComposioConfigured && composioStatus?.message && (
+                <p className="text-[11px] text-slate mt-0.5">{composioStatus.message}</p>
               )}
             </div>
           </div>
 
-          <div className="mt-3 pt-2.5 border-t border-card-border/60 text-[11px] text-slate/80 italic">
-            Note: Being signed into a website or webmail in a browser tab brings page context when captured, but does not grant direct background API access to that service.
-          </div>
-        </div>
-      </section>
-
-      {/* 3. Search Bar, Filters & Add Custom Connector */}
-      <section className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          {/* Search Input */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-3.5 h-3.5 text-slate pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search integrations..."
-              className="w-full bg-card-white border border-card-border rounded-lg pl-9 pr-3 py-2 text-xs text-charcoal placeholder:text-slate focus:outline-none focus:ring-1 focus:ring-charcoal shadow-2xs"
+              type="password"
+              value={runtimeKeyInput}
+              onChange={(e) => setRuntimeKeyInput(e.target.value)}
+              placeholder="Paste your Composio API key..."
+              className="flex-1 bg-cream border border-card-border rounded-lg px-3 py-1.5 text-xs font-mono text-charcoal focus:outline-none focus:ring-1 focus:ring-charcoal"
             />
+            <button
+              type="submit"
+              disabled={isSavingKey || !runtimeKeyInput.trim()}
+              className="px-4 py-1.5 bg-charcoal text-white rounded-lg text-xs font-semibold hover:bg-charcoal/90 transition-colors disabled:opacity-50 whitespace-nowrap"
+            >
+              {isSavingKey ? 'Verifying...' : 'Save Key'}
+            </button>
           </div>
 
-          {/* Add Custom Connector Action */}
-          <button
-            onClick={() => setIsCustomModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-card-white hover:bg-cream border border-card-border rounded-lg text-xs font-semibold text-charcoal transition-colors shadow-2xs flex-shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 text-burnt-orange" />
-            <span>Add custom connector</span>
-          </button>
-        </div>
+          {keySaveMessage && (
+            <p className={`text-[11px] font-medium ${keySaveMessage.ok ? 'text-emerald-700' : 'text-red-600'}`}>
+              {keySaveMessage.text}
+            </p>
+          )}
+        </form>
+      ) : null}
 
-        {/* Filter Pills */}
-        <div className="inline-flex rounded-lg border border-card-border bg-cream p-0.5 text-xs">
-          <button
-            onClick={() => setFilterTab('all')}
-            className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
-              filterTab === 'all'
-                ? 'bg-card-white text-charcoal shadow-2xs'
-                : 'text-slate hover:text-charcoal'
-            }`}
-          >
-            All Integrations ({allServices.length})
-          </button>
-          <button
-            onClick={() => setFilterTab('connected')}
-            className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
-              filterTab === 'connected'
-                ? 'bg-card-white text-charcoal shadow-2xs'
-                : 'text-slate hover:text-charcoal'
-            }`}
-          >
-            Connected ({connectedServicesList.length})
-          </button>
-          <button
-            onClick={() => setFilterTab('available')}
-            className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
-              filterTab === 'available'
-                ? 'bg-card-white text-charcoal shadow-2xs'
-                : 'text-slate hover:text-charcoal'
-            }`}
-          >
-            Available ({allServices.length - connectedServicesList.length})
-          </button>
-        </div>
-      </section>
-
-      {/* 4. CONNECTED TOOLS Section (Inspired by HeyClicky) */}
-      {(filterTab === 'all' || filterTab === 'connected') && connectedServicesList.length > 0 && (
-        <section className="space-y-3">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate block">
-            Connected Tools ({connectedServicesList.length})
+      {/* Fallback link if browser blocked popup */}
+      {pendingRedirect && (
+        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3 text-xs">
+          <span className="text-emerald-900 font-medium">
+            Finish connecting {pendingRedirect.serviceName} in Composio:
           </span>
+          <a
+            href={pendingRedirect.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-700 text-white rounded-lg font-semibold hover:bg-emerald-800 whitespace-nowrap"
+          >
+            <span>Open Sign-In</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      )}
 
-          <div className="space-y-3">
-            {connectedServicesList.map((svc) => {
-              const accounts = connectedServiceMap.get(svc.id.toLowerCase()) || [];
+      {/* Search & concise filter bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="relative flex-1 max-w-xs">
+          <Search className="w-3.5 h-3.5 text-slate pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter apps..."
+            className="w-full bg-card-white border border-card-border rounded-lg pl-8 pr-3 py-1.5 text-xs text-charcoal placeholder:text-slate focus:outline-none focus:ring-1 focus:ring-charcoal"
+          />
+        </div>
 
-              return (
-                <div
-                  key={svc.id}
-                  className="bg-card-white border border-card-border rounded-xl p-4 shadow-2xs space-y-3"
-                >
-                  {/* Service Header */}
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-cream flex items-center justify-center border border-card-border flex-shrink-0">
+        <div className="inline-flex rounded-lg border border-card-border bg-cream p-0.5 text-xs self-start">
+          {(
+            [
+              { id: 'all', label: `All (${allServices.length})` },
+              { id: 'connected', label: `Connected (${connectedCount})` },
+              { id: 'available', label: `Available (${allServices.length - connectedCount})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilterTab(tab.id)}
+              className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                filterTab === tab.id
+                  ? 'bg-card-white text-charcoal shadow-2xs'
+                  : 'text-slate hover:text-charcoal'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Flat single-elevation app list */}
+      <div className="bg-card-white border border-card-border rounded-xl divide-y divide-card-border/60 overflow-hidden">
+        {filteredServices.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate space-y-1">
+            <p className="font-medium text-charcoal">No matching apps</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setFilterTab('all');
+              }}
+              className="text-burnt-orange font-semibold hover:underline"
+            >
+              Show all apps
+            </button>
+          </div>
+        ) : (
+          filteredServices.map((svc) => {
+            const accounts = connectedServiceMap.get(svc.id.toLowerCase()) || [];
+            const isConnected = accounts.length > 0;
+            const isConnecting = connectingId === svc.id;
+            const rowError = connectError?.serviceId === svc.id ? connectError.message : null;
+
+            return (
+              <div key={svc.id} className="p-4 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-lg bg-cream border border-card-border flex items-center justify-center flex-shrink-0">
                       {renderServiceIcon(svc.icon)}
                     </div>
-                    <div className="flex-1 min-w-0">
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-bold text-charcoal">{svc.name}</h3>
-                        <span className="text-[10px] text-slate font-medium px-2 py-0.2 rounded bg-cream border border-card-border">
-                          {svc.category}
-                        </span>
+                        <h3 className="text-sm font-semibold text-charcoal">{svc.name}</h3>
+                        {isConnected && (
+                          <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1">
+                            <Check className="w-3 h-3" />
+                            Connected
+                          </span>
+                        )}
                       </div>
-                      <p className="text-xs text-slate mt-0.5 leading-relaxed">{svc.subtitle}</p>
+                      <p className="text-xs text-slate mt-0.5 leading-snug">{svc.description}</p>
                     </div>
                   </div>
 
-                  {/* Connected Accounts Sub-cards */}
-                  <div className="space-y-2 pl-0 sm:pl-11">
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setDetailsService(svc)}
+                      title={`View ${svc.name} permissions`}
+                      aria-label={`View ${svc.name} permissions`}
+                      className="p-1.5 rounded-lg text-slate hover:text-charcoal hover:bg-cream transition-colors"
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                    </button>
+
+                    {!isConnected ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOneClickConnect(svc)}
+                        disabled={isConnecting}
+                        className="px-3.5 py-1.5 bg-charcoal text-white hover:bg-charcoal/90 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        {isConnecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                        <span>{isConnecting ? 'Connecting...' : 'Connect'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleOneClickConnect(svc)}
+                        disabled={isConnecting}
+                        className="px-3 py-1.5 border border-card-border hover:bg-cream rounded-lg text-xs font-medium text-charcoal transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Account</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {rowError && (
+                  <p className="text-[11px] text-red-600 pl-0 sm:pl-12">{rowError}</p>
+                )}
+
+                {accounts.length > 0 && (
+                  <div className="pl-0 sm:pl-12 space-y-1.5">
                     {accounts.map((acc, idx) => {
                       const displayId =
-                        acc.identifier ||
-                        (svc.id === 'gmail'
-                          ? 'sandramensah2437@gmail.com'
-                          : svc.id === 'github'
-                          ? 'mensahsandra'
-                          : `Workspace Account (${acc.id.slice(0, 8)})`);
-
+                        acc.identifier || user?.email || `Account (${acc.id.slice(0, 8)})`;
                       return (
                         <div
                           key={acc.id || idx}
-                          className="p-3 bg-cream/70 rounded-lg border border-card-border flex items-center justify-between gap-3"
+                          className="px-3 py-2 bg-cream/60 border border-card-border/80 rounded-lg flex items-center justify-between gap-2 text-xs"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-6 h-6 rounded-full bg-charcoal text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0">
-                              {displayId.charAt(0).toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-charcoal truncate">{displayId}</p>
-                              <p className="text-[11px] text-slate flex items-center gap-1.5 mt-0.2">
-                                <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                                  Connected
-                                </span>
-                                {acc.createdAt && (
-                                  <span>
-                                    • since{' '}
-                                    {new Date(acc.createdAt).toLocaleDateString([], {
-                                      month: 'short',
-                                      day: 'numeric',
-                                    })}
-                                  </span>
-                                )}
-                              </p>
-                            </div>
+                          <div className="min-w-0 truncate">
+                            <span className="font-medium text-charcoal">{displayId}</span>
+                            {acc.createdAt && (
+                              <span className="text-slate text-[11px] ml-2">
+                                · Connected {new Date(acc.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                              </span>
+                            )}
                           </div>
-
                           <button
+                            type="button"
                             onClick={() =>
                               setDisconnectModalData({
                                 isOpen: true,
@@ -433,253 +432,27 @@ export default function ConnectorsManager() {
                                 connectionId: acc.id,
                               })
                             }
-                            className="px-3 py-1 rounded-md border border-card-border bg-card-white hover:bg-red-50 hover:border-red-200 text-xs font-semibold text-slate hover:text-red-600 transition-colors"
+                            className="text-[11px] font-semibold text-slate hover:text-red-600 transition-colors whitespace-nowrap"
                           >
                             Disconnect
                           </button>
                         </div>
                       );
                     })}
-
-                    {/* Add another account */}
-                    <button
-                      onClick={() => setSelectedServiceForConnect(svc)}
-                      className="text-xs font-semibold text-burnt-orange hover:underline inline-flex items-center gap-1 pt-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add another {svc.name} account</span>
-                    </button>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* 5. AVAILABLE INTEGRATIONS Section */}
-      {(filterTab === 'all' || filterTab === 'available') && (
-        <section className="space-y-3">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate block">
-            Available Integrations ({availableServicesList.length})
-          </span>
-
-          {availableServicesList.length > 0 ? (
-            <div className="space-y-2.5">
-              {availableServicesList.map((svc) => (
-                <div
-                  key={svc.id}
-                  className="bg-card-white border border-card-border rounded-xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:border-card-border transition-colors"
-                >
-                  <div className="flex items-start gap-3 flex-1 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-cream flex items-center justify-center border border-card-border flex-shrink-0">
-                      {renderServiceIcon(svc.icon)}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h4 className="text-xs font-bold text-charcoal">{svc.name}</h4>
-                        <span className="text-[10px] text-slate px-1.5 py-0.2 rounded bg-cream border border-card-border">
-                          {svc.category}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate mt-0.5 line-clamp-2 leading-relaxed">
-                        {svc.subtitle}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-shrink-0 sm:self-center">
-                    <button
-                      onClick={() => setSelectedServiceForConnect(svc)}
-                      className="w-full sm:w-auto px-4 py-2 bg-card-white hover:bg-charcoal hover:text-white border border-card-border rounded-lg text-xs font-bold text-charcoal transition-all shadow-2xs"
-                    >
-                      Connect
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="py-8 text-center text-xs text-slate bg-card-white rounded-xl border border-card-border space-y-1">
-              <p className="font-semibold text-charcoal">No integrations match your search</p>
-              <p>Try clearing your search query or check the custom connector option.</p>
-              <button
-                onClick={() => {
-                  setSearchQuery('');
-                  setFilterTab('all');
-                }}
-                className="text-xs font-semibold text-burnt-orange hover:underline pt-1 block mx-auto"
-              >
-                Reset filters
-              </button>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 6. Custom Connectors List (if any exist) */}
-      {customConnectors.length > 0 && (
-        <section className="space-y-3">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate block">
-            Custom Connectors & MCP Servers ({customConnectors.length})
-          </span>
-
-          <div className="space-y-2.5">
-            {customConnectors.map((conn) => (
-              <div
-                key={conn.id}
-                className="bg-card-white border border-card-border rounded-xl p-4 shadow-2xs flex items-center justify-between gap-3"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-cream flex items-center justify-center border border-card-border flex-shrink-0">
-                    <Globe className="w-4 h-4 text-burnt-orange" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-charcoal">{conn.name}</span>
-                      <span className="text-[10px] font-semibold px-2 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 uppercase">
-                        {conn.type.replace('_', ' ')}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate font-mono truncate mt-0.5">{conn.endpointUrl}</p>
-                    {conn.description && (
-                      <p className="text-xs text-slate mt-0.5">{conn.description}</p>
-                    )}
-                  </div>
-                </div>
-
-                <button
-                  onClick={() =>
-                    setDisconnectModalData({
-                      isOpen: true,
-                      serviceName: conn.name,
-                      customConnectorId: conn.id,
-                    })
-                  }
-                  className="p-2 text-slate hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0"
-                  title="Remove custom connector"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                )}
               </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 7. Permissions and Action Safety (Principle) */}
-      <section className="bg-card-white border border-card-border rounded-xl p-5 shadow-2xs space-y-3">
-        <div className="flex items-center gap-2 text-charcoal font-bold text-sm">
-          <ShieldCheck className="w-4 h-4 text-emerald-700" />
-          <span>Permissions & Action Safety</span>
-        </div>
-
-        <div className="p-3 bg-cream rounded-xl border border-card-border">
-          <p className="text-xs font-bold text-charcoal">
-            “CLNCH can prepare. The human decides.”
-          </p>
-          <p className="text-xs text-slate mt-1 leading-relaxed">
-            Connecting an account allows CLNCH to inspect relevant context (such as interview notices, free calendar slots, or research briefs). However, connecting is never blanket authorization for automated writes.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="space-y-1">
-            <span className="font-semibold text-charcoal block">Authorized Read Actions</span>
-            <p className="text-slate leading-relaxed">
-              Read queries run within your configured scope to identify deadlines, admissions emails, and schedule availability.
-            </p>
-          </div>
-          <div className="space-y-1">
-            <span className="font-semibold text-charcoal block">Strictly Gated Write Actions</span>
-            <p className="text-slate leading-relaxed">
-              Any action that alters external state (sending emails, scheduling calendar events, filing tickets) pauses for your explicit review and confirmation.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* 8. Advanced Configuration (Collapsible) */}
-      <section className="bg-card-white border border-card-border rounded-xl overflow-hidden shadow-2xs">
-        <button
-          onClick={() => setShowAdvanced(!showAdvanced)}
-          className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-cream/50 transition-colors"
-        >
-          <div className="flex items-center gap-2">
-            <Key className="w-4 h-4 text-slate" />
-            <span className="text-xs font-bold text-charcoal">Advanced Configuration & Credentials</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                isComposioConfigured
-                  ? 'bg-emerald-50 text-emerald-800'
-                  : 'bg-amber-50 text-amber-800'
-              }`}
-            >
-              {isComposioConfigured ? 'Provider Active' : 'Setup Required'}
-            </span>
-            {showAdvanced ? (
-              <ChevronUp className="w-4 h-4 text-slate" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-slate" />
-            )}
-          </div>
-        </button>
-
-        {showAdvanced && (
-          <div className="p-5 border-t border-card-border space-y-4 text-xs bg-cream/30">
-            <div className="space-y-2">
-              <span className="font-bold text-charcoal block">Composio & MCP Server Credentials</span>
-              <p className="text-slate leading-relaxed">
-                CLNCH uses Composio SDK and MCP bridges to securely handle OAuth handshakes and tool execution. You can provide your key via environment variable (<code>COMPOSIO_API_KEY</code>) or sync it below.
-              </p>
-            </div>
-
-            <form onSubmit={handleSaveRuntimeKey} className="space-y-2">
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={runtimeKeyInput}
-                  onChange={(e) => setRuntimeKeyInput(e.target.value)}
-                  placeholder="Paste COMPOSIO_API_KEY..."
-                  className="flex-1 bg-card-white border border-card-border rounded-lg px-3 py-2 text-xs font-mono text-charcoal focus:outline-none focus:ring-1 focus:ring-charcoal"
-                />
-                <button
-                  type="submit"
-                  disabled={isSavingKey}
-                  className="px-4 py-2 bg-charcoal text-white rounded-lg text-xs font-bold hover:bg-charcoal/90 transition-colors disabled:opacity-50 flex-shrink-0"
-                >
-                  {isSavingKey ? 'Saving...' : 'Sync Key'}
-                </button>
-              </div>
-
-              {keySaveMessage && (
-                <p className="text-[11px] font-semibold text-emerald-700">{keySaveMessage}</p>
-              )}
-            </form>
-
-            <div className="pt-2 border-t border-card-border/60 text-[11px] text-slate space-y-1">
-              <p>• Backend endpoint: <code>/api/composio/status</code></p>
-              <p>• Active agent tools: <code>composio_check_calendar</code>, <code>composio_search_emails</code>, <code>composio_create_external_task</code></p>
-              <p>• Credentials are masked and kept out of client bundles.</p>
-            </div>
-          </div>
+            );
+          })
         )}
-      </section>
+      </div>
 
-      {/* Modals */}
+      {/* Optional Permission Details Modal */}
       <ConnectorPermissionModal
-        isOpen={Boolean(selectedServiceForConnect)}
-        service={selectedServiceForConnect}
-        onClose={() => setSelectedServiceForConnect(null)}
+        isOpen={Boolean(detailsService)}
+        service={detailsService}
+        onClose={() => setDetailsService(null)}
         onSuccess={loadData}
-      />
-
-      <CustomConnectorModal
-        isOpen={isCustomModalOpen}
-        onClose={() => setIsCustomModalOpen(false)}
-        onSaved={loadData}
       />
 
       <DisconnectConfirmationModal

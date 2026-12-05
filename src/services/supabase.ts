@@ -58,3 +58,58 @@ export const supabase = createClient(
     },
   }
 );
+
+function isTokenUnexpired(expiresAtSeconds?: number): boolean {
+  if (!expiresAtSeconds) return true;
+  return expiresAtSeconds * 1000 > Date.now() + 30_000;
+}
+
+export async function getValidAccessToken(forceRefresh = false): Promise<string | null> {
+  try {
+    if (!forceRefresh) {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session?.access_token && isTokenUnexpired(session.expires_at)) {
+        return session.access_token;
+      }
+    }
+
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session?.access_token) {
+      return refreshed.session.access_token;
+    }
+  } catch {
+    // Fall through to cached session check below
+  }
+
+  try {
+    const raw = localStorage.getItem('clnch_active_session');
+    if (raw) {
+      const cached = JSON.parse(raw) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_at?: number;
+      };
+      if (cached.refresh_token) {
+        try {
+          const { data } = await supabase.auth.refreshSession({
+            refresh_token: cached.refresh_token,
+          });
+          if (data.session?.access_token) {
+            return data.session.access_token;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      if (!forceRefresh && cached.access_token && isTokenUnexpired(cached.expires_at)) {
+        return cached.access_token;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  return null;
+}

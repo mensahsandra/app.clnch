@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getValidAccessToken } from './supabase';
 
 export interface ConnectedAccount {
   id: string;
@@ -154,17 +154,14 @@ export function setLocalComposioKey(key: string): void {
   }
 }
 
-async function getRequestHeaders(includeComposioKey = true): Promise<Record<string, string>> {
+async function getRequestHeaders(
+  includeComposioKey = true,
+  forceRefreshAuth = false
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  try {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (session?.access_token) {
-      headers['Authorization'] = `Bearer ${session.access_token}`;
-    }
-  } catch {
-    // Ignore session lookup errors and let server enforce auth
+  const token = await getValidAccessToken(forceRefreshAuth);
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
   }
 
   if (includeComposioKey) {
@@ -174,6 +171,22 @@ async function getRequestHeaders(includeComposioKey = true): Promise<Record<stri
     }
   }
   return headers;
+}
+
+async function fetchWithAuthRetry(
+  url: string,
+  init: RequestInit,
+  includeComposioKey = false
+): Promise<Response> {
+  const headers = await getRequestHeaders(includeComposioKey, false);
+  let res = await fetch(url, { ...init, headers });
+  if (res.status === 401) {
+    const refreshedHeaders = await getRequestHeaders(includeComposioKey, true);
+    if (refreshedHeaders['Authorization']) {
+      res = await fetch(url, { ...init, headers: refreshedHeaders });
+    }
+  }
+  return res;
 }
 
 export async function checkComposioStatus(): Promise<ComposioStatusResponse> {
@@ -254,8 +267,7 @@ export async function disconnectComposioApp(connectionId: string): Promise<{ suc
 // Custom Connectors
 export async function getCustomConnectors(): Promise<CustomConnector[]> {
   try {
-    const headers = await getRequestHeaders(false);
-    const res = await fetch('/api/connectors/custom', { headers });
+    const res = await fetchWithAuthRetry('/api/connectors/custom', { method: 'GET' }, false);
     if (!res.ok) return [];
     const data = await res.json();
     return data.connectors || [];
@@ -276,13 +288,22 @@ export async function testCustomConnector(params: {
   discoveredTools?: Array<{ name: string; description: string; permissions: 'read' | 'write' | 'both' }>;
 }> {
   try {
-    const headers = await getRequestHeaders(false);
-    const res = await fetch('/api/connectors/custom/test', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
-    });
+    const res = await fetchWithAuthRetry(
+      '/api/connectors/custom/test',
+      {
+        method: 'POST',
+        body: JSON.stringify(params),
+      },
+      false
+    );
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      return {
+        success: false,
+        status: 'error',
+        message: data.error || 'Your session expired. Please sign out and sign back in to test custom connectors.',
+      };
+    }
     if (!res.ok && !data.message) {
       return {
         success: false,
@@ -314,12 +335,14 @@ export async function saveCustomConnector(params: {
   description?: string;
 }): Promise<{ success: boolean; connector?: CustomConnector; error?: string }> {
   try {
-    const headers = await getRequestHeaders(false);
-    const res = await fetch('/api/connectors/custom', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
-    });
+    const res = await fetchWithAuthRetry(
+      '/api/connectors/custom',
+      {
+        method: 'POST',
+        body: JSON.stringify(params),
+      },
+      false
+    );
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return { success: false, error: data.error || 'Failed to save connector.' };
@@ -332,11 +355,11 @@ export async function saveCustomConnector(params: {
 
 export async function deleteCustomConnector(id: string): Promise<boolean> {
   try {
-    const headers = await getRequestHeaders(false);
-    const res = await fetch(`/api/connectors/custom/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers,
-    });
+    const res = await fetchWithAuthRetry(
+      `/api/connectors/custom/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      false
+    );
     if (!res.ok) return false;
     const data = await res.json();
     return !!data.success;

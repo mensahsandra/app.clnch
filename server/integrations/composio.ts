@@ -1,78 +1,117 @@
-// Suppress verbose Composio promotional and debug logs in stdout/stderr
-if (!process.env.COMPOSIO_LOGGING_LEVEL) {
-  process.env.COMPOSIO_LOGGING_LEVEL = 'error';
-}
-
-import type { Composio, ComposioToolSet } from 'composio-core';
+// Direct Composio v3 REST API integration (zero composio-core CJS/ESM runtime dependency)
 import type { ToolDefinition } from '../agent/types';
+import { redactSecrets } from '../web/security.ts';
 
-let composioSdkPromise: Promise<typeof import('composio-core')> | null = null;
-let cachedComposio: Composio | null = null;
-let cachedToolSet: ComposioToolSet | null = null;
-let lastKeyUsed: string = '';
+const COMPOSIO_API_BASE = 'https://backend.composio.dev/api/v3';
+const REQUEST_TIMEOUT_MS = 10000;
 
-let runtimeCustomApiKey: string = '';
-
-async function loadComposioSdk(): Promise<typeof import('composio-core')> {
-  if (!composioSdkPromise) {
-    composioSdkPromise = import('composio-core');
-  }
-  return composioSdkPromise;
-}
+let runtimeCustomApiKey = '';
 
 export function setRuntimeComposioKey(key: string): void {
   runtimeCustomApiKey = key.trim();
-  cachedComposio = null;
-  cachedToolSet = null;
 }
 
-export function getComposioApiKey(): string {
-  return runtimeCustomApiKey || process.env.COMPOSIO_API_KEY || '';
+export function getComposioApiKey(overrideKey?: string): string {
+  return (overrideKey || runtimeCustomApiKey || process.env.COMPOSIO_API_KEY || '').trim();
 }
 
-export async function getComposioClient(overrideKey?: string): Promise<{
-  client: Composio | null;
-  toolSet: ComposioToolSet | null;
-  error?: string;
-}> {
-  const key = overrideKey?.trim() || getComposioApiKey();
-  if (!key) {
-    return { client: null, toolSet: null, error: 'COMPOSIO_API_KEY is not configured.' };
-  }
-
-  if (cachedComposio && cachedToolSet && lastKeyUsed === key) {
-    return { client: cachedComposio, toolSet: cachedToolSet };
-  }
-
-  try {
-    const { Composio: ComposioCtor, ComposioToolSet: ComposioToolSetCtor } = await loadComposioSdk();
-    const client = new ComposioCtor({ apiKey: key });
-    const toolSet = new ComposioToolSetCtor({ apiKey: key });
-    cachedComposio = client;
-    cachedToolSet = toolSet;
-    lastKeyUsed = key;
-    return { client, toolSet };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to initialize Composio';
-    return { client: null, toolSet: null, error: msg };
-  }
+export interface ComposioConnectedAccount {
+  id: string;
+  appName: string;
+  identifier?: string;
+  status: string;
+  createdAt?: string;
 }
 
-/**
- * Checks connection status against Composio backend
- */
-export async function getComposioStatus(overrideKey?: string): Promise<{
+export interface ComposioStatusResult {
   configured: boolean;
   status: 'connected' | 'unconfigured' | 'error';
   message: string;
-  connectedAccounts: Array<{
-    id: string;
-    appName: string;
-    status: string;
-    createdAt?: string;
-  }>;
-}> {
-  const key = overrideKey?.trim() || getComposioApiKey();
+  connectedAccounts: ComposioConnectedAccount[];
+}
+
+function normalizeToolkitSlug(appName: string): string {
+  return appName.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+}
+
+function extractComposioErrorMessage(payload: any, fallback: string): string {
+  if (!payload) return fallback;
+  if (typeof payload === 'string') return redactSecrets(payload);
+  const raw =
+    payload?.error?.message ||
+    payload?.error?.suggested_fix ||
+    (typeof payload?.error === 'string' ? payload.error : '') ||
+    payload?.message ||
+    payload?.detail ||
+    fallback;
+  return redactSecrets(String(raw || fallback));
+}
+
+function mapConnectedAccount(acc: any): ComposioConnectedAccount {
+  const toolkitSlug =
+    acc?.toolkit?.slug ||
+    acc?.toolkit_slug ||
+    acc?.appUniqueId ||
+    acc?.appName ||
+    acc?.app ||
+    'unknown';
+
+  const identifier =
+    acc?.data?.email ||
+    acc?.state?.val?.email ||
+    acc?.state?.val?.username ||
+    acc?.meta?.email ||
+    acc?.user_email ||
+    acc?.alias ||
+    undefined;
+
+  return {
+    id: String(acc?.id || acc?.nanoid || acc?.connectionId || ''),
+    appName: String(toolkitSlug).toLowerCase(),
+    identifier: typeof identifier === 'string' && identifier.trim() ? identifier.trim() : undefined,
+    status: String(acc?.status || 'ACTIVE').toUpperCase(),
+    createdAt: acc?.created_at || acc?.createdAt,
+  };
+}
+
+async function composioFetch(
+  path: string,
+  apiKey: string,
+  init: RequestInit = {}
+): Promise<{ ok: boolean; status: number; data: any }> {
+  const headers = new Headers(init.headers || {});
+  headers.set('x-api-key', apiKey);
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(`${COMPOSIO_API_BASE}${path}`, {
+    ...init,
+    headers,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+
+  const text = await response.text().catch(() => '');
+  let data: any = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { message: text };
+    }
+  }
+
+  return { ok: response.ok, status: response.status, data };
+}
+
+/**
+ * Checks connection status and lists connected accounts against Composio v3 API.
+ */
+export async function getComposioStatus(
+  overrideKey?: string,
+  userId?: string
+): Promise<ComposioStatusResult> {
+  const key = getComposioApiKey(overrideKey);
   if (!key) {
     return {
       configured: false,
@@ -82,63 +121,39 @@ export async function getComposioStatus(overrideKey?: string): Promise<{
     };
   }
 
-  // 1. Direct verified check against Composio API v3
   try {
-    const resp = await fetch('https://backend.composio.dev/api/v3/connected_accounts', {
-      headers: { 'x-api-key': key },
-      signal: AbortSignal.timeout(6000),
-    });
+    const query = new URLSearchParams();
+    if (userId && userId.trim()) {
+      query.set('user_ids', `${userId.trim()},default`);
+    }
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await composioFetch(`/connected_accounts${qs}`, key, { method: 'GET' });
 
-    if (resp.status === 401 || resp.status === 403) {
+    if (res.status === 401 || res.status === 403) {
       return {
         configured: false,
         status: 'error',
-        message: 'Invalid or unauthorized Composio API key.',
+        message: extractComposioErrorMessage(res.data, 'Invalid or unauthorized Composio API key.'),
         connectedAccounts: [],
       };
     }
 
-    if (resp.ok) {
-      const data: any = await resp.json().catch(() => null);
-      const rawItems = Array.isArray(data) ? data : (data?.items || []);
-      const mapped = rawItems.map((acc: any) => ({
-        id: acc.id || acc.connectionId || '',
-        appName: acc.appUniqueId || acc.appName || acc.app || 'unknown',
-        status: acc.status || 'ACTIVE',
-        createdAt: acc.createdAt,
-      }));
-
+    if (!res.ok) {
       return {
-        configured: true,
-        status: 'connected',
-        message: `Composio connected. ${mapped.length} account(s) linked.`,
-        connectedAccounts: mapped,
+        configured: false,
+        status: 'error',
+        message: extractComposioErrorMessage(
+          res.data,
+          `Composio status check failed (${res.status}).`
+        ),
+        connectedAccounts: [],
       };
     }
-  } catch {
-    // If direct fetch fails or times out, proceed to SDK fallback
-  }
 
-  // 2. SDK fallback with guarded arguments
-  const { client, error } = await getComposioClient(key);
-  if (!client || error) {
-    return {
-      configured: false,
-      status: 'error',
-      message: error || 'Failed to initialize Composio client.',
-      connectedAccounts: [],
-    };
-  }
-
-  try {
-    // Note: client.connectedAccounts.list requires an object argument ({}) to satisfy Zod schema
-    const accounts = await client.connectedAccounts.list({});
-    const mapped = (accounts?.items || []).map((acc: any) => ({
-      id: acc.id || acc.connectionId || '',
-      appName: acc.appUniqueId || acc.appName || acc.app || 'unknown',
-      status: acc.status || 'ACTIVE',
-      createdAt: acc.createdAt,
-    }));
+    const rawItems = Array.isArray(res.data) ? res.data : res.data?.items || [];
+    const mapped = rawItems
+      .map(mapConnectedAccount)
+      .filter((acc: ComposioConnectedAccount) => Boolean(acc.id));
 
     return {
       configured: true,
@@ -147,93 +162,270 @@ export async function getComposioStatus(overrideKey?: string): Promise<{
       connectedAccounts: mapped,
     };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Error validating Composio API key';
+    const msg = err instanceof Error ? err.message : 'Unable to reach Composio API.';
     return {
       configured: false,
       status: 'error',
-      message: msg,
+      message: redactSecrets(msg),
       connectedAccounts: [],
     };
   }
 }
 
 /**
- * Initiates an OAuth connection flow for an app (e.g. googlecalendar, gmail, github, notion, slack)
+ * Finds an enabled Composio auth_config for a toolkit, or auto-creates a Composio-managed one.
+ */
+async function resolveOrCreateAuthConfigId(
+  toolkitSlug: string,
+  apiKey: string
+): Promise<{ authConfigId?: string; error?: string }> {
+  const listRes = await composioFetch(
+    `/auth_configs?toolkit_slug=${encodeURIComponent(toolkitSlug)}`,
+    apiKey,
+    { method: 'GET' }
+  );
+
+  if (listRes.status === 401 || listRes.status === 403) {
+    return {
+      error: extractComposioErrorMessage(listRes.data, 'Invalid or unauthorized Composio API key.'),
+    };
+  }
+
+  if (listRes.ok) {
+    const items: any[] = Array.isArray(listRes.data)
+      ? listRes.data
+      : listRes.data?.items || [];
+    const enabled = items.filter((cfg) => cfg && cfg.status !== 'DISABLED' && cfg.enabled !== false);
+    const managed =
+      enabled.find((cfg) => cfg.is_composio_managed === true) || enabled[0] || items[0];
+    if (managed?.id) {
+      return { authConfigId: String(managed.id) };
+    }
+  }
+
+  // No auth config exists for this toolkit yet — create a Composio-managed auth config automatically
+  const createRes = await composioFetch('/auth_configs', apiKey, {
+    method: 'POST',
+    body: JSON.stringify({
+      toolkit: { slug: toolkitSlug },
+      auth_config: {
+        type: 'use_composio_managed_auth',
+        name: `${toolkitSlug}_managed`,
+      },
+    }),
+  });
+
+  if (!createRes.ok) {
+    return {
+      error: extractComposioErrorMessage(
+        createRes.data,
+        `Could not initialize ${toolkitSlug} auth config in Composio (${createRes.status}).`
+      ),
+    };
+  }
+
+  const createdId =
+    createRes.data?.auth_config?.id ||
+    createRes.data?.id ||
+    createRes.data?.data?.id;
+
+  if (!createdId) {
+    return { error: `Composio did not return an auth config ID for ${toolkitSlug}.` };
+  }
+
+  return { authConfigId: String(createdId) };
+}
+
+/**
+ * Initiates a 1-click hosted OAuth / Connect Link session in Composio v3.
  */
 export async function initiateAppConnection(params: {
   appName: string;
   redirectUrl?: string;
   overrideKey?: string;
+  userId?: string;
 }): Promise<{ redirectUrl?: string; connectionId?: string; error?: string }> {
-  const { client, error } = await getComposioClient(params.overrideKey);
-  if (!client || error) {
-    return { error: error || 'Composio not configured.' };
+  const key = getComposioApiKey(params.overrideKey);
+  if (!key) {
+    return { error: 'Composio API key is not configured. Add it in Settings or environment.' };
+  }
+
+  const toolkitSlug = normalizeToolkitSlug(params.appName);
+  if (!toolkitSlug) {
+    return { error: 'A valid app name is required.' };
   }
 
   try {
-    const connectionRequest = await client.connectedAccounts.initiate({
-      appName: params.appName.toLowerCase().replace(/\s+/g, ''),
-      redirectUri: params.redirectUrl || undefined,
+    const { authConfigId, error: cfgErr } = await resolveOrCreateAuthConfigId(toolkitSlug, key);
+    if (!authConfigId || cfgErr) {
+      return { error: cfgErr || `No auth configuration available for ${toolkitSlug}.` };
+    }
+
+    const linkBody: Record<string, unknown> = {
+      auth_config_id: authConfigId,
+      user_id: (params.userId || 'default').trim() || 'default',
+    };
+    if (params.redirectUrl && params.redirectUrl.trim()) {
+      linkBody.callback_url = params.redirectUrl.trim();
+    }
+
+    const linkRes = await composioFetch('/connected_accounts/link', key, {
+      method: 'POST',
+      body: JSON.stringify(linkBody),
     });
 
+    if (!linkRes.ok) {
+      return {
+        error: extractComposioErrorMessage(
+          linkRes.data,
+          `Failed to start ${toolkitSlug} connection (${linkRes.status}).`
+        ),
+      };
+    }
+
+    const redirectUrl =
+      linkRes.data?.redirect_url ||
+      linkRes.data?.redirectUrl ||
+      linkRes.data?.connectionResponse?.redirectUrl;
+    const connectionId =
+      linkRes.data?.connected_account_id ||
+      linkRes.data?.connectedAccountId ||
+      linkRes.data?.id;
+
+    if (!redirectUrl) {
+      return { error: 'Composio did not return an authorization link.' };
+    }
+
     return {
-      redirectUrl: connectionRequest?.redirectUrl,
-      connectionId:
-        (connectionRequest as { connectedAccountId?: string; connectionId?: string })?.connectedAccountId ||
-        (connectionRequest as { connectionId?: string })?.connectionId,
+      redirectUrl: String(redirectUrl),
+      connectionId: connectionId ? String(connectionId) : undefined,
     };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to initiate app connection in Composio';
-    return { error: msg };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed to initiate app connection in Composio.';
+    return { error: redactSecrets(msg) };
   }
 }
 
 /**
- * Disconnects a linked service account in Composio
+ * Disconnects / deletes a linked service account in Composio v3.
  */
 export async function disconnectConnectedAccount(params: {
   connectionId: string;
   overrideKey?: string;
 }): Promise<{ success: boolean; message: string; error?: string }> {
-  const { client, error } = await getComposioClient(params.overrideKey);
-  if (!client || error) {
-    return { success: false, message: 'Composio not configured.', error: error || 'Client uninitialized' };
+  const key = getComposioApiKey(params.overrideKey);
+  if (!key) {
+    return {
+      success: false,
+      message: 'Composio API key is not configured.',
+      error: 'Composio not configured.',
+    };
+  }
+
+  const connectionId = params.connectionId.trim();
+  if (!connectionId) {
+    return { success: false, message: 'connectionId is required.', error: 'Missing connectionId' };
   }
 
   try {
-    await client.connectedAccounts.delete({ connectedAccountId: params.connectionId });
+    const res = await composioFetch(
+      `/connected_accounts/${encodeURIComponent(connectionId)}`,
+      key,
+      { method: 'DELETE' }
+    );
+
+    if (!res.ok) {
+      const msg = extractComposioErrorMessage(
+        res.data,
+        `Failed to disconnect account (${res.status}).`
+      );
+      return { success: false, message: msg, error: msg };
+    }
+
     return {
       success: true,
-      message: 'Account disconnected successfully. Previously saved records, notes, and activity events remain securely in CLNCH.',
+      message:
+        'Account disconnected successfully. Previously saved records, notes, and activity events remain securely in CLNCH.',
     };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to disconnect account';
+  } catch (err: unknown) {
+    const msg = redactSecrets(err instanceof Error ? err.message : 'Failed to disconnect account.');
     return { success: false, message: msg, error: msg };
   }
 }
 
+function inferToolkitFromAction(actionName: string): string {
+  const prefix = actionName.split('_')[0] || '';
+  return prefix.toLowerCase();
+}
+
 /**
- * Executes a Composio tool / action
+ * Executes a Composio v3 tool / action directly via REST.
  */
 export async function executeComposioAction(params: {
   actionName: string;
   parameters: Record<string, unknown>;
   overrideKey?: string;
+  userId?: string;
+  connectedAccountId?: string;
 }): Promise<{ success: boolean; data?: unknown; error?: string }> {
-  const { toolSet, error } = await getComposioClient(params.overrideKey);
-  if (!toolSet || error) {
-    return { success: false, error: error || 'Composio not configured.' };
+  const key = getComposioApiKey(params.overrideKey);
+  if (!key) {
+    return { success: false, error: 'Composio API key is not configured.' };
+  }
+
+  const actionSlug = params.actionName.trim();
+  if (!actionSlug) {
+    return { success: false, error: 'actionName is required.' };
   }
 
   try {
-    const result = await toolSet.executeAction({
-      action: params.actionName as any,
-      params: params.parameters,
-    });
-    return { success: true, data: result };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed executing Composio action';
-    return { success: false, error: msg };
+    let connectedAccountId = params.connectedAccountId?.trim();
+    if (!connectedAccountId) {
+      const toolkit = inferToolkitFromAction(actionSlug);
+      const status = await getComposioStatus(key, params.userId);
+      if (status.configured) {
+        const match = status.connectedAccounts.find(
+          (acc) =>
+            acc.status === 'ACTIVE' &&
+            (!toolkit || acc.appName === toolkit || acc.appName.includes(toolkit))
+        );
+        connectedAccountId = match?.id;
+      }
+    }
+
+    const body: Record<string, unknown> = {
+      arguments: params.parameters || {},
+    };
+    if (connectedAccountId) {
+      body.connected_account_id = connectedAccountId;
+    }
+    if (params.userId) {
+      body.user_id = params.userId;
+    }
+
+    const res = await composioFetch(
+      `/tools/execute/${encodeURIComponent(actionSlug)}`,
+      key,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    );
+
+    if (!res.ok) {
+      return {
+        success: false,
+        error: extractComposioErrorMessage(
+          res.data,
+          `Composio tool execution failed (${res.status}).`
+        ),
+      };
+    }
+
+    return { success: true, data: res.data };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed executing Composio action.';
+    return { success: false, error: redactSecrets(msg) };
   }
 }
 

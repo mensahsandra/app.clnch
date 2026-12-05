@@ -113,21 +113,32 @@ interface ResolvedAuthContext {
   accountId?: string;
   email?: string;
   isAdmin: boolean;
+  authFailureReason?: 'supabase_unconfigured' | 'missing_token' | 'invalid_or_expired_token';
   userProfile?: UserProfileContext;
   voiceProfile?: VoiceProfileContext;
 }
 
 async function resolveUserProfile(authHeader?: string): Promise<ResolvedAuthContext> {
-  if (!supabase || !authHeader || !authHeader.startsWith('Bearer ')) {
-    return { isAdmin: false };
+  if (!supabase) {
+    return { isAdmin: false, authFailureReason: 'supabase_unconfigured' };
+  }
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { isAdmin: false, authFailureReason: 'missing_token' };
   }
 
   const token = authHeader.replace('Bearer ', '').trim();
-  if (!token || token === 'placeholder-anon-key') return { isAdmin: false };
+  if (!token || token === 'placeholder-anon-key') {
+    return { isAdmin: false, authFailureReason: 'missing_token' };
+  }
 
   try {
     const { data: userData, error: userError } = await supabase.auth.getUser(token);
-    if (userError || !userData?.user?.id) return { isAdmin: false };
+    if (userError || !userData?.user?.id) {
+      if (userError) {
+        console.warn('[CLNCH Server] Auth token verification rejected:', redactSecrets(userError.message));
+      }
+      return { isAdmin: false, authFailureReason: 'invalid_or_expired_token' };
+    }
 
     const userId = userData.user.id;
     const accountId = resolveAccountId(userData.user) || userId;
@@ -1034,7 +1045,8 @@ app.post('/api/admin/reconcile', async (req: Request, res: Response): Promise<vo
 // 8. Composio & MCP Integration endpoints
 app.get('/api/composio/status', async (req: Request, res: Response): Promise<void> => {
   const customKey = req.headers['x-composio-key'] as string | undefined;
-  const status = await getComposioStatus(customKey);
+  const auth = await resolveUserProfile(req.headers.authorization);
+  const status = await getComposioStatus(customKey, auth.userId);
   res.json(status);
 });
 
@@ -1070,10 +1082,12 @@ app.post('/api/composio/connect', async (req: Request, res: Response): Promise<v
     return;
   }
 
+  const auth = await resolveUserProfile(req.headers.authorization);
   const result = await initiateAppConnection({
     appName,
     redirectUrl,
     overrideKey: customKey,
+    userId: auth.userId,
   });
 
   if (result.error) {
@@ -1093,10 +1107,12 @@ app.post('/api/composio/execute', async (req: Request, res: Response): Promise<v
     return;
   }
 
+  const auth = await resolveUserProfile(req.headers.authorization);
   const result = await executeComposioAction({
     actionName,
     parameters: parameters || {},
     overrideKey: customKey,
+    userId: auth.userId,
   });
 
   if (!result.success) {
@@ -1124,11 +1140,80 @@ app.post('/api/composio/disconnect', async (req: Request, res: Response): Promis
   res.json(result);
 });
 
+// Verify custom AI provider API key without storing or logging the secret
+app.post('/api/ai/providers/verify', async (req: Request, res: Response): Promise<void> => {
+  const { provider, apiKey } = req.body || {};
+  const normalizedProvider = typeof provider === 'string' ? provider.trim().toLowerCase() : '';
+  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+
+  if (!key || key.length < 8) {
+    res.status(400).json({ valid: false, message: 'Please enter a valid API key.' });
+    return;
+  }
+
+  try {
+    let verifyRes: globalThis.Response;
+    if (normalizedProvider === 'openai') {
+      verifyRes = await fetch('https://api.openai.com/v1/models', {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(8000),
+      });
+    } else if (normalizedProvider === 'anthropic') {
+      verifyRes = await fetch('https://api.anthropic.com/v1/models', {
+        headers: {
+          'x-api-key': key,
+          'anthropic-version': '2023-06-01',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+    } else if (normalizedProvider === 'openrouter') {
+      verifyRes = await fetch('https://openrouter.ai/api/v1/auth/key', {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(8000),
+      });
+    } else if (normalizedProvider === 'gemini') {
+      verifyRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+        headers: { 'x-goog-api-key': key },
+        signal: AbortSignal.timeout(8000),
+      });
+    } else {
+      res.status(400).json({ valid: false, message: 'Unsupported AI provider.' });
+      return;
+    }
+
+    if (verifyRes.ok) {
+      res.json({ valid: true, message: 'API key verified.' });
+      return;
+    }
+    if (verifyRes.status === 401 || verifyRes.status === 403) {
+      res.status(400).json({ valid: false, message: 'Invalid or unauthorized API key.' });
+      return;
+    }
+    res.status(400).json({ valid: false, message: `Provider returned HTTP ${verifyRes.status}.` });
+  } catch (err: unknown) {
+    res.status(502).json({
+      valid: false,
+      message: redactSecrets(err instanceof Error ? err.message : 'Unable to reach provider API.'),
+    });
+  }
+});
+
 // Custom Connector endpoints (MCP and REST — authenticated, user-scoped in Supabase)
+function formatCustomConnectorAuthError(auth: ResolvedAuthContext, action: string): { status: number; error: string } {
+  if (auth.authFailureReason === 'supabase_unconfigured') {
+    return { status: 503, error: 'Authentication service is not configured on this deployment.' };
+  }
+  if (auth.authFailureReason === 'invalid_or_expired_token') {
+    return { status: 401, error: `Your session expired. Please sign in again to ${action} custom connectors.` };
+  }
+  return { status: 401, error: `Authentication required to ${action} custom connectors.` };
+}
+
 app.get('/api/connectors/custom', async (req: Request, res: Response): Promise<void> => {
   const auth = await resolveUserProfile(req.headers.authorization);
   if (!auth.userId) {
-    res.status(401).json({ error: 'Authentication required to view custom connectors.' });
+    const authErr = formatCustomConnectorAuthError(auth, 'view');
+    res.status(authErr.status).json({ error: authErr.error });
     return;
   }
 
@@ -1146,7 +1231,8 @@ app.get('/api/connectors/custom', async (req: Request, res: Response): Promise<v
 app.post('/api/connectors/custom/test', async (req: Request, res: Response): Promise<void> => {
   const auth = await resolveUserProfile(req.headers.authorization);
   if (!auth.userId) {
-    res.status(401).json({ error: 'Authentication required to test custom connectors.' });
+    const authErr = formatCustomConnectorAuthError(auth, 'test');
+    res.status(authErr.status).json({ error: authErr.error });
     return;
   }
 
@@ -1170,7 +1256,8 @@ app.post('/api/connectors/custom/test', async (req: Request, res: Response): Pro
 app.post('/api/connectors/custom', async (req: Request, res: Response): Promise<void> => {
   const auth = await resolveUserProfile(req.headers.authorization);
   if (!auth.userId) {
-    res.status(401).json({ error: 'Authentication required to save custom connectors.' });
+    const authErr = formatCustomConnectorAuthError(auth, 'save');
+    res.status(authErr.status).json({ error: authErr.error });
     return;
   }
 
@@ -1218,7 +1305,8 @@ app.post('/api/connectors/custom', async (req: Request, res: Response): Promise<
 app.delete('/api/connectors/custom/:id', async (req: Request, res: Response): Promise<void> => {
   const auth = await resolveUserProfile(req.headers.authorization);
   if (!auth.userId) {
-    res.status(401).json({ error: 'Authentication required to delete custom connectors.' });
+    const authErr = formatCustomConnectorAuthError(auth, 'delete');
+    res.status(authErr.status).json({ error: authErr.error });
     return;
   }
 
