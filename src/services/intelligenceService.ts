@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getValidAccessToken } from './supabase';
 import { analytics } from './analytics';
 import type { Opportunity, OpportunityCategory } from '../types';
 import type {
@@ -44,17 +44,110 @@ export interface PrepareActionResponse {
   source: string;
 }
 
+export interface CheckUrlPreview {
+  title?: string;
+  author?: string;
+  siteName?: string;
+  snippet?: string;
+}
+
+export interface CheckUrlResult {
+  valid: boolean;
+  normalizedUrl: string;
+  hostname: string;
+  reachable: boolean;
+  httpStatus?: number;
+  sourceType: 'x_post' | 'webpage';
+  preview?: CheckUrlPreview;
+  prefetchedMarkdown?: string;
+  prefetchedMetadata?: {
+    title?: string;
+    description?: string;
+    ogSiteName?: string;
+  };
+}
+
+export interface RetrieveSourceResult {
+  url: string;
+  markdown: string;
+  metadata: {
+    title?: string;
+    description?: string;
+    ogSiteName?: string;
+  };
+  source: string;
+  retrievalMetadata?: Record<string, unknown>;
+}
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const { data: { session } } = await supabase.auth.getSession();
-  if (session?.access_token) {
-    headers['Authorization'] = `Bearer ${session.access_token}`;
+  const token = await getValidAccessToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
   }
   const distinctId = analytics.getDistinctId();
   if (distinctId) {
     headers['X-PostHog-Distinct-Id'] = distinctId;
   }
   return headers;
+}
+
+export async function checkCaptureUrl(url: string): Promise<CheckUrlResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/extract/check-url', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `URL check failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+export async function retrieveCaptureSource(params: {
+  url: string;
+  prefetchedMarkdown?: string;
+  prefetchedMetadata?: { title?: string; description?: string; ogSiteName?: string };
+}): Promise<RetrieveSourceResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/extract/retrieve', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Source retrieval failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+export async function analyzeCaptureSource(params: {
+  url: string;
+  markdown: string;
+  metadata?: { title?: string; description?: string; ogSiteName?: string };
+  contextHints?: { description?: string; categoryHints?: string[] };
+  retrievalMetadata?: Record<string, unknown>;
+}): Promise<ExtractionResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/extract/analyze', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Source analysis failed (${response.status})`);
+  }
+
+  return response.json();
 }
 
 // 1. Web Extraction (URL -> Firecrawl -> Gemini structured opportunity)

@@ -20,7 +20,14 @@ import {
   Upload,
   Loader2,
   Trash2,
+  CheckCircle2,
+  AlertCircle,
+  ArrowUpRight,
+  Calendar,
+  MapPin,
+  Sparkles,
 } from 'lucide-react';
+import type { InteractiveCaptureProgress } from '../context/FastCaptureContext';
 
 export interface CaptureData {
   title?: string;
@@ -41,7 +48,11 @@ export interface CaptureData {
 interface FastCaptureModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: CaptureData) => Promise<void>;
+  onSubmit: (
+    data: CaptureData,
+    onProgress?: (progress: InteractiveCaptureProgress) => void
+  ) => Promise<{ sessionId: string } | void>;
+  onOpenChat?: (sessionId: string) => void;
 }
 
 type CaptureKind =
@@ -266,6 +277,7 @@ export default function FastCaptureModal({
   isOpen,
   onClose,
   onSubmit,
+  onOpenChat,
 }: FastCaptureModalProps) {
   const [selectedKind, setSelectedKind] = useState<CaptureKind | null>(null);
   const [primaryInput, setPrimaryInput] = useState('');
@@ -276,6 +288,9 @@ export default function FastCaptureModal({
   const [isDragging, setIsDragging] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [progressState, setProgressState] = useState<InteractiveCaptureProgress | null>(null);
+  const [isUrlCapture, setIsUrlCapture] = useState(false);
+  const [capturedWhyNote, setCapturedWhyNote] = useState<string>('');
   const [activeGreeting, setActiveGreeting] = useState<GreetingPair>(
     () => CAPTURE_GREETINGS[getLocalGreetingWindow()][0]
   );
@@ -295,6 +310,9 @@ export default function FastCaptureModal({
     setIsDragging(false);
     setIsSubmitting(false);
     setErrorMsg(null);
+    setProgressState(null);
+    setIsUrlCapture(false);
+    setCapturedWhyNote('');
   }, []);
 
   useEffect(() => {
@@ -319,13 +337,13 @@ export default function FastCaptureModal({
   }, [isOpen, isSubmitting, onClose]);
 
   useEffect(() => {
-    if (isOpen && selectedKind) {
+    if (isOpen && selectedKind && !progressState) {
       const timer = setTimeout(() => {
         primaryInputRef.current?.focus();
       }, 60);
       return () => clearTimeout(timer);
     }
-  }, [isOpen, selectedKind]);
+  }, [isOpen, selectedKind, progressState]);
 
   const addFiles = useCallback(
     (incoming: File[]) => {
@@ -366,12 +384,11 @@ export default function FastCaptureModal({
 
   // Allow Ctrl+V / Cmd+V directly onto the sheet even while on State 1
   useEffect(() => {
-    if (!isOpen || isSubmitting) return;
+    if (!isOpen || isSubmitting || progressState) return;
 
     const handleGlobalPaste = (e: ClipboardEvent) => {
       const activeTag = document.activeElement?.tagName;
       if (selectedKind && (activeTag === 'INPUT' || activeTag === 'TEXTAREA')) {
-        // Still allow pasting images directly into a focused textarea
         const items = e.clipboardData?.items;
         if (items) {
           for (let i = 0; i < items.length; i += 1) {
@@ -415,7 +432,7 @@ export default function FastCaptureModal({
 
     window.addEventListener('paste', handleGlobalPaste);
     return () => window.removeEventListener('paste', handleGlobalPaste);
-  }, [isOpen, isSubmitting, selectedKind, addFiles]);
+  }, [isOpen, isSubmitting, progressState, selectedKind, addFiles]);
 
   if (!isOpen) return null;
 
@@ -491,9 +508,25 @@ export default function FastCaptureModal({
 
     setErrorMsg(null);
     setIsSubmitting(true);
+    setCapturedWhyNote(trimmedWhy);
+
+    const urlCandidate = extractUrlCandidate(trimmedPrimary);
+    setIsUrlCapture(Boolean(urlCandidate));
+
+    if (urlCandidate) {
+      setProgressState({
+        stage: 'checking_url',
+        hostname: extractDomain(urlCandidate),
+        normalizedUrl: urlCandidate,
+      });
+    } else {
+      setProgressState({
+        stage: 'analyzing',
+        hostname: selectedKind ? getKindMeta(selectedKind).headerTitle : 'Note',
+      });
+    }
 
     try {
-      const urlCandidate = extractUrlCandidate(trimmedPrimary);
       const imageFiles = attachedFiles.filter((f) => f.type.startsWith('image/'));
       const nonImageNames = attachedFiles
         .filter((f) => !f.type.startsWith('image/'))
@@ -542,13 +575,42 @@ export default function FastCaptureModal({
         },
       };
 
-      await onSubmit(data);
-      onClose();
+      const res = await onSubmit(data, (progress) => {
+        setProgressState(progress);
+      });
+
+      if (res && typeof res === 'object' && 'sessionId' in res && res.sessionId) {
+        setProgressState((prev) =>
+          prev?.stage === 'complete'
+            ? prev
+            : {
+                ...(prev || {}),
+                stage: 'complete',
+                sessionId: res.sessionId,
+              }
+        );
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not keep note. Try again.');
+      const message = err instanceof Error ? err.message : 'Could not keep note. Try again.';
+      setProgressState((prev) => ({
+        ...(prev || {}),
+        stage: 'error',
+        error: message,
+      }));
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleBackToHomeMenu = () => {
+    resetState();
+    setActiveGreeting(pickGreetingForPanelOpen());
+  };
+
+  const handleEditAndRetry = () => {
+    setProgressState(null);
+    setErrorMsg(null);
+    setIsSubmitting(false);
   };
 
   const activeKind = selectedKind || 'opportunity';
@@ -557,6 +619,79 @@ export default function FastCaptureModal({
     primaryInput.trim().length > 0 ||
     whyNote.trim().length > 0 ||
     attachedFiles.length > 0;
+
+  const renderStepStatus = (
+    stepState: 'pending' | 'active' | 'done' | 'error',
+    label: string,
+    detail?: string
+  ) => {
+    return (
+      <div className="flex items-start gap-2.5">
+        <div className="mt-0.5 flex-shrink-0">
+          {stepState === 'done' && (
+            <CheckCircle2 className="w-4 h-4 text-[#215B52]" strokeWidth={2} />
+          )}
+          {stepState === 'active' && (
+            <Loader2 className="w-4 h-4 text-[#215B52] animate-spin" strokeWidth={2} />
+          )}
+          {stepState === 'error' && (
+            <AlertCircle className="w-4 h-4 text-[#8E3A24]" strokeWidth={2} />
+          )}
+          {stepState === 'pending' && (
+            <span className="block w-4 h-4 rounded-full border border-[#CFC5B1] bg-[#F5EFE2]" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p
+            className={`text-[13px] font-medium leading-tight ${
+              stepState === 'pending'
+                ? 'text-[#848B84]'
+                : stepState === 'error'
+                  ? 'text-[#8E3A24]'
+                  : 'text-[#252C27]'
+            }`}
+          >
+            {label}
+          </p>
+          {detail && (
+            <p className="text-[11.5px] text-[#5D655E] leading-snug mt-0.5 truncate">
+              {detail}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const getUrlStepStates = () => {
+    const stage = progressState?.stage;
+    const step1: 'pending' | 'active' | 'done' | 'error' =
+      stage === 'checking_url'
+        ? 'active'
+        : stage === 'error' && !progressState?.preview
+          ? 'error'
+          : 'done';
+
+    const step2: 'pending' | 'active' | 'done' | 'error' =
+      stage === 'checking_url'
+        ? 'pending'
+        : stage === 'processing_source'
+          ? 'active'
+          : stage === 'error' && progressState?.preview && !progressState?.sourceSnippet
+            ? 'error'
+            : 'done';
+
+    const step3: 'pending' | 'active' | 'done' | 'error' =
+      stage === 'checking_url' || stage === 'processing_source'
+        ? 'pending'
+        : stage === 'analyzing'
+          ? 'active'
+          : stage === 'error'
+            ? 'error'
+            : 'done';
+
+    return { step1, step2, step3 };
+  };
 
   return (
     <>
@@ -622,7 +757,7 @@ export default function FastCaptureModal({
           </button>
 
           {!selectedKind ? (
-            /* ── STATE 1: INITIAL NOTE PAD MENU ── */
+            /* ── STATE 1: INITIAL NOTE PAD MENU (CAPTURE FLOAT HOME) ── */
             <div className="flex flex-col h-full px-6 pt-5 pb-4 overflow-y-auto no-scrollbar">
               <div className="pr-8">
                 <h2
@@ -687,6 +822,260 @@ export default function FastCaptureModal({
               <p className="mt-auto pt-2 text-[11px] text-[#616961] leading-snug">
                 Why did it matter? (Add context after capture)
               </p>
+            </div>
+          ) : progressState ? (
+            /* ── STATE 3: LIVE CHECKING -> PROCESSING -> ANALYSIS -> VIEW IN CHAT + BACK ── */
+            <div className="flex flex-col h-full px-6 pt-5 pb-5">
+              <div className="pr-8 mb-3 flex-shrink-0">
+                <h2
+                  id="capture-pad-title"
+                  className="font-note-serif text-[21px] font-semibold leading-tight text-[#252C27]"
+                >
+                  {progressState.stage === 'complete'
+                    ? 'Ready in conversation'
+                    : progressState.stage === 'error'
+                      ? 'Could not complete capture'
+                      : progressState.stage === 'checking_url'
+                        ? 'Checking URL...'
+                        : progressState.stage === 'processing_source'
+                          ? 'Processing source...'
+                          : 'Analyzing source...'}
+                </h2>
+                {progressState.hostname && (
+                  <p className="text-[12px] text-[#5D655E] mt-0.5 truncate">
+                    {progressState.hostname}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-3 pr-0.5">
+                {/* Progressive Stage Checklist */}
+                {isUrlCapture ? (
+                  (() => {
+                    const { step1, step2, step3 } = getUrlStepStates();
+                    return (
+                      <div className="rounded-xl border border-[#E2D9C7] bg-[#F6EFE0]/70 p-3 space-y-2.5">
+                        {renderStepStatus(
+                          step1,
+                          step1 === 'active' ? 'Checking URL…' : 'URL checked',
+                          progressState.preview?.author
+                            ? `Verified ${progressState.hostname || 'link'} · ${progressState.preview.author}`
+                            : progressState.hostname
+                              ? `Verified ${progressState.hostname}`
+                              : undefined
+                        )}
+                        {renderStepStatus(
+                          step2,
+                          step2 === 'active'
+                            ? 'Processing source…'
+                            : step2 === 'done'
+                              ? 'Source processed'
+                              : 'Process source',
+                          step2 === 'active'
+                            ? `Checking content from ${progressState.hostname || 'source'}…`
+                            : step2 === 'done'
+                              ? progressState.sourceProvider
+                                ? `Retrieved via ${progressState.sourceProvider.replace(/_/g, ' ')}`
+                                : 'Content retrieved'
+                              : undefined
+                        )}
+                        {renderStepStatus(
+                          step3,
+                          step3 === 'active'
+                            ? 'Analyzing source…'
+                            : step3 === 'done'
+                              ? 'Analysis complete'
+                              : 'Analyze & open conversation',
+                          step3 === 'active'
+                            ? 'Summarizing key details and saving thread…'
+                            : step3 === 'done'
+                              ? 'Saved to workspace & chat created'
+                              : undefined
+                        )}
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="rounded-xl border border-[#E2D9C7] bg-[#F6EFE0]/70 p-3 space-y-2">
+                    {renderStepStatus(
+                      progressState.stage === 'complete'
+                        ? 'done'
+                        : progressState.stage === 'error'
+                          ? 'error'
+                          : 'active',
+                      progressState.stage === 'complete'
+                        ? 'Saved & opened conversation'
+                        : 'Saving to workspace…'
+                    )}
+                  </div>
+                )}
+
+                {/* Live Source & Analysis Preview Card (shown in the process & after completion) */}
+                {(progressState.preview || progressState.extraction || capturedWhyNote) &&
+                  progressState.stage !== 'error' && (
+                    <div className="rounded-xl border border-[#DDD4C2] bg-[#FBF9F3] p-3.5 space-y-2">
+                      {progressState.extraction ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-[#215B52]">
+                              <Sparkles className="w-3 h-3" aria-hidden="true" />
+                              {progressState.extraction.category || 'Analysis'}
+                            </span>
+                            {progressState.extraction.organization && (
+                              <span className="text-[11px] text-[#5D655E] truncate max-w-[170px]">
+                                {progressState.extraction.organization}
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="text-[14px] font-semibold text-[#252C27] leading-snug">
+                            {progressState.extraction.title}
+                          </h3>
+
+                          {progressState.extraction.description && (
+                            <p className="text-[12.5px] text-[#454D47] leading-relaxed line-clamp-4">
+                              {progressState.extraction.description}
+                            </p>
+                          )}
+
+                          {(progressState.extraction.deadline ||
+                            progressState.extraction.award_value ||
+                            progressState.extraction.location) && (
+                            <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[11.5px] text-[#5D655E]">
+                              {progressState.extraction.deadline && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Calendar className="w-3 h-3 text-[#215B52]" />
+                                  {progressState.extraction.deadline}
+                                </span>
+                              )}
+                              {progressState.extraction.location && (
+                                <span className="inline-flex items-center gap-1">
+                                  <MapPin className="w-3 h-3 text-[#215B52]" />
+                                  {progressState.extraction.location}
+                                </span>
+                              )}
+                              {progressState.extraction.award_value && (
+                                <span className="font-medium text-[#252C27]">
+                                  {progressState.extraction.award_value}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {progressState.extraction.requirements &&
+                            progressState.extraction.requirements.length > 0 && (
+                              <p className="text-[11px] text-[#5D655E] pt-0.5">
+                                {progressState.extraction.requirements.length} key requirement
+                                {progressState.extraction.requirements.length === 1 ? '' : 's'} identified
+                              </p>
+                            )}
+                        </>
+                      ) : (
+                        <>
+                          {(progressState.preview?.siteName || progressState.preview?.author) && (
+                            <p className="text-[11px] font-medium uppercase tracking-wide text-[#215B52]">
+                              {progressState.preview.author || progressState.preview.siteName}
+                            </p>
+                          )}
+                          {progressState.preview?.title && (
+                            <h3 className="text-[13.5px] font-semibold text-[#252C27] leading-snug line-clamp-2">
+                              {progressState.preview.title}
+                            </h3>
+                          )}
+                          {(progressState.sourceSnippet || progressState.preview?.snippet) && (
+                            <p className="text-[12px] text-[#5D655E] leading-relaxed line-clamp-3">
+                              {progressState.sourceSnippet || progressState.preview?.snippet}
+                            </p>
+                          )}
+                        </>
+                      )}
+
+                      {capturedWhyNote && (
+                        <div className="pt-1.5 mt-1 border-t border-[#EAE2D1]">
+                          <p className="text-[11px] text-[#5D655E]">
+                            <span className="font-medium text-[#252C27]">Why it mattered:</span>{' '}
+                            {capturedWhyNote}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                {progressState.stage === 'error' && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[#DFB9AF] bg-[#FBF1EE] p-3.5 text-[12.5px] text-[#8E3A24] leading-relaxed"
+                  >
+                    {progressState.error || 'Could not process this link. Try again.'}
+                  </div>
+                )}
+              </div>
+
+              {/* Bottom Controls: View in chat + Back underneath */}
+              <div className="pt-3 flex-shrink-0 flex flex-col gap-2">
+                {progressState.stage === 'complete' && progressState.sessionId && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (progressState.sessionId) {
+                          onOpenChat?.(progressState.sessionId);
+                        }
+                      }}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#215B52] hover:bg-[#194941] active:scale-[0.99] text-white text-[14px] font-medium shadow-[0_2px_8px_rgba(33,91,82,0.18)] transition-all flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#215B52] cursor-pointer"
+                    >
+                      <span>View in chat</span>
+                      <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleBackToHomeMenu}
+                      className="w-full py-2 px-4 rounded-xl border border-[#DDD4C2] bg-[#F0E9D8]/70 hover:bg-[#E7DEC9] text-[#252C27] text-[13.5px] font-medium transition-colors flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#215B52] cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Back</span>
+                    </button>
+                  </>
+                )}
+
+                {progressState.stage === 'error' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleEditAndRetry}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#215B52] hover:bg-[#194941] text-white text-[13.5px] font-medium transition-colors cursor-pointer"
+                    >
+                      Edit &amp; try again
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBackToHomeMenu}
+                      className="w-full py-2 px-4 rounded-xl border border-[#DDD4C2] bg-[#F0E9D8]/70 hover:bg-[#E7DEC9] text-[#252C27] text-[13.5px] font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Back</span>
+                    </button>
+                  </>
+                )}
+
+                {progressState.stage !== 'complete' && progressState.stage !== 'error' && (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#215B52]/70 text-white text-[13.5px] font-medium flex items-center justify-center gap-2 cursor-not-allowed"
+                  >
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>
+                      {progressState.stage === 'checking_url'
+                        ? 'Checking URL...'
+                        : progressState.stage === 'processing_source'
+                          ? 'Processing source...'
+                          : 'Analyzing...'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             /* ── STATE 2: QUICK STICKY-PAD NOTE INPUT ── */
@@ -871,7 +1260,7 @@ export default function FastCaptureModal({
                   {isSubmitting && (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                   )}
-                  <span>{isSubmitting ? 'Keeping it...' : 'Keep it'}</span>
+                  <span>{isSubmitting ? 'Checking URL...' : 'Keep it'}</span>
                 </button>
               </div>
             </form>

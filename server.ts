@@ -19,7 +19,12 @@ import {
   getWebHealthSnapshotAsync,
   WebRetrievalErrorWithCode,
 } from './server/web-intelligence.ts';
-import { validateTargetUrl, assertReadOnlyBrowserGoal, redactSecrets } from './server/web/security.ts';
+import {
+  validateTargetUrl,
+  verifyPublicDnsResolution,
+  assertReadOnlyBrowserGoal,
+  redactSecrets,
+} from './server/web/security.ts';
 import {
   extractOpportunityFromContent,
   chatWithOpportunityCoach,
@@ -280,6 +285,408 @@ app.get('/api/health', async (_req: Request, res: Response): Promise<void> => {
       status: 'error',
       error: 'Health check failed.',
       code: 'HEALTH_CHECK_FAILED',
+    });
+  }
+});
+
+function isXStatusUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    return (host === 'x.com' || host === 'twitter.com') && /\/status\/\d+/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function canonicalizeXStatusUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const match = parsed.pathname.match(/^\/([^/]+)\/status\/(\d+)/i);
+    if (match) {
+      return `https://x.com/${match[1]}/status/${match[2]}`;
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function decodeBasicHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&mdash;/g, '—')
+    .replace(/&ndash;/g, '–')
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const code = Number(dec);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : _m;
+    });
+}
+
+function stripHtmlToPlainText(html: string): string {
+  return decodeBasicHtmlEntities(
+    html
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n\n')
+      .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, label: string) => {
+        const cleanLabel = label.replace(/<[^>]+>/g, '').trim();
+        return cleanLabel && cleanLabel !== href ? `${cleanLabel} (${href})` : href;
+      })
+      .replace(/<[^>]+>/g, '')
+  )
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+async function fetchXOEmbedFast(rawUrl: string): Promise<{
+  title: string;
+  author: string;
+  snippet: string;
+  markdown: string;
+  canonicalUrl: string;
+} | null> {
+  const canonicalUrl = canonicalizeXStatusUrl(rawUrl);
+  try {
+    const endpoint = `https://publish.twitter.com/oembed?url=${encodeURIComponent(canonicalUrl)}&omit_script=1`;
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers: { Accept: 'application/json', 'User-Agent': 'CLNCH/1.0' },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json().catch(() => null)) as {
+      author_name?: string;
+      author_url?: string;
+      html?: string;
+      url?: string;
+    } | null;
+    if (!data?.html) return null;
+
+    const plainText = stripHtmlToPlainText(data.html);
+    const author = (data.author_name || 'X Post').trim();
+    const firstLine = plainText.split('\n').find((l) => l.trim().length > 0) || plainText;
+    const title = `${author}: ${firstLine.slice(0, 90)}${firstLine.length > 90 ? '…' : ''}`;
+    const markdown = [
+      `# ${author}`,
+      data.author_url ? `Author profile: ${data.author_url}` : '',
+      `Source: ${data.url || canonicalUrl}`,
+      '',
+      plainText,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      title,
+      author,
+      snippet: plainText.slice(0, 280),
+      markdown,
+      canonicalUrl: data.url || canonicalUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractMetaTagContent(html: string, key: string): string | undefined {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const patternA = new RegExp(
+    `<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']+)["'][^>]*>`,
+    'i'
+  );
+  const patternB = new RegExp(
+    `<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${escaped}["'][^>]*>`,
+    'i'
+  );
+  const match = html.match(patternA) || html.match(patternB);
+  return match?.[1] ? decodeBasicHtmlEntities(match[1].trim()) : undefined;
+}
+
+async function probeWebMetadataFast(normalizedUrl: string): Promise<{
+  reachable: boolean;
+  httpStatus?: number;
+  title?: string;
+  siteName?: string;
+  snippet?: string;
+}> {
+  try {
+    const response = await fetch(normalizedUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; CLNCH/1.0)',
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      },
+      signal: AbortSignal.timeout(2200),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+      return {
+        reachable: response.ok,
+        httpStatus: response.status,
+      };
+    }
+
+    const reader = response.body?.getReader();
+    let htmlChunk = '';
+    if (reader) {
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      while (bytes < 32_768) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        bytes += value.byteLength;
+        htmlChunk += decoder.decode(value, { stream: true });
+        if (/<\/head>/i.test(htmlChunk)) break;
+      }
+      await reader.cancel().catch(() => {});
+    }
+
+    const titleMatch = htmlChunk.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title =
+      extractMetaTagContent(htmlChunk, 'og:title') ||
+      extractMetaTagContent(htmlChunk, 'twitter:title') ||
+      (titleMatch?.[1] ? decodeBasicHtmlEntities(titleMatch[1].replace(/\s+/g, ' ').trim()) : undefined);
+    const siteName = extractMetaTagContent(htmlChunk, 'og:site_name');
+    const snippet =
+      extractMetaTagContent(htmlChunk, 'og:description') ||
+      extractMetaTagContent(htmlChunk, 'description');
+
+    return {
+      reachable: response.ok || response.status < 500,
+      httpStatus: response.status,
+      title: title || undefined,
+      siteName: siteName || undefined,
+      snippet: snippet || undefined,
+    };
+  } catch {
+    return { reachable: false };
+  }
+}
+
+// 2a. Staged Capture Step 1: Fast URL validation, DNS check, and lightweight metadata probe
+app.post('/api/extract/check-url', async (req: Request, res: Response): Promise<void> => {
+  const { url } = req.body || {};
+
+  if (!url || typeof url !== 'string') {
+    res.status(400).json({ error: 'A valid URL string is required.' });
+    return;
+  }
+
+  const urlCheck = validateTargetUrl(url);
+  if (!urlCheck.valid || !urlCheck.normalizedUrl || !urlCheck.parsedUrl) {
+    res.status(400).json({ error: urlCheck.error || 'Invalid or disallowed URL.', code: urlCheck.code });
+    return;
+  }
+
+  const dnsCheck = await verifyPublicDnsResolution(urlCheck.parsedUrl.hostname);
+  if (!dnsCheck.safe) {
+    res.status(400).json({
+      error: dnsCheck.error || 'Target host resolved to a restricted internal IP range.',
+      code: 'SSRF_BLOCKED',
+    });
+    return;
+  }
+
+  const hostname = urlCheck.parsedUrl.hostname.replace(/^www\./, '');
+  const isX = isXStatusUrl(urlCheck.normalizedUrl);
+
+  if (isX) {
+    const oembed = await fetchXOEmbedFast(urlCheck.normalizedUrl);
+    res.json({
+      valid: true,
+      normalizedUrl: urlCheck.normalizedUrl,
+      hostname,
+      reachable: true,
+      sourceType: 'x_post',
+      preview: oembed
+        ? {
+            title: oembed.title,
+            author: oembed.author,
+            siteName: 'X',
+            snippet: oembed.snippet,
+          }
+        : {
+            siteName: 'X',
+          },
+      prefetchedMarkdown: oembed?.markdown,
+      prefetchedMetadata: oembed
+        ? {
+            title: oembed.title,
+            description: oembed.snippet,
+            ogSiteName: oembed.author,
+          }
+        : undefined,
+    });
+    return;
+  }
+
+  const probe = await probeWebMetadataFast(urlCheck.normalizedUrl);
+  res.json({
+    valid: true,
+    normalizedUrl: urlCheck.normalizedUrl,
+    hostname,
+    reachable: probe.reachable,
+    httpStatus: probe.httpStatus,
+    sourceType: 'webpage',
+    preview: {
+      title: probe.title,
+      siteName: probe.siteName || hostname,
+      snippet: probe.snippet,
+    },
+  });
+});
+
+// 2b. Staged Capture Step 2: Retrieve full source content from URL
+app.post('/api/extract/retrieve', async (req: Request, res: Response): Promise<void> => {
+  const {
+    url,
+    requiresInteraction,
+    requiresJavascript,
+    sessionId: bodySessionId,
+    prefetchedMarkdown,
+    prefetchedMetadata,
+  } = req.body || {};
+
+  if (!url || typeof url !== 'string') {
+    res.status(400).json({ error: 'A valid URL string is required.' });
+    return;
+  }
+
+  const urlCheck = validateTargetUrl(url);
+  if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+    res.status(400).json({ error: urlCheck.error || 'Invalid or disallowed URL.', code: urlCheck.code });
+    return;
+  }
+
+  try {
+    const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+    const sessionId = resolveSessionId(req, bodySessionId);
+    const isX = isXStatusUrl(urlCheck.normalizedUrl);
+    const hasPrefetched = typeof prefetchedMarkdown === 'string' && prefetchedMarkdown.trim().length > 20;
+
+    try {
+      const scraped = await scrapeUrl(urlCheck.normalizedUrl, {
+        requiresInteraction: Boolean(requiresInteraction),
+        requiresJavascript: Boolean(requiresJavascript),
+        allowFallback: !(isX && hasPrefetched),
+        timeoutMs: isX ? 11_000 : 18_000,
+        userId: userId || 'anonymous',
+        accountId: accountId || userId || 'anonymous',
+        sessionId,
+        feature: 'web_retrieval',
+      });
+
+      const looksLikeXLoginWall =
+        isX &&
+        (/javascript is not available|something went wrong, but don.?t fret|log in to x/i.test(
+          scraped.markdown
+        ) ||
+          scraped.markdown.trim().length < 80);
+
+      if (looksLikeXLoginWall && hasPrefetched) {
+        res.json({
+          url: urlCheck.normalizedUrl,
+          markdown: prefetchedMarkdown,
+          metadata: prefetchedMetadata || scraped.metadata,
+          source: 'x_oembed',
+        });
+        return;
+      }
+
+      res.json({
+        url: urlCheck.normalizedUrl,
+        markdown: scraped.markdown,
+        metadata: scraped.metadata,
+        source: scraped.source,
+        retrievalMetadata: scraped.retrievalResult
+          ? {
+              provider: scraped.retrievalResult.provider,
+              capability: scraped.retrievalResult.capability,
+              status: scraped.retrievalResult.status,
+              retrievedAt: scraped.retrievalResult.retrievedAt,
+              provenance: scraped.retrievalResult.provenance,
+              routing: scraped.retrievalResult.routing,
+            }
+          : undefined,
+      });
+      return;
+    } catch (scrapeErr: unknown) {
+      if (isX && hasPrefetched) {
+        res.json({
+          url: urlCheck.normalizedUrl,
+          markdown: prefetchedMarkdown,
+          metadata: prefetchedMetadata || { ogSiteName: 'X' },
+          source: 'x_oembed',
+        });
+        return;
+      }
+      throw scrapeErr;
+    }
+  } catch (err: unknown) {
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Pipeline] Source retrieval failed:', safeMsg);
+    res.status(mapRetrievalHttpStatus(err)).json({
+      error: safeMsg,
+      code: err instanceof WebRetrievalErrorWithCode ? err.code : 'EXTRACTION_FAILED',
+    });
+  }
+});
+
+// 2c. Staged Capture Step 3: Analyze retrieved source content into structured insight
+app.post('/api/extract/analyze', async (req: Request, res: Response): Promise<void> => {
+  const { url, markdown, metadata, contextHints, sessionId: bodySessionId, retrievalMetadata } = req.body || {};
+
+  if (!url || typeof url !== 'string') {
+    res.status(400).json({ error: 'A valid URL string is required.' });
+    return;
+  }
+  if (!markdown || typeof markdown !== 'string') {
+    res.status(400).json({ error: 'Retrieved source content is required for analysis.' });
+    return;
+  }
+
+  const urlCheck = validateTargetUrl(url);
+  if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+    res.status(400).json({ error: urlCheck.error || 'Invalid or disallowed URL.', code: urlCheck.code });
+    return;
+  }
+
+  try {
+    const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+    const sessionId = resolveSessionId(req, bodySessionId);
+    const distinctId = resolveDistinctId(req, userId);
+
+    const structured = await extractOpportunityFromContent(
+      urlCheck.normalizedUrl,
+      markdown,
+      metadata && typeof metadata === 'object' ? metadata : {},
+      contextHints,
+      {
+        userId: userId || 'anonymous',
+        accountId: accountId || userId || 'anonymous',
+        sessionId,
+        distinctId,
+        feature: 'ai_extraction',
+      }
+    );
+
+    res.json({
+      ...structured,
+      retrievalMetadata,
+    });
+  } catch (err: unknown) {
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Pipeline] Source analysis failed:', safeMsg);
+    res.status(500).json({
+      error: safeMsg,
+      code: 'ANALYSIS_FAILED',
     });
   }
 });

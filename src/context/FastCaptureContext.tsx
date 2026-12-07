@@ -11,6 +11,11 @@ import { Loader2, CheckCircle2, AlertCircle, Link2 } from 'lucide-react';
 import {
   extractOpportunity,
   extractionToOpportunity,
+  checkCaptureUrl,
+  retrieveCaptureSource,
+  analyzeCaptureSource,
+  type CheckUrlPreview,
+  type ExtractionResult,
 } from '../services/intelligenceService';
 import { useOpportunities } from './OpportunitiesContext';
 import { useAuth } from './AuthContext';
@@ -20,6 +25,27 @@ import { createConversationSession, appendSessionMessage } from '../services/ses
 import type { Opportunity } from '../types';
 
 type CaptureStatus = 'idle' | 'processing' | 'success' | 'error';
+
+export type InteractiveCaptureStage =
+  | 'checking_url'
+  | 'processing_source'
+  | 'analyzing'
+  | 'complete'
+  | 'error';
+
+export interface InteractiveCaptureProgress {
+  stage: InteractiveCaptureStage;
+  hostname?: string;
+  normalizedUrl?: string;
+  sourceType?: 'x_post' | 'webpage';
+  preview?: CheckUrlPreview;
+  sourceProvider?: string;
+  sourceSnippet?: string;
+  extraction?: ExtractionResult;
+  opportunity?: Opportunity;
+  sessionId?: string;
+  error?: string;
+}
 
 interface CaptureContext {
   description?: string;
@@ -32,6 +58,11 @@ interface FastCaptureContextValue {
   message: string;
   captureFromClipboard: () => Promise<void>;
   captureUrl: (url: string, context?: CaptureContext) => Promise<void>;
+  captureUrlInteractive: (
+    url: string,
+    context?: CaptureContext,
+    onProgress?: (progress: InteractiveCaptureProgress) => void
+  ) => Promise<{ sessionId: string; opportunity: Opportunity; extraction: ExtractionResult }>;
 }
 
 const FastCaptureContext = createContext<FastCaptureContextValue | null>(null);
@@ -92,6 +123,115 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
     setMessage('');
   }, []);
 
+  const persistCapturedOpportunity = useCallback(
+    async (extraction: ExtractionResult, url: string, context?: CaptureContext) => {
+      const oppFields = extractionToOpportunity(extraction);
+
+      // Persist to Supabase
+      let oppId = `fc-${Date.now()}`;
+
+      if (user) {
+        const { data, error: insertError } = await supabase
+          .from('opportunities')
+          .insert({
+            title: oppFields.title,
+            link: oppFields.link,
+            organization: oppFields.org,
+            category: oppFields.category,
+            requirements: oppFields.requirements ?? [],
+            deadline: oppFields.deadline || null,
+            status: 'saved',
+            location: oppFields.location || null,
+            description: oppFields.description || null,
+            award_value: oppFields.award_value || null,
+            eligibility_regions: oppFields.eligibility_regions || [],
+            application_url: oppFields.application_url || null,
+            urgency: oppFields.urgency || 'Low',
+            user_id: user.id,
+          })
+          .select()
+          .maybeSingle();
+
+        if (!insertError && data) {
+          oppId = data.id;
+        }
+      }
+
+      const opp: Opportunity = {
+        id: oppId,
+        title: oppFields.title || 'Untitled Opportunity',
+        org: oppFields.org || new URL(url).hostname,
+        category: oppFields.category || 'fellowship',
+        status: 'saved',
+        urgency: oppFields.urgency || 'Low',
+        daysLeft: oppFields.daysLeft ?? 30,
+        deadline: oppFields.deadline,
+        link: oppFields.link || url,
+        requirements: oppFields.requirements,
+        location: oppFields.location,
+        description: oppFields.description,
+        award_value: oppFields.award_value,
+      };
+
+      addOpportunity(opp);
+
+      // Build conversational and natural initial response
+      const messageParts = [
+        `I've analyzed **${opp.title}** from **${opp.org}**.`,
+        opp.description
+          ? opp.description.trim()
+          : `This is a ${opp.category || 'program'} offering from ${opp.org}.`,
+      ];
+
+      const highlights: string[] = [];
+      if (opp.deadline) highlights.push(`Deadline: **${opp.deadline}**`);
+      if (opp.award_value) highlights.push(`Funding: **${opp.award_value}**`);
+      if (opp.location) highlights.push(`Location: **${opp.location}**`);
+      if (opp.requirements && opp.requirements.length > 0) {
+        highlights.push(`${opp.requirements.length} key requirements identified`);
+      }
+
+      if (highlights.length > 0) {
+        messageParts.push(`Key particulars: ${highlights.join(' · ')}.`);
+      }
+
+      messageParts.push(
+        `Take a look at the web preview below. We can check eligibility, assess how closely your background aligns, or start preparing your application.`
+      );
+
+      const welcomeText = messageParts.join('\n\n');
+
+      // Create persistent CLNCH conversation session for this captured opportunity
+      const session = await createConversationSession({
+        title: `${opp.org} — ${opp.title}`,
+        org: opp.org,
+        link: opp.link,
+        opportunityId: opp.id,
+        stage: 'understand',
+        initialMessage: welcomeText,
+      });
+
+      if (context?.description?.trim()) {
+        await appendSessionMessage(session.id, 'user', context.description.trim());
+      }
+      await appendSessionMessage(session.id, 'assistant', welcomeText);
+
+      analytics.trackCaptureEvent('succeeded', {
+        category: opp.category,
+        hostname: (() => {
+          try {
+            return new URL(url).hostname;
+          } catch {
+            return undefined;
+          }
+        })(),
+      });
+
+      return { session, opp };
+    },
+    [addOpportunity, user]
+  );
+
   const runCapture = useCallback(
     async (url: string, context?: CaptureContext) => {
       setStatus('processing');
@@ -103,103 +243,7 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
           categoryHints: context?.categoryHints,
         });
 
-        const oppFields = extractionToOpportunity(extraction);
-
-        // Persist to Supabase
-        let oppId = `fc-${Date.now()}`;
-
-        if (user) {
-          const { data, error: insertError } = await supabase
-            .from('opportunities')
-            .insert({
-              title: oppFields.title,
-              link: oppFields.link,
-              organization: oppFields.org,
-              category: oppFields.category,
-              requirements: oppFields.requirements ?? [],
-              deadline: oppFields.deadline || null,
-              status: 'saved',
-              location: oppFields.location || null,
-              description: oppFields.description || null,
-              award_value: oppFields.award_value || null,
-              eligibility_regions: oppFields.eligibility_regions || [],
-              application_url: oppFields.application_url || null,
-              urgency: oppFields.urgency || 'Low',
-              user_id: user.id,
-            })
-            .select()
-            .maybeSingle();
-
-          if (!insertError && data) {
-            oppId = data.id;
-          }
-        }
-
-        const opp: Opportunity = {
-          id: oppId,
-          title: oppFields.title || 'Untitled Opportunity',
-          org: oppFields.org || new URL(url).hostname,
-          category: oppFields.category || 'fellowship',
-          status: 'saved',
-          urgency: oppFields.urgency || 'Low',
-          daysLeft: oppFields.daysLeft ?? 30,
-          deadline: oppFields.deadline,
-          link: oppFields.link || url,
-          requirements: oppFields.requirements,
-          location: oppFields.location,
-          description: oppFields.description,
-        };
-
-        addOpportunity(opp);
-
-        // Build conversational and natural initial response
-        const messageParts = [
-          `I've analyzed **${opp.title}** from **${opp.org}**.`,
-          opp.description
-            ? opp.description.trim()
-            : `This is a ${opp.category || 'program'} offering from ${opp.org}.`,
-        ];
-
-        const highlights: string[] = [];
-        if (opp.deadline) highlights.push(`Deadline: **${opp.deadline}**`);
-        if (opp.award_value) highlights.push(`Funding: **${opp.award_value}**`);
-        if (opp.location) highlights.push(`Location: **${opp.location}**`);
-        if (opp.requirements && opp.requirements.length > 0) {
-          highlights.push(`${opp.requirements.length} key requirements identified`);
-        }
-
-        if (highlights.length > 0) {
-          messageParts.push(`Key particulars: ${highlights.join(' · ')}.`);
-        }
-
-        messageParts.push(
-          `Take a look at the web preview below. We can check eligibility, assess how closely your background aligns, or start preparing your application.`
-        );
-
-        const welcomeText = messageParts.join('\n\n');
-
-        // Create persistent CLNCH conversation session for this captured opportunity
-        const session = await createConversationSession({
-          title: `${opp.org} — ${opp.title}`,
-          org: opp.org,
-          link: opp.link,
-          opportunityId: opp.id,
-          stage: 'understand',
-          initialMessage: welcomeText,
-        });
-
-        await appendSessionMessage(session.id, 'assistant', welcomeText);
-
-        analytics.trackCaptureEvent('succeeded', {
-          category: opp.category,
-          hostname: (() => {
-            try {
-              return new URL(url).hostname;
-            } catch {
-              return undefined;
-            }
-          })(),
-        });
+        const { session, opp } = await persistCapturedOpportunity(extraction, url, context);
 
         setStatus('success');
         setMessage(`Captured: ${opp.title}`);
@@ -215,7 +259,124 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
         setTimeout(dismiss, 5000);
       }
     },
-    [addOpportunity, user, navigate, dismiss]
+    [persistCapturedOpportunity, navigate, dismiss]
+  );
+
+  const captureUrlInteractive = useCallback(
+    async (
+      url: string,
+      context?: CaptureContext,
+      onProgress?: (progress: InteractiveCaptureProgress) => void
+    ) => {
+      const normalized = extractUrlFromText(url);
+      if (!normalized) {
+        const msg = 'No valid URL found';
+        onProgress?.({ stage: 'error', error: msg });
+        throw new Error(msg);
+      }
+
+      const initialHostname = (() => {
+        try {
+          return new URL(normalized).hostname.replace(/^www\./, '');
+        } catch {
+          return undefined;
+        }
+      })();
+
+      try {
+        // Stage 1: Checking URL
+        onProgress?.({
+          stage: 'checking_url',
+          hostname: initialHostname,
+          normalizedUrl: normalized,
+        });
+
+        const checkRes = await checkCaptureUrl(normalized);
+
+        // Stage 2: Processing source
+        onProgress?.({
+          stage: 'processing_source',
+          hostname: checkRes.hostname,
+          normalizedUrl: checkRes.normalizedUrl,
+          sourceType: checkRes.sourceType,
+          preview: checkRes.preview,
+        });
+
+        const retrieveRes = await retrieveCaptureSource({
+          url: checkRes.normalizedUrl,
+          prefetchedMarkdown: checkRes.prefetchedMarkdown,
+          prefetchedMetadata: checkRes.prefetchedMetadata,
+        });
+
+        const cleanSnippet = (
+          retrieveRes.metadata?.description ||
+          checkRes.preview?.snippet ||
+          retrieveRes.markdown.replace(/[#>*_`]/g, ' ').replace(/\s+/g, ' ').trim()
+        ).slice(0, 260);
+
+        const mergedPreview: CheckUrlPreview = {
+          title: retrieveRes.metadata?.title || checkRes.preview?.title,
+          author: checkRes.preview?.author,
+          siteName: retrieveRes.metadata?.ogSiteName || checkRes.preview?.siteName || checkRes.hostname,
+          snippet: cleanSnippet || undefined,
+        };
+
+        // Stage 3: Analyzing source
+        onProgress?.({
+          stage: 'analyzing',
+          hostname: checkRes.hostname,
+          normalizedUrl: checkRes.normalizedUrl,
+          sourceType: checkRes.sourceType,
+          preview: mergedPreview,
+          sourceProvider: retrieveRes.source,
+          sourceSnippet: cleanSnippet || undefined,
+        });
+
+        const extraction = await analyzeCaptureSource({
+          url: checkRes.normalizedUrl,
+          markdown: retrieveRes.markdown,
+          metadata: retrieveRes.metadata,
+          contextHints: {
+            description: context?.description,
+            categoryHints: context?.categoryHints,
+          },
+          retrievalMetadata: retrieveRes.retrievalMetadata,
+        });
+
+        const { session, opp } = await persistCapturedOpportunity(
+          extraction,
+          checkRes.normalizedUrl,
+          context
+        );
+
+        onProgress?.({
+          stage: 'complete',
+          hostname: checkRes.hostname,
+          normalizedUrl: checkRes.normalizedUrl,
+          sourceType: checkRes.sourceType,
+          preview: mergedPreview,
+          sourceProvider: retrieveRes.source,
+          sourceSnippet: cleanSnippet || undefined,
+          extraction,
+          opportunity: opp,
+          sessionId: session.id,
+        });
+
+        return { sessionId: session.id, opportunity: opp, extraction };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Capture failed';
+        analytics.trackCaptureEvent('failed', { error_message: msg });
+        analytics.trackError('fast_capture_interactive', err);
+        onProgress?.({
+          stage: 'error',
+          hostname: initialHostname,
+          normalizedUrl: normalized,
+          error: msg,
+        });
+        throw err;
+      }
+    },
+    [persistCapturedOpportunity]
   );
 
   const captureUrl = useCallback(
@@ -282,7 +443,9 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
   }, [captureUrl]);
 
   return (
-    <FastCaptureContext.Provider value={{ status, message, captureFromClipboard, captureUrl }}>
+    <FastCaptureContext.Provider
+      value={{ status, message, captureFromClipboard, captureUrl, captureUrlInteractive }}
+    >
       {children}
       <CaptureToast status={status} message={message} onDismiss={dismiss} />
     </FastCaptureContext.Provider>

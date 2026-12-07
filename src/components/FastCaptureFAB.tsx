@@ -2,16 +2,19 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import FastCaptureModal, { type CaptureData } from './FastCaptureModal';
-import { useFastCapture } from '../context/FastCaptureContext';
+import { useFastCapture, type InteractiveCaptureProgress } from '../context/FastCaptureContext';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
 import { analytics } from '../services/analytics';
 
 export default function FastCaptureFAB() {
   const [modalOpen, setModalOpen] = useState(false);
-  const { captureUrl } = useFastCapture();
+  const { captureUrlInteractive } = useFastCapture();
   const navigate = useNavigate();
 
-  const handleSubmit = async (data: CaptureData) => {
+  const handleSubmit = async (
+    data: CaptureData,
+    onProgress?: (progress: InteractiveCaptureProgress) => void
+  ): Promise<{ sessionId: string }> => {
     analytics.trackCaptureEvent('submitted', {
       destination: data.destination,
       has_url: Boolean(data.link && !data.sourceInfo?.hasSourceRemoved),
@@ -33,8 +36,7 @@ export default function FastCaptureFAB() {
       const messageContent = parts.join('\n\n') || 'Captured new content into this conversation.';
 
       await appendSessionMessage(data.targetSessionId, 'user', messageContent);
-      navigate(`/chat/${data.targetSessionId}`);
-      return;
+      return { sessionId: data.targetSessionId };
     }
 
     // 2. Destination: New Chat with valid external URL and source preserved
@@ -43,12 +45,16 @@ export default function FastCaptureFAB() {
       !data.sourceInfo?.hasSourceRemoved &&
       (data.link.startsWith('http://') || data.link.startsWith('https://'))
     ) {
-      await captureUrl(data.link, {
-        description: data.description,
-        categoryHints: data.categoryHints,
-        screenshots: data.screenshots,
-      });
-      return;
+      const result = await captureUrlInteractive(
+        data.link,
+        {
+          description: data.description,
+          categoryHints: data.categoryHints,
+          screenshots: data.screenshots,
+        },
+        onProgress
+      );
+      return { sessionId: result.sessionId };
     }
 
     // 3. Destination: New Chat for general notes, stripped sources, or text
@@ -59,6 +65,16 @@ export default function FastCaptureFAB() {
       data.sourceInfo && !data.sourceInfo.hasSourceRemoved
         ? data.sourceInfo.origin || 'Web Capture'
         : 'Note & Research';
+
+    onProgress?.({
+      stage: 'analyzing',
+      hostname: sourceLabel,
+      preview: {
+        title: displayTitle,
+        siteName: sourceLabel,
+        snippet: data.description,
+      },
+    });
 
     const session = await createConversationSession({
       title: displayTitle,
@@ -80,7 +96,33 @@ export default function FastCaptureFAB() {
     const messageContent = parts.join('\n\n') || 'Captured item into CLNCH workspace.';
 
     await appendSessionMessage(session.id, 'user', messageContent);
-    navigate(`/chat/${session.id}`);
+
+    onProgress?.({
+      stage: 'complete',
+      hostname: sourceLabel,
+      sessionId: session.id,
+      preview: {
+        title: displayTitle,
+        siteName: sourceLabel,
+        snippet: data.description || 'Saved to your workspace.',
+      },
+      extraction: {
+        title: displayTitle,
+        organization: sourceLabel,
+        category: data.categoryHints?.[0] || 'note',
+        requirements: [],
+        description: data.description || 'Captured note saved to your conversation.',
+        link: data.link || '',
+        source: 'note',
+      },
+    });
+
+    return { sessionId: session.id };
+  };
+
+  const handleOpenChat = (sessionId: string) => {
+    setModalOpen(false);
+    navigate(`/chat/${sessionId}`);
   };
 
   return (
@@ -118,6 +160,7 @@ export default function FastCaptureFAB() {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         onSubmit={handleSubmit}
+        onOpenChat={handleOpenChat}
       />
     </>
   );
