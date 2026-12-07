@@ -3,8 +3,6 @@ import {
   Search,
   Plus,
   Link2,
-  AlertCircle,
-  Key,
   Mail,
   Calendar,
   Github,
@@ -15,22 +13,19 @@ import {
   ExternalLink,
   Chrome,
   Globe,
-  ChevronRight,
-  ChevronDown,
   Plug,
   Linkedin,
   Info,
+  Bell,
+  Trash2,
 } from 'lucide-react';
 import {
   INTEGRATION_SPECS,
   checkComposioStatus,
-  syncComposioKeyToServer,
-  getLocalComposioKey,
   connectComposioApp,
   disconnectComposioApp,
   getCustomConnectors,
   saveCustomConnector,
-  testCustomConnector,
   deleteCustomConnector,
   type ComposioStatusResponse,
   type ServicePermissionSpec,
@@ -39,6 +34,7 @@ import {
 } from '../services/composioService';
 import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useMonitoring } from '../context/MonitoringContext';
 import ConnectorPermissionModal from './ConnectorPermissionModal';
 import DisconnectConfirmationModal from './DisconnectConfirmationModal';
 
@@ -51,6 +47,8 @@ interface ConnectorsManagerProps {
 export default function ConnectorsManager({ initialOpenCustom = false }: ConnectorsManagerProps) {
   const { user } = useAuth();
   const { profile } = useOnboarding();
+  const { enabled: monitoringEnabled, setEnabled: setMonitoringEnabled, monitors, addMonitor, removeMonitor } =
+    useMonitoring();
 
   const [composioStatus, setComposioStatus] = useState<ComposioStatusResponse | null>(null);
   const [customConnectors, setCustomConnectors] = useState<CustomConnector[]>([]);
@@ -59,6 +57,13 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
 
   // Browser extension state
   const [extensionDetected, setExtensionDetected] = useState(profile.extensionInstalled || false);
+
+  // Website Watch (zero-install URL monitoring)
+  const [showWatchForm, setShowWatchForm] = useState(false);
+  const [watchUrl, setWatchUrl] = useState('');
+  const [watchGoal, setWatchGoal] = useState('');
+  const [savingWatch, setSavingWatch] = useState(false);
+  const [watchError, setWatchError] = useState<string | null>(null);
 
   // 1-click connect state
   const [connectingId, setConnectingId] = useState<string | null>(null);
@@ -77,24 +82,14 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
     customConnectorId?: string;
   }>({ isOpen: false, serviceName: '' });
 
-  // Composio API key inline setup
-  const [showKeyForm, setShowKeyForm] = useState(false);
-  const [runtimeKeyInput, setRuntimeKeyInput] = useState('');
-  const [isSavingKey, setIsSavingKey] = useState(false);
-  const [keySaveMessage, setKeySaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
-
-  // Simple inline "New connector" form (matches reference UI)
+  // Ultra-simple inline "New connector" form (no technical Advanced jargon)
   const [showNewCustomForm, setShowNewCustomForm] = useState(initialOpenCustom);
   const [customName, setCustomName] = useState('');
   const [customUrl, setCustomUrl] = useState('');
   const [customAuthChoice, setCustomAuthChoice] = useState<CustomAuthChoice>('browser');
   const [customApiKey, setCustomApiKey] = useState('');
-  const [showCustomAdvanced, setShowCustomAdvanced] = useState(false);
-  const [customType, setCustomType] = useState<CustomConnector['type']>('mcp_sse');
-  const [customHeaderStyle, setCustomHeaderStyle] = useState<'bearer' | 'api_key_header' | 'basic'>('bearer');
   const [savingCustom, setSavingCustom] = useState(false);
-  const [testingCustom, setTestingCustom] = useState(false);
-  const [customFeedback, setCustomFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [customFeedback, setCustomFeedback] = useState<string | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -105,9 +100,6 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
       ]);
       setComposioStatus(compStatus);
       setCustomConnectors(customList);
-      if (!runtimeKeyInput) {
-        setRuntimeKeyInput(getLocalComposioKey());
-      }
     } finally {
       setLoading(false);
     }
@@ -143,9 +135,6 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
       const res = await connectComposioApp(svc.id);
       if (res.error) {
         setConnectError({ serviceId: svc.id, message: res.error });
-        if (res.error.toLowerCase().includes('api key')) {
-          setShowKeyForm(true);
-        }
         return;
       }
 
@@ -158,7 +147,7 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
       } else {
         setConnectError({
           serviceId: svc.id,
-          message: 'No authorization URL was returned by Composio.',
+          message: 'Could not start sign-in. Please try again.',
         });
       }
     } catch (err) {
@@ -171,25 +160,45 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
     }
   };
 
-  const handleSaveRuntimeKey = async (e: React.FormEvent) => {
+  const handleAddWatchedSite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!runtimeKeyInput.trim()) return;
-    setIsSavingKey(true);
-    setKeySaveMessage(null);
+    const raw = watchUrl.trim();
+    if (!raw) {
+      setWatchError('Paste a website link to monitor.');
+      return;
+    }
+
+    let normalizedUrl = raw;
+    if (!/^https?:\/\//i.test(normalizedUrl)) {
+      normalizedUrl = `https://${normalizedUrl}`;
+    }
+
+    let siteName = normalizedUrl;
     try {
-      const ok = await syncComposioKeyToServer(runtimeKeyInput.trim());
-      const nextStatus = await checkComposioStatus();
-      setComposioStatus(nextStatus);
-      if (ok && nextStatus.configured) {
-        setKeySaveMessage({ ok: true, text: 'Composio key verified.' });
-        setShowKeyForm(false);
-      } else {
-        setKeySaveMessage({ ok: false, text: nextStatus.message || 'Key could not be verified.' });
-      }
+      siteName = new URL(normalizedUrl).hostname.replace(/^www\./, '');
     } catch {
-      setKeySaveMessage({ ok: false, text: 'Failed to verify Composio key.' });
+      setWatchError('Enter a valid website address (for example, https://example.com/apply).');
+      return;
+    }
+
+    setSavingWatch(true);
+    setWatchError(null);
+    try {
+      if (!monitoringEnabled) {
+        setMonitoringEnabled(true);
+      }
+      await addMonitor({
+        name: siteName,
+        url: normalizedUrl,
+        goal: watchGoal.trim() || 'Notify me when applications open or deadlines change.',
+        category: 'Opportunity',
+        email: user?.email || undefined,
+      });
+      setWatchUrl('');
+      setWatchGoal('');
+      setShowWatchForm(false);
     } finally {
-      setIsSavingKey(false);
+      setSavingWatch(false);
     }
   };
 
@@ -198,43 +207,20 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
     setCustomUrl('');
     setCustomAuthChoice('browser');
     setCustomApiKey('');
-    setShowCustomAdvanced(false);
-    setCustomType('mcp_sse');
-    setCustomHeaderStyle('bearer');
     setCustomFeedback(null);
     setShowNewCustomForm(false);
-  };
-
-  const resolvedAuthMethod = (): CustomConnector['authMethod'] => {
-    if (customAuthChoice === 'api_key') return customHeaderStyle;
-    return 'none';
-  };
-
-  const handleTestCustom = async () => {
-    if (!customUrl.trim()) {
-      setCustomFeedback({ ok: false, text: 'Enter a server URL first.' });
-      return;
-    }
-    setTestingCustom(true);
-    setCustomFeedback(null);
-    try {
-      const res = await testCustomConnector({
-        endpointUrl: customUrl.trim(),
-        type: customType,
-        authMethod: resolvedAuthMethod(),
-        credential: customAuthChoice === 'api_key' ? customApiKey.trim() || undefined : undefined,
-      });
-      setCustomFeedback({ ok: res.success, text: res.message });
-    } finally {
-      setTestingCustom(false);
-    }
   };
 
   const handleAddCustomConnector = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customName.trim() || !customUrl.trim()) {
-      setCustomFeedback({ ok: false, text: 'Name and Server URL are required.' });
+      setCustomFeedback('Please enter both a name and website or server link.');
       return;
+    }
+
+    let normalizedUrl = customUrl.trim();
+    if (!/^https?:\/\//i.test(normalizedUrl)) {
+      normalizedUrl = `https://${normalizedUrl}`;
     }
 
     setSavingCustom(true);
@@ -242,30 +228,27 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
     try {
       const res = await saveCustomConnector({
         name: customName.trim(),
-        type: customType,
-        endpointUrl: customUrl.trim(),
-        authMethod: resolvedAuthMethod(),
+        type: 'mcp_sse',
+        endpointUrl: normalizedUrl,
+        authMethod: customAuthChoice === 'api_key' ? 'bearer' : 'none',
         credential: customAuthChoice === 'api_key' ? customApiKey.trim() || undefined : undefined,
       });
       if (res.error || !res.success) {
-        setCustomFeedback({ ok: false, text: res.error || 'Could not add connector.' });
+        setCustomFeedback(res.error || 'Could not add connector.');
         return;
       }
 
       if (customAuthChoice === 'browser') {
-        const opened = window.open(customUrl.trim(), '_blank', 'noopener,noreferrer');
+        const opened = window.open(normalizedUrl, '_blank', 'noopener,noreferrer');
         if (!opened) {
-          setPendingRedirect({ serviceName: customName.trim(), url: customUrl.trim() });
+          setPendingRedirect({ serviceName: customName.trim(), url: normalizedUrl });
         }
       }
 
       resetCustomForm();
       await loadData();
     } catch (err) {
-      setCustomFeedback({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Failed to save connector.',
-      });
+      setCustomFeedback(err instanceof Error ? err.message : 'Failed to save connector.');
     } finally {
       setSavingCustom(false);
     }
@@ -350,123 +333,174 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
     );
   }, [customConnectors, searchQuery]);
 
-  const isComposioConfigured = composioStatus?.configured === true;
+  const isComposioUnavailable = !loading && composioStatus?.configured === false;
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center flex-shrink-0">
-            <Plug className="w-4 h-4 text-rose-600" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-charcoal leading-tight">Integrations</h2>
-            <p className="text-xs text-slate">Apps your workspace can reach into.</p>
-          </div>
+      <div className="flex items-center gap-3">
+        <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center flex-shrink-0">
+          <Plug className="w-4 h-4 text-rose-600" />
         </div>
-
-        <button
-          type="button"
-          onClick={() => setShowKeyForm(!showKeyForm)}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate hover:text-charcoal transition-colors whitespace-nowrap"
-        >
-          <Key className="w-3.5 h-3.5" />
-          <span>{isComposioConfigured ? 'Composio key active' : 'Set Composio key'}</span>
-        </button>
+        <div>
+          <h2 className="text-lg font-bold text-charcoal leading-tight">Integrations</h2>
+          <p className="text-xs text-slate">Apps and websites your workspace can keep track of.</p>
+        </div>
       </div>
 
-      {/* Inline Composio API key setup if needed */}
-      {(!loading && !isComposioConfigured) || showKeyForm ? (
-        <form
-          onSubmit={handleSaveRuntimeKey}
-          data-ph-mask="true"
-          className="p-3.5 bg-card-white border border-card-border rounded-xl space-y-2.5 ph-no-capture"
-        >
-          <div className="flex items-start gap-2 text-xs text-charcoal">
-            <AlertCircle className="w-4 h-4 text-burnt-orange flex-shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <p className="font-semibold">
-                {isComposioConfigured
-                  ? 'Update Composio API Key'
-                  : 'Composio API key needed to connect apps'}
-              </p>
-              {!isComposioConfigured && composioStatus?.message && (
-                <p className="text-[11px] text-slate mt-0.5">{composioStatus.message}</p>
-              )}
-            </div>
-          </div>
+      {/* Quiet non-technical notice only if server provider is genuinely unavailable */}
+      {isComposioUnavailable && (
+        <div className="p-3 bg-card-white border border-card-border rounded-xl text-xs text-slate">
+          App connections are temporarily unavailable on this workspace. Try refreshing in a moment.
+        </div>
+      )}
 
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="password"
-              value={runtimeKeyInput}
-              onChange={(e) => setRuntimeKeyInput(e.target.value)}
-              placeholder="Paste your Composio API key..."
-              className="flex-1 bg-cream border border-card-border rounded-lg px-3 py-1.5 text-xs font-mono text-charcoal focus:outline-none focus:ring-1 focus:ring-charcoal"
-            />
-            <button
-              type="submit"
-              disabled={isSavingKey || !runtimeKeyInput.trim()}
-              className="px-4 py-1.5 bg-charcoal text-white rounded-lg text-xs font-semibold hover:bg-charcoal/90 transition-colors disabled:opacity-50 whitespace-nowrap"
-            >
-              {isSavingKey ? 'Verifying...' : 'Save Key'}
-            </button>
-          </div>
+      {/* Websites & Browser Section (designed for monitoring without technical friction) */}
+      <section className="space-y-2">
+        <p className="text-xs font-medium text-slate">Websites &amp; Browser</p>
 
-          {keySaveMessage && (
-            <p className={`text-[11px] font-medium ${keySaveMessage.ok ? 'text-emerald-700' : 'text-red-600'}`}>
-              {keySaveMessage.text}
-            </p>
-          )}
-        </form>
-      ) : null}
-
-      {/* Browser Section */}
-      <section className="space-y-1.5">
-        <p className="text-xs font-medium text-slate">Browser</p>
-        <div className="bg-card-white border border-card-border rounded-xl px-4 py-3.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-full bg-cream border border-card-border flex items-center justify-center flex-shrink-0">
-              <Chrome className="w-4 h-4 text-amber-600" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-charcoal">Chrome</span>
-                <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      extensionDetected ? 'bg-emerald-600' : 'bg-slate/40'
-                    }`}
-                  />
-                  {extensionDetected ? 'Connected' : 'Available'}
-                </span>
+        <div className="bg-card-white border border-card-border rounded-2xl divide-y divide-card-border/60 overflow-hidden">
+          {/* 1. Watch a Webpage (zero install, works everywhere) */}
+          <div className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-cream border border-card-border flex items-center justify-center flex-shrink-0">
+                  <Bell className="w-4 h-4 text-burnt-orange" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-charcoal">Watch a Website</span>
+                    {monitors.length > 0 && (
+                      <span className="text-[11px] font-medium text-emerald-700">
+                        {monitors.length} watching
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate">
+                    Paste any webpage link to watch for open applications, deadline changes, or updates.
+                  </p>
+                </div>
               </div>
-              <p className="text-xs text-slate truncate">
-                CLNCH can work in the sites you&apos;re signed into. Stop it anytime from the toolbar.
-              </p>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowWatchForm(!showWatchForm);
+                  setWatchError(null);
+                }}
+                className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream transition-colors flex-shrink-0 whitespace-nowrap"
+              >
+                {showWatchForm ? 'Close' : 'Add webpage'}
+              </button>
             </div>
+
+            {showWatchForm && (
+              <form onSubmit={handleAddWatchedSite} className="pt-2 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={watchUrl}
+                    onChange={(e) => setWatchUrl(e.target.value)}
+                    placeholder="https://university.edu/fellowship"
+                    className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
+                  />
+                  <input
+                    type="text"
+                    value={watchGoal}
+                    onChange={(e) => setWatchGoal(e.target.value)}
+                    placeholder="What should we watch for? (optional)"
+                    className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
+                  />
+                </div>
+                {watchError && <p className="text-xs text-red-600">{watchError}</p>}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowWatchForm(false)}
+                    className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingWatch || !watchUrl.trim()}
+                    className="px-4 py-1.5 rounded-full bg-charcoal text-white text-xs font-semibold hover:bg-charcoal/90 disabled:opacity-50"
+                  >
+                    {savingWatch ? 'Adding...' : 'Start watching'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {monitors.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                {monitors.map((m) => (
+                  <div
+                    key={m.id}
+                    className="px-3 py-2 bg-cream/60 border border-card-border/70 rounded-xl flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-charcoal truncate">{m.name}</p>
+                      <p className="text-[11px] text-slate truncate">{m.url}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeMonitor(m.id)}
+                      className="p-1.5 text-slate hover:text-red-600 rounded-lg transition-colors flex-shrink-0"
+                      title="Stop watching"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {extensionDetected ? (
-            <button
-              type="button"
-              onClick={() => setExtensionDetected(false)}
-              className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream transition-colors flex-shrink-0 whitespace-nowrap"
-            >
-              Disconnect
-            </button>
-          ) : (
-            <a
-              href="/extensions"
-              className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream transition-colors flex-shrink-0 whitespace-nowrap"
-            >
-              Connect
-            </a>
-          )}
+          {/* 2. Optional Chrome Browser Extension */}
+          <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-cream border border-card-border flex items-center justify-center flex-shrink-0">
+                <Chrome className="w-4 h-4 text-amber-600" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-charcoal">Chrome</span>
+                  <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        extensionDetected ? 'bg-emerald-600' : 'bg-slate/40'
+                      }`}
+                    />
+                    {extensionDetected ? 'Connected' : 'Available'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate truncate">
+                  Save pages directly from your browser while you browse. Stop anytime.
+                </p>
+              </div>
+            </div>
+
+            {extensionDetected ? (
+              <button
+                type="button"
+                onClick={() => setExtensionDetected(false)}
+                className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream transition-colors flex-shrink-0 whitespace-nowrap"
+              >
+                Disconnect
+              </button>
+            ) : (
+              <a
+                href="/extensions"
+                className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream transition-colors flex-shrink-0 whitespace-nowrap"
+              >
+                Connect
+              </a>
+            )}
+          </div>
         </div>
         <p className="text-[11px] text-slate/80">
-          Works with Chrome, Edge, Brave, Arc and other Chromium-based browsers.
+          Website Watch works in any browser (Safari, Chrome, Edge, mobile) with nothing to install.
         </p>
       </section>
 
@@ -491,7 +525,7 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
         </button>
       </div>
 
-      {/* Inline "New connector" Card (matches clean reference) */}
+      {/* Inline "New connector" Card (zero technical jargon) */}
       {showNewCustomForm && (
         <section className="space-y-2">
           <p className="text-xs font-medium text-slate">New connector</p>
@@ -506,30 +540,30 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
                 type="text"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
-                placeholder="e.g. Meta Ads"
+                placeholder="e.g. Scholarship Portal"
                 className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2.5 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-charcoal mb-1.5">Server URL</label>
+              <label className="block text-xs font-semibold text-charcoal mb-1.5">Link or URL</label>
               <input
-                type="url"
+                type="text"
                 value={customUrl}
                 onChange={(e) => setCustomUrl(e.target.value)}
-                placeholder="e.g. https://mcp.example.com/mcp"
-                className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2.5 text-xs font-mono text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
+                placeholder="e.g. https://portal.example.com"
+                className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2.5 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
               />
             </div>
 
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-charcoal">Authentication</label>
+              <label className="block text-xs font-semibold text-charcoal">How to sign in</label>
               <div className="flex flex-wrap items-center gap-2">
                 {(
                   [
                     { id: 'browser', label: 'Sign in with browser' },
                     { id: 'api_key', label: 'API key' },
-                    { id: 'none', label: 'None' },
+                    { id: 'none', label: 'No sign-in needed' },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -558,85 +592,14 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
                   type="password"
                   value={customApiKey}
                   onChange={(e) => setCustomApiKey(e.target.value)}
-                  placeholder="Paste API key or bearer token..."
+                  placeholder="Paste your key here..."
                   className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2 text-xs font-mono text-charcoal focus:outline-none focus:ring-1 focus:ring-charcoal"
                 />
               )}
             </div>
 
-            {/* Subtle Collapsed Advanced Toggle */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowCustomAdvanced(!showCustomAdvanced)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate hover:text-charcoal transition-colors"
-              >
-                {showCustomAdvanced ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
-                <span>Advanced</span>
-              </button>
-
-              {showCustomAdvanced && (
-                <div className="mt-3 pt-3 border-t border-card-border/60 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate mb-1">
-                      Protocol
-                    </label>
-                    <select
-                      value={customType}
-                      onChange={(e) => setCustomType(e.target.value as CustomConnector['type'])}
-                      className="w-full bg-cream border border-card-border rounded-lg px-2.5 py-1.5 text-xs text-charcoal"
-                    >
-                      <option value="mcp_sse">MCP Server (HTTP / SSE)</option>
-                      <option value="rest_api">REST API</option>
-                    </select>
-                  </div>
-
-                  {customAuthChoice === 'api_key' && (
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate mb-1">
-                        Header format
-                      </label>
-                      <select
-                        value={customHeaderStyle}
-                        onChange={(e) =>
-                          setCustomHeaderStyle(
-                            e.target.value as 'bearer' | 'api_key_header' | 'basic'
-                          )
-                        }
-                        className="w-full bg-cream border border-card-border rounded-lg px-2.5 py-1.5 text-xs text-charcoal"
-                      >
-                        <option value="bearer">Bearer Token</option>
-                        <option value="api_key_header">X-API-Key Header</option>
-                        <option value="basic">HTTP Basic</option>
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="sm:col-span-2 flex items-center justify-between">
-                    <span className="text-[11px] text-slate">
-                      Optional endpoint reachability check before saving.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleTestCustom}
-                      disabled={testingCustom || !customUrl.trim()}
-                      className="text-xs font-semibold text-burnt-orange hover:underline disabled:opacity-50"
-                    >
-                      {testingCustom ? 'Checking...' : 'Test connection'}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
             {customFeedback && (
-              <p className={`text-xs font-medium ${customFeedback.ok ? 'text-emerald-700' : 'text-red-600'}`}>
-                {customFeedback.text}
-              </p>
+              <p className="text-xs font-medium text-red-600">{customFeedback}</p>
             )}
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -787,7 +750,7 @@ export default function ConnectorsManager({ initialOpenCustom = false }: Connect
                         Connected
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate font-mono truncate">{conn.endpointUrl}</p>
+                    <p className="text-[11px] text-slate truncate">{conn.endpointUrl}</p>
                   </div>
                 </div>
 

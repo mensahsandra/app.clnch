@@ -162,54 +162,28 @@ export const INTEGRATION_SPECS: Record<string, ServicePermissionSpec> = {
   },
 };
 
-export function getLocalComposioKey(): string {
+export function clearStaleLocalComposioKey(): void {
   try {
-    return localStorage.getItem(LOCAL_STORAGE_COMPOSIO_KEY) || '';
+    localStorage.removeItem(LOCAL_STORAGE_COMPOSIO_KEY);
   } catch {
-    return '';
+    /* ignore */
   }
 }
 
-export function setLocalComposioKey(key: string): void {
-  try {
-    if (key.trim()) {
-      localStorage.setItem(LOCAL_STORAGE_COMPOSIO_KEY, key.trim());
-    } else {
-      localStorage.removeItem(LOCAL_STORAGE_COMPOSIO_KEY);
-    }
-  } catch (err) {
-    console.error('Failed to save Composio key locally:', err);
-  }
-}
-
-async function getRequestHeaders(
-  includeComposioKey = true,
-  forceRefreshAuth = false
-): Promise<Record<string, string>> {
+async function getRequestHeaders(forceRefreshAuth = false): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = await getValidAccessToken(forceRefreshAuth);
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
-
-  if (includeComposioKey) {
-    const key = getLocalComposioKey();
-    if (key) {
-      headers['x-composio-key'] = key;
-    }
-  }
   return headers;
 }
 
-async function fetchWithAuthRetry(
-  url: string,
-  init: RequestInit,
-  includeComposioKey = false
-): Promise<Response> {
-  const headers = await getRequestHeaders(includeComposioKey, false);
+async function fetchWithAuthRetry(url: string, init: RequestInit): Promise<Response> {
+  const headers = await getRequestHeaders(false);
   let res = await fetch(url, { ...init, headers });
   if (res.status === 401) {
-    const refreshedHeaders = await getRequestHeaders(includeComposioKey, true);
+    const refreshedHeaders = await getRequestHeaders(true);
     if (refreshedHeaders['Authorization']) {
       res = await fetch(url, { ...init, headers: refreshedHeaders });
     }
@@ -218,11 +192,10 @@ async function fetchWithAuthRetry(
 }
 
 export async function checkComposioStatus(): Promise<ComposioStatusResponse> {
+  clearStaleLocalComposioKey();
   try {
-    const headers = await getRequestHeaders(true);
-    const res = await fetch('/api/composio/status', {
-      headers,
-    });
+    const headers = await getRequestHeaders(false);
+    const res = await fetch('/api/composio/status', { headers });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -231,33 +204,16 @@ export async function checkComposioStatus(): Promise<ComposioStatusResponse> {
     return {
       configured: false,
       status: 'error',
-      message: err instanceof Error ? err.message : 'Unable to connect to Composio service',
+      message: err instanceof Error ? err.message : 'Unable to connect to integrations service',
       connectedAccounts: [],
     };
   }
 }
 
-export async function syncComposioKeyToServer(key: string): Promise<boolean> {
-  setLocalComposioKey(key);
-  try {
-    const headers = await getRequestHeaders(false);
-    const res = await fetch('/api/composio/key', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ apiKey: key }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 export async function connectComposioApp(appName: string): Promise<{ redirectUrl?: string; error?: string }> {
   try {
-    const headers = await getRequestHeaders(true);
-    const res = await fetch('/api/composio/connect', {
+    const res = await fetchWithAuthRetry('/api/composio/connect', {
       method: 'POST',
-      headers,
       body: JSON.stringify({
         appName,
         redirectUrl: window.location.origin + '/settings?tab=connectors',
@@ -275,10 +231,8 @@ export async function connectComposioApp(appName: string): Promise<{ redirectUrl
 
 export async function disconnectComposioApp(connectionId: string): Promise<{ success: boolean; message: string; error?: string }> {
   try {
-    const headers = await getRequestHeaders(true);
-    const res = await fetch('/api/composio/disconnect', {
+    const res = await fetchWithAuthRetry('/api/composio/disconnect', {
       method: 'POST',
-      headers,
       body: JSON.stringify({ connectionId }),
     });
     const data = await res.json();
@@ -286,7 +240,7 @@ export async function disconnectComposioApp(connectionId: string): Promise<{ suc
   } catch (err) {
     return {
       success: false,
-      message: 'Failed to communicate with disconnect endpoint.',
+      message: 'Failed to disconnect account.',
       error: err instanceof Error ? err.message : 'Network error',
     };
   }
@@ -295,7 +249,7 @@ export async function disconnectComposioApp(connectionId: string): Promise<{ suc
 // Custom Connectors
 export async function getCustomConnectors(): Promise<CustomConnector[]> {
   try {
-    const res = await fetchWithAuthRetry('/api/connectors/custom', { method: 'GET' }, false);
+    const res = await fetchWithAuthRetry('/api/connectors/custom', { method: 'GET' });
     if (!res.ok) return [];
     const data = await res.json();
     return data.connectors || [];
@@ -316,20 +270,16 @@ export async function testCustomConnector(params: {
   discoveredTools?: Array<{ name: string; description: string; permissions: 'read' | 'write' | 'both' }>;
 }> {
   try {
-    const res = await fetchWithAuthRetry(
-      '/api/connectors/custom/test',
-      {
-        method: 'POST',
-        body: JSON.stringify(params),
-      },
-      false
-    );
+    const res = await fetchWithAuthRetry('/api/connectors/custom/test', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
       return {
         success: false,
         status: 'error',
-        message: data.error || 'Your session expired. Please sign out and sign back in to test custom connectors.',
+        message: data.error || 'Your session expired. Please sign out and sign back in.',
       };
     }
     if (!res.ok && !data.message) {
@@ -342,7 +292,7 @@ export async function testCustomConnector(params: {
     return {
       success: Boolean(data.success),
       status: data.status === 'connected' ? 'connected' : 'error',
-      message: data.message || data.error || 'Unable to verify connector endpoint.',
+      message: data.message || data.error || 'Unable to verify endpoint.',
       discoveredTools: data.discoveredTools,
     };
   } catch (err) {
@@ -363,14 +313,10 @@ export async function saveCustomConnector(params: {
   description?: string;
 }): Promise<{ success: boolean; connector?: CustomConnector; error?: string }> {
   try {
-    const res = await fetchWithAuthRetry(
-      '/api/connectors/custom',
-      {
-        method: 'POST',
-        body: JSON.stringify(params),
-      },
-      false
-    );
+    const res = await fetchWithAuthRetry('/api/connectors/custom', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return { success: false, error: data.error || 'Failed to save connector.' };
@@ -383,11 +329,9 @@ export async function saveCustomConnector(params: {
 
 export async function deleteCustomConnector(id: string): Promise<boolean> {
   try {
-    const res = await fetchWithAuthRetry(
-      `/api/connectors/custom/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-      false
-    );
+    const res = await fetchWithAuthRetry(`/api/connectors/custom/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
     if (!res.ok) return false;
     const data = await res.json();
     return !!data.success;

@@ -1044,20 +1044,9 @@ app.post('/api/admin/reconcile', async (req: Request, res: Response): Promise<vo
 
 // 8. Composio & MCP Integration endpoints
 app.get('/api/composio/status', async (req: Request, res: Response): Promise<void> => {
-  const customKey = req.headers['x-composio-key'] as string | undefined;
   const auth = await resolveUserProfile(req.headers.authorization);
-  const status = await getComposioStatus(customKey, auth.userId);
+  const status = await getComposioStatus(undefined, auth.userId);
   res.json(status);
-});
-
-app.post('/api/composio/key', (req: Request, res: Response): void => {
-  const { apiKey } = req.body || {};
-  if (typeof apiKey === 'string') {
-    setRuntimeComposioKey(apiKey);
-    res.json({ success: true, message: 'Runtime Composio API key updated.' });
-  } else {
-    res.status(400).json({ error: 'Valid apiKey string required.' });
-  }
 });
 
 app.get('/api/composio/apps', (_req: Request, res: Response): void => {
@@ -1077,7 +1066,6 @@ app.get('/api/composio/apps', (_req: Request, res: Response): void => {
 
 app.post('/api/composio/connect', async (req: Request, res: Response): Promise<void> => {
   const { appName, redirectUrl } = req.body || {};
-  const customKey = req.headers['x-composio-key'] as string | undefined;
 
   if (!appName || typeof appName !== 'string') {
     res.status(400).json({ error: 'appName string is required.' });
@@ -1088,7 +1076,6 @@ app.post('/api/composio/connect', async (req: Request, res: Response): Promise<v
   const result = await initiateAppConnection({
     appName,
     redirectUrl,
-    overrideKey: customKey,
     userId: auth.userId,
   });
 
@@ -1102,7 +1089,6 @@ app.post('/api/composio/connect', async (req: Request, res: Response): Promise<v
 
 app.post('/api/composio/execute', async (req: Request, res: Response): Promise<void> => {
   const { actionName, parameters } = req.body || {};
-  const customKey = req.headers['x-composio-key'] as string | undefined;
 
   if (!actionName || typeof actionName !== 'string') {
     res.status(400).json({ error: 'actionName is required.' });
@@ -1113,7 +1099,6 @@ app.post('/api/composio/execute', async (req: Request, res: Response): Promise<v
   const result = await executeComposioAction({
     actionName,
     parameters: parameters || {},
-    overrideKey: customKey,
     userId: auth.userId,
   });
 
@@ -1127,7 +1112,6 @@ app.post('/api/composio/execute', async (req: Request, res: Response): Promise<v
 
 app.post('/api/composio/disconnect', async (req: Request, res: Response): Promise<void> => {
   const { connectionId } = req.body || {};
-  const customKey = req.headers['x-composio-key'] as string | undefined;
 
   if (!connectionId || typeof connectionId !== 'string') {
     res.status(400).json({ error: 'connectionId is required.' });
@@ -1136,7 +1120,6 @@ app.post('/api/composio/disconnect', async (req: Request, res: Response): Promis
 
   const result = await disconnectConnectedAccount({
     connectionId,
-    overrideKey: customKey,
   });
 
   res.json(result);

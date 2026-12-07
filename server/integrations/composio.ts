@@ -12,7 +12,7 @@ export function setRuntimeComposioKey(key: string): void {
 }
 
 export function getComposioApiKey(overrideKey?: string): string {
-  return (overrideKey || runtimeCustomApiKey || process.env.COMPOSIO_API_KEY || '').trim();
+  return (process.env.COMPOSIO_API_KEY || runtimeCustomApiKey || overrideKey || '').trim();
 }
 
 export interface ComposioConnectedAccount {
