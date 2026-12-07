@@ -10,7 +10,7 @@ import {
 import {
   X,
   ArrowLeft,
-  Globe,
+  Link2,
   Image as ImageIcon,
   FileText,
   Compass,
@@ -26,6 +26,8 @@ import {
   Calendar,
   MapPin,
   Sparkles,
+  HelpCircle,
+  Shuffle,
 } from 'lucide-react';
 import type { InteractiveCaptureProgress } from '../context/FastCaptureContext';
 
@@ -68,11 +70,11 @@ interface CaptureOption {
   id: Exclude<CaptureKind, 'paste'>;
   label: string;
   title: string;
-  icon: typeof Globe;
+  icon: typeof Link2;
 }
 
 const CAPTURE_OPTIONS: CaptureOption[] = [
-  { id: 'webpage', label: 'A webpage', title: 'Webpage', icon: Globe },
+  { id: 'webpage', label: 'A link', title: 'Link', icon: Link2 },
   { id: 'screenshot', label: 'A screenshot', title: 'Screenshot', icon: ImageIcon },
   { id: 'document', label: 'A document', title: 'Document', icon: FileText },
   { id: 'opportunity', label: 'An opportunity', title: 'Opportunity', icon: Compass },
@@ -80,7 +82,29 @@ const CAPTURE_OPTIONS: CaptureOption[] = [
   { id: 'idea', label: 'An idea', title: 'Idea', icon: Lightbulb },
 ];
 
-const NOTE_TAGS = ['Find Scholarships', 'Career Search'] as const;
+const WHY_IT_MATTERS_POOL = [
+  'Finding scholarships',
+  'Career search',
+  'Funding',
+  'Research',
+  'Curiosity',
+  'Analysis',
+  'Searching',
+  'Fun',
+  'Just thought it resonates',
+  'Worth revisiting later',
+  'Opportunity to apply',
+  'Future project idea',
+] as const;
+
+function pickRandomReasonIdeas(count = 6): string[] {
+  const pool = [...WHY_IT_MATTERS_POOL];
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
 
 type GreetingWindow = 'morning' | 'afternoon' | 'evening';
 
@@ -223,8 +247,8 @@ function getKindMeta(kind: CaptureKind): {
       };
     case 'webpage':
       return {
-        headerTitle: 'Webpage',
-        primaryPlaceholder: 'Paste a webpage link or excerpt.',
+        headerTitle: 'Link',
+        primaryPlaceholder: 'Paste a link or excerpt.',
         whyPlaceholder: 'e.g., Worth revisiting for the summer fellowship timeline.',
         acceptFiles: 'image/*',
         showUploadTrigger: true,
@@ -280,9 +304,12 @@ export default function FastCaptureModal({
   onOpenChat,
 }: FastCaptureModalProps) {
   const [selectedKind, setSelectedKind] = useState<CaptureKind | null>(null);
+  const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [primaryInput, setPrimaryInput] = useState('');
   const [whyNote, setWhyNote] = useState('');
-  const [selectedTags, setSelectedTags] = useState<string[]>(['Find Scholarships']);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [showReasonIdeas, setShowReasonIdeas] = useState(false);
+  const [reasonIdeas, setReasonIdeas] = useState<string[]>(() => pickRandomReasonIdeas(6));
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [filePreviews, setFilePreviews] = useState<Array<{ name: string; url?: string }>>([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -302,9 +329,12 @@ export default function FastCaptureModal({
 
   const resetState = useCallback(() => {
     setSelectedKind(null);
+    setShowHowItWorks(false);
     setPrimaryInput('');
     setWhyNote('');
-    setSelectedTags(['Find Scholarships']);
+    setSelectedTags([]);
+    setShowReasonIdeas(false);
+    setReasonIdeas(pickRandomReasonIdeas(6));
     setAttachedFiles([]);
     setFilePreviews([]);
     setIsDragging(false);
@@ -508,7 +538,7 @@ export default function FastCaptureModal({
 
     setErrorMsg(null);
     setIsSubmitting(true);
-    setCapturedWhyNote(trimmedWhy);
+    setCapturedWhyNote(trimmedWhy || selectedTags.join(', '));
 
     const urlCandidate = extractUrlCandidate(trimmedPrimary);
     setIsUrlCapture(Boolean(urlCandidate));
@@ -543,7 +573,9 @@ export default function FastCaptureModal({
         noteSegments.push(`Attached: ${nonImageNames.join(', ')}`);
       }
       if (trimmedWhy) {
-        noteSegments.push(`Why it mattered: ${trimmedWhy}`);
+        noteSegments.push(`Why it matters: ${trimmedWhy}`);
+      } else if (selectedTags.length > 0) {
+        noteSegments.push(`Why it matters: ${selectedTags.join(', ')}`);
       }
 
       const kindTitle = selectedKind ? getKindMeta(selectedKind).headerTitle : 'Note';
@@ -618,6 +650,7 @@ export default function FastCaptureModal({
   const canKeep =
     primaryInput.trim().length > 0 ||
     whyNote.trim().length > 0 ||
+    selectedTags.length > 0 ||
     attachedFiles.length > 0;
 
   const renderStepStatus = (
@@ -756,24 +789,121 @@ export default function FastCaptureModal({
             <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
 
-          {!selectedKind ? (
-            /* ── STATE 1: INITIAL NOTE PAD MENU (CAPTURE FLOAT HOME) ── */
-            <div className="flex flex-col h-full px-6 pt-5 pb-4 overflow-y-auto no-scrollbar">
-              <div className="pr-8">
+          {showHowItWorks ? (
+            /* ── HOW IT WORKS GUIDE ── */
+            <div className="flex flex-col h-full px-6 pt-5 pb-5">
+              <div className="flex items-center gap-2 pr-8 mb-3 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowHowItWorks(false)}
+                  aria-label="Back to capture options"
+                  className="w-7 h-7 -ml-1.5 rounded-md flex items-center justify-center text-[#5D655E] hover:text-[#252C27] hover:bg-[#ECE4D2]/80 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" strokeWidth={1.7} />
+                </button>
                 <h2
                   id="capture-pad-title"
-                  className="font-note-serif text-[22px] font-semibold leading-tight text-[#252C27]"
+                  className="font-note-serif text-[21px] font-semibold leading-tight text-[#252C27]"
                 >
-                  {activeGreeting.heading}
+                  How CLNCH capture works
                 </h2>
-                <p className="text-[12.5px] leading-snug text-[#5D655E] mt-1">
-                  {activeGreeting.helper}
-                </p>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-3.5 pr-0.5">
+                {/* Visual illustration */}
+                <div className="rounded-xl border border-[#DDD4C2] overflow-hidden bg-[#070807] shadow-xs">
+                  <img
+                    src="/assets/aistudio/image_0be9ed55.png"
+                    alt="Share to CLNCH: copy a link, take a photo or screenshot, or write or paste text"
+                    className="w-full h-auto block object-cover"
+                  />
+                </div>
+
+                {/* Step 1 */}
+                <div className="rounded-xl border border-[#E2D9C7] bg-[#F6EFE0]/70 p-3 space-y-1">
+                  <p className="text-[12.5px] font-semibold text-[#215B52]">
+                    1. Bring anything in
+                  </p>
+                  <p className="text-[12.5px] text-[#3E453F] leading-relaxed">
+                    Copy a link, capture a photo or screenshot, or simply write or paste words.
+                  </p>
+                </div>
+
+                {/* Step 2 */}
+                <div className="rounded-xl border border-[#E2D9C7] bg-[#F6EFE0]/70 p-3 space-y-1.5">
+                  <p className="text-[12.5px] font-semibold text-[#215B52]">
+                    2. Let CLNCH make it easier to…
+                  </p>
+                  <ul className="space-y-1.5 text-[12px] text-[#3E453F] leading-snug">
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#215B52] flex-shrink-0" />
+                      <span>
+                        <strong className="font-medium text-[#252C27]">Remember why it matters</strong> — save your quick reason before moving on.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#215B52] flex-shrink-0" />
+                      <span>
+                        <strong className="font-medium text-[#252C27]">Pull out key details</strong> — extract deadlines, requirements, and context automatically.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#215B52] flex-shrink-0" />
+                      <span>
+                        <strong className="font-medium text-[#252C27]">Pick up right in chat</strong> — open a focused thread ready to assess fit or take action.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#215B52] flex-shrink-0" />
+                      <span>
+                        <strong className="font-medium text-[#252C27]">Recover it later</strong> — keep links, ideas, and active goals connected in one place.
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <div className="pt-3 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowHowItWorks(false)}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#215B52] hover:bg-[#194941] text-white text-[14px] font-medium shadow-[0_2px_8px_rgba(33,91,82,0.18)] transition-colors cursor-pointer"
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          ) : !selectedKind ? (
+            /* ── STATE 1: INITIAL NOTE PAD MENU (CAPTURE FLOAT HOME) ── */
+            <div className="flex flex-col h-full px-6 pt-5 pb-4 overflow-y-auto no-scrollbar">
+              {/* Top header with ? help icon on the left and greeting/helper on its right */}
+              <div className="flex items-start gap-2.5 pr-8">
+                <button
+                  type="button"
+                  onClick={() => setShowHowItWorks(true)}
+                  aria-label="How fast capture works"
+                  title="How it works"
+                  className="w-7 h-7 -ml-1 mt-0.5 rounded-full flex items-center justify-center flex-shrink-0 text-[#215B52] hover:text-[#194941] hover:bg-[#ECE4D2]/85 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                >
+                  <HelpCircle className="w-[18px] h-[18px]" strokeWidth={1.7} />
+                </button>
+
+                <div className="min-w-0 flex-1">
+                  <h2
+                    id="capture-pad-title"
+                    className="font-note-serif text-[21px] font-semibold leading-tight text-[#252C27]"
+                  >
+                    {activeGreeting.heading}
+                  </h2>
+                  <p className="text-[12.5px] leading-snug text-[#5D655E] mt-1">
+                    {activeGreeting.helper}
+                  </p>
+                </div>
               </div>
 
               <nav
                 aria-label="What are you capturing?"
-                className="mt-4 flex flex-col gap-0.5"
+                className="mt-3.5 flex flex-col gap-0.5"
               >
                 {CAPTURE_OPTIONS.map((option) => {
                   const Icon = option.icon;
@@ -795,7 +925,7 @@ export default function FastCaptureModal({
                 })}
               </nav>
 
-              <div className="h-px bg-[#E3DAC8] my-2.5" aria-hidden="true" />
+              <div className="h-px bg-[#E3DAC8] my-2" aria-hidden="true" />
 
               <div>
                 <button
@@ -820,7 +950,7 @@ export default function FastCaptureModal({
               </div>
 
               <p className="mt-auto pt-2 text-[11px] text-[#616961] leading-snug">
-                Why did it matter? (Add context after capture)
+                Why it matters? (Add context now or after capture)
               </p>
             </div>
           ) : progressState ? (
@@ -993,7 +1123,7 @@ export default function FastCaptureModal({
                       {capturedWhyNote && (
                         <div className="pt-1.5 mt-1 border-t border-[#EAE2D1]">
                           <p className="text-[11px] text-[#5D655E]">
-                            <span className="font-medium text-[#252C27]">Why it mattered:</span>{' '}
+                            <span className="font-medium text-[#252C27]">Why it matters:</span>{' '}
                             {capturedWhyNote}
                           </p>
                         </div>
@@ -1192,13 +1322,13 @@ export default function FastCaptureModal({
                   </div>
                 )}
 
-                {/* Prominent "Why did this matter?" Note Area */}
+                {/* Prominent "Why it matters?" Note Area */}
                 <div className="space-y-1">
                   <label
                     htmlFor="capture-why-note"
                     className="block text-[13px] font-medium text-[#252C27]"
                   >
-                    Why did this matter?
+                    Why it matters?
                   </label>
                   <textarea
                     id="capture-why-note"
@@ -1217,30 +1347,86 @@ export default function FastCaptureModal({
                   />
                 </div>
 
-                {/* Soft Pill-Shaped Goal Tags */}
-                <div
-                  role="group"
-                  aria-label="Connect to goals"
-                  className="flex flex-wrap items-center gap-2 pt-0.5"
-                >
-                  {NOTE_TAGS.map((tag) => {
-                    const isSelected = selectedTags.includes(tag);
-                    return (
+                {/* Small Idea Icon + Randomized Why-It-Matters Selector */}
+                <div className="space-y-2 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowReasonIdeas((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            setReasonIdeas(pickRandomReasonIdeas(6));
+                          }
+                          return next;
+                        });
+                      }}
+                      aria-expanded={showReasonIdeas}
+                      aria-label="Suggest reasons why it matters"
+                      title="Suggest reasons why it matters"
+                      className={`inline-flex items-center justify-center w-7 h-7 rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer ${
+                        showReasonIdeas
+                          ? 'bg-[#DCEAE3] text-[#1D4E46] border-[#9EC5B9]'
+                          : 'bg-[#F0E9D8] text-[#43532B] border-[#DDD4C2] hover:border-[#BFC9B2] hover:text-[#215B52]'
+                      }`}
+                    >
+                      <Lightbulb className="w-3.5 h-3.5" strokeWidth={1.7} />
+                    </button>
+
+                    {selectedTags.map((tag) => (
                       <button
                         key={tag}
                         type="button"
-                        aria-pressed={isSelected}
+                        aria-pressed={true}
                         onClick={() => toggleTag(tag)}
-                        className={`rounded-full px-3 py-1 text-[12px] font-medium border transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#DCEAE3] text-[#1D4E46] border-[#9EC5B9]'
-                            : 'bg-[#F0E9D8] text-[#4F5751] border-[#DDD4C2] hover:border-[#BFC9B2] hover:text-[#252C27]'
-                        }`}
+                        className="rounded-full px-3 py-1 text-[12px] font-medium border bg-[#DCEAE3] text-[#1D4E46] border-[#9EC5B9] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
                       >
                         {tag}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+
+                  {showReasonIdeas && (
+                    <div
+                      role="group"
+                      aria-label="Random ideas for why it matters"
+                      className="rounded-xl border border-[#E2D9C7] bg-[#F6EFE0]/80 p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <span className="text-[11px] font-medium text-[#5D655E]">
+                          Pick a quick reason
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReasonIdeas(pickRandomReasonIdeas(6))}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#215B52] hover:text-[#194941] cursor-pointer"
+                        >
+                          <Shuffle className="w-3 h-3" />
+                          <span>More</span>
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {reasonIdeas.map((idea) => {
+                          const isSelected = selectedTags.includes(idea);
+                          return (
+                            <button
+                              key={idea}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => toggleTag(idea)}
+                              className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium border transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#DCEAE3] text-[#1D4E46] border-[#9EC5B9]'
+                                  : 'bg-[#FBF9F3] text-[#4F5751] border-[#DDD4C2] hover:border-[#9EC5B9] hover:text-[#252C27]'
+                              }`}
+                            >
+                              {idea}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {errorMsg && (
