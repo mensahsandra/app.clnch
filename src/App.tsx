@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { OnboardingProvider, useOnboarding } from './context/OnboardingContext';
 import NavSidebar from './components/NavSidebar';
 import FastCaptureFAB from './components/FastCaptureFAB';
+import ClnchLogo from './components/ClnchLogo';
 import AMAPage from './pages/AMAPage';
 import FoundPage from './pages/FoundPage';
 import ChatPage from './pages/ChatPage';
@@ -108,6 +109,14 @@ function AppRoutes() {
   const { user, loading } = useAuth();
   const { completed } = useOnboarding();
   const location = useLocation();
+  const [showLaunchSplash, setShowLaunchSplash] = useState(true);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setShowLaunchSplash(false);
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const title = resolveDocumentTitle(location.pathname, Boolean(user));
@@ -123,10 +132,17 @@ function AppRoutes() {
     analytics.trackPageView(location.pathname, title);
   }, [location.pathname, user]);
 
-  if (loading) {
+  if (loading || showLaunchSplash) {
     return (
-      <div className="min-h-screen bg-cream flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-burnt-orange border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-[100dvh] bg-cream flex flex-col items-center justify-center gap-3 px-6">
+        <ClnchLogo
+          variant="middle"
+          alt="CLNCH"
+          className="w-24 h-24 object-contain animate-pulse"
+        />
+        <span className="text-charcoal font-bold text-sm tracking-[0.24em] uppercase">
+          CLNCH
+        </span>
       </div>
     );
   }

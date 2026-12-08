@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import Hls from 'hls.js';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { analytics } from '../services/analytics';
+import ClnchLogo from '../components/ClnchLogo';
 import {
   Rocket,
   CheckCircle2,
@@ -31,7 +32,7 @@ const SOCIAL_HUB = [
 ];
 
 
-// ── Animated Logo (morph: grid → blob) ──────────────────────────────────────
+// ── Animated Logo (airplane middle → top-right takeoff) ─────────────────────
 function AnimatedLogo() {
   const [isHovered, setIsHovered] = useState(false);
   const [isClicked, setIsClicked] = useState(false);
@@ -50,52 +51,25 @@ function AnimatedLogo() {
       onMouseLeave={() => setIsHovered(false)}
       onClick={handleClick}
     >
-      <div className="relative w-6 h-6 md:w-7 md:h-7 flex items-center justify-center">
-        {/* State A: 2×2 square grid */}
+      <div className="relative w-8 h-8 md:w-9 md:h-9 rounded-lg bg-white/95 border border-white/25 shadow-sm flex items-center justify-center overflow-hidden">
         <motion.div
-          className="grid grid-cols-2 gap-0.5 absolute"
-          animate={{ scale: active ? 0 : 1, opacity: active ? 0 : 1, rotate: active ? -45 : 0 }}
-          transition={{ duration: 0.25, ease: 'easeInOut' }}
+          animate={{
+            scale: isClicked ? [1, 1.12, 0.96, 1] : active ? 1.06 : 1,
+            y: active ? -1 : 0,
+            x: active ? 1 : 0,
+          }}
+          transition={{ type: 'spring', stiffness: 320, damping: 18 }}
+          className="w-7 h-7 flex items-center justify-center"
         >
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="w-2.5 h-2.5 md:w-3 md:h-3 bg-[#E06D14] rounded-[1px] transition-all duration-300 group-hover:rounded-full"
-            />
-          ))}
+          <ClnchLogo
+            variant={active ? 'top-right' : 'middle'}
+            alt="CLNCH"
+            className="w-6 h-6 object-contain"
+          />
         </motion.div>
-
-        {/* State B: cute blob */}
-        <AnimatePresence>
-          {active && (
-            <motion.div
-              initial={{ scale: 0, opacity: 0, rotate: 45 }}
-              animate={{
-                scale: isClicked ? [1.15, 0.85, 1.05, 0.95, 1] : 1,
-                opacity: 1,
-                rotate: 0,
-                y: isClicked ? [0, -4, 2, -1, 0] : 0,
-              }}
-              exit={{ scale: 0, opacity: 0, rotate: -45 }}
-              transition={{ type: 'spring', stiffness: 350, damping: 15 }}
-              className="absolute w-7 h-7 md:w-8 md:h-8 flex items-center justify-center overflow-visible"
-            >
-              <svg viewBox="0 0 100 100" className="w-full h-full select-none overflow-visible" style={{ filter: 'drop-shadow(0 2px 8px rgba(224,109,20,0.45))' }}>
-                <path d="M 50,14 C 76,14 86,30 86,58 C 86,81 74,84 50,84 C 26,84 14,81 14,58 C 14,30 24,14 50,14 Z" fill="#E06D14" stroke="#1a0a00" strokeWidth="6" strokeLinejoin="round" />
-                <ellipse cx="34" cy="52" rx="10" ry="14" fill="#1a0a00" />
-                <circle cx="32" cy="46" r="3.5" fill="#fff" />
-                <ellipse cx="66" cy="52" rx="10" ry="14" fill="#1a0a00" />
-                <circle cx="64" cy="46" r="3.5" fill="#fff" />
-                <ellipse cx="20" cy="62" rx="5.5" ry="3.5" fill="#f09060" />
-                <ellipse cx="80" cy="62" rx="5.5" ry="3.5" fill="#f09060" />
-                <path d="M 43,65 Q 50,71 57,65" fill="none" stroke="#1a0a00" strokeWidth="5" strokeLinecap="round" />
-              </svg>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
 
-      <span className="text-lg md:text-xl font-black tracking-tighter text-white group-hover:text-[#E06D14] transition-colors duration-300">
+      <span className="text-lg md:text-xl font-black tracking-tighter text-white group-hover:text-[#0DDCF2] transition-colors duration-300">
         CLNCH.app
       </span>
     </div>
