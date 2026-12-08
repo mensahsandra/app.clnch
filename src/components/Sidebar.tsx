@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   Loader2,
 } from 'lucide-react';
-import ClnchLogo from './ClnchLogo';
 import VoiceProfileCapture from './VoiceProfileCapture';
 
 interface SidebarProps {
@@ -81,8 +80,13 @@ export default function Sidebar({ onClose }: SidebarProps) {
       <header className="sticky top-0 bg-cream/95 backdrop-blur-sm z-10 px-4 py-3 border-b border-card-border">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="relative w-8 h-8 rounded-lg overflow-hidden bg-[#FAF5EA] border border-[#E2D9C7] shadow-xs flex items-center justify-center">
-              <ClnchLogo variant="right" alt="CLNCH" className="w-6 h-6 object-contain" />
+            <div className="relative w-8 h-8 rounded-lg overflow-hidden bg-[#0E242B] border border-[#1B3A44] shadow-md">
+              <img
+                src="/assets/aistudio/clnch-paper-plane-transparent_d0c5ef19.png"
+                alt="CLNCH"
+                referrerPolicy="no-referrer"
+                className="w-[69px] h-[62px] max-w-none absolute left-[-25px] top-[-20.5px] pointer-events-none select-none"
+              />
             </div>
             <span className="text-charcoal font-bold text-lg tracking-wide uppercase">
               CLNCH

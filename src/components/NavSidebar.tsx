@@ -20,7 +20,6 @@ import { useSidebar } from '../context/SidebarContext';
 import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { checkAdminAccess } from '../services/usageService';
-import ClnchLogo from './ClnchLogo';
 
 interface NavGroup {
   groupName?: string;
@@ -210,12 +209,17 @@ export default function NavSidebar() {
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              className="relative w-8 h-8 flex-shrink-0 rounded-lg overflow-hidden bg-[#FAF5EA] shadow-xs border border-[#E2D9C7] flex items-center justify-center cursor-pointer hover:border-[#215B52]/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
+              className="relative w-8 h-8 flex-shrink-0 rounded-lg overflow-hidden bg-[#0E242B] shadow-xs border border-[#1B3A44] cursor-pointer hover:border-[#0DDCF2]/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
               onClick={() => navigate('/')}
               aria-label="CLNCH Home"
               title="CLNCH Home"
             >
-              <ClnchLogo variant="top-right" alt="" className="w-6 h-6 object-contain" />
+              <img
+                src="/assets/aistudio/clnch-paper-plane-transparent_d0c5ef19.png"
+                alt=""
+                referrerPolicy="no-referrer"
+                className="w-[69px] h-[62px] max-w-none absolute left-[-25px] top-[-20.5px] pointer-events-none select-none"
+              />
             </button>
             <button
               type="button"
@@ -241,11 +245,16 @@ export default function NavSidebar() {
           <NavTooltip label="CLNCH Home" show={true}>
             <button
               type="button"
-              className="relative w-8 h-8 flex-shrink-0 rounded-lg overflow-hidden bg-[#FAF5EA] shadow-xs border border-[#E2D9C7] flex items-center justify-center cursor-pointer hover:border-[#215B52]/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
+              className="relative w-8 h-8 flex-shrink-0 rounded-lg overflow-hidden bg-[#0E242B] shadow-xs border border-[#1B3A44] cursor-pointer hover:border-[#0DDCF2]/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
               onClick={() => navigate('/')}
               aria-label="CLNCH Home"
             >
-              <ClnchLogo variant="top-right" alt="" className="w-6 h-6 object-contain" />
+              <img
+                src="/assets/aistudio/clnch-paper-plane-transparent_d0c5ef19.png"
+                alt=""
+                referrerPolicy="no-referrer"
+                className="w-[69px] h-[62px] max-w-none absolute left-[-25px] top-[-20.5px] pointer-events-none select-none"
+              />
             </button>
           </NavTooltip>
           <NavTooltip label="Expand sidebar" show={true}>
