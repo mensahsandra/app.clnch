@@ -10,10 +10,10 @@ import {
 import {
   X,
   ArrowLeft,
-  Link2,
+  Globe,
   Image as ImageIcon,
   FileText,
-  Compass,
+  GraduationCap,
   MessageSquare,
   Lightbulb,
   Clipboard,
@@ -25,7 +25,7 @@ import {
   ArrowUpRight,
   Calendar,
   MapPin,
-  Sparkles,
+  Ticket,
   HelpCircle,
   Shuffle,
 } from 'lucide-react';
@@ -70,16 +70,67 @@ interface CaptureOption {
   id: Exclude<CaptureKind, 'paste'>;
   label: string;
   title: string;
-  icon: typeof Link2;
+  icon: typeof Globe;
+  iconBgClass: string;
+  iconTextClass: string;
+  cardClass: string;
 }
 
 const CAPTURE_OPTIONS: CaptureOption[] = [
-  { id: 'webpage', label: 'A link', title: 'Link', icon: Link2 },
-  { id: 'screenshot', label: 'A screenshot', title: 'Screenshot', icon: ImageIcon },
-  { id: 'document', label: 'A document', title: 'Document', icon: FileText },
-  { id: 'opportunity', label: 'An opportunity', title: 'Opportunity', icon: Compass },
-  { id: 'conversation', label: 'A conversation', title: 'Conversation', icon: MessageSquare },
-  { id: 'idea', label: 'An idea', title: 'Idea', icon: Lightbulb },
+  {
+    id: 'webpage',
+    label: 'A webpage/link',
+    title: 'Webpage / Link',
+    icon: Globe,
+    iconBgClass: 'bg-[#C7E2D9]',
+    iconTextClass: 'text-[#1D5B52]',
+    cardClass: 'bg-[#E3EFEA] border-[#C5DDD5] hover:bg-[#D8EAE3]',
+  },
+  {
+    id: 'screenshot',
+    label: 'A screenshot',
+    title: 'Screenshot',
+    icon: ImageIcon,
+    iconBgClass: 'bg-[#F8E2CE]',
+    iconTextClass: 'text-[#9A5226]',
+    cardClass: 'bg-[#FCF9F2] border-[#E8E0D0] hover:bg-[#F5EFE2]',
+  },
+  {
+    id: 'document',
+    label: 'A document',
+    title: 'Document',
+    icon: FileText,
+    iconBgClass: 'bg-[#E2EAD5]',
+    iconTextClass: 'text-[#3F5C30]',
+    cardClass: 'bg-[#FCF9F2] border-[#E8E0D0] hover:bg-[#F5EFE2]',
+  },
+  {
+    id: 'opportunity',
+    label: 'An opportunity',
+    title: 'Opportunity',
+    icon: GraduationCap,
+    iconBgClass: 'bg-[#FADFC9]',
+    iconTextClass: 'text-[#A24B28]',
+    cardClass: 'bg-[#FCF9F2] border-[#E8E0D0] hover:bg-[#F5EFE2]',
+  },
+  {
+    id: 'conversation',
+    label: 'A conversation',
+    title: 'Conversation',
+    icon: MessageSquare,
+    iconBgClass: 'bg-[#DCEAF0]',
+    iconTextClass: 'text-[#285366]',
+    cardClass: 'bg-[#FCF9F2] border-[#E8E0D0] hover:bg-[#F5EFE2]',
+  },
+  {
+    id: 'idea',
+    label: 'An idea',
+    title: 'Idea',
+    icon: Lightbulb,
+    iconBgClass: 'bg-[#FCEAC2]',
+    iconTextClass: 'text-[#8E5B13]',
+    cardClass: 'bg-[#FCF9F2] border-[#E8E0D0] hover:bg-[#F5EFE2]',
+  },
 ];
 
 const WHY_IT_MATTERS_POOL = [
@@ -227,6 +278,16 @@ function extractUrlCandidate(raw: string): string | null {
   }
 
   return null;
+}
+
+function formatCaptureCategoryLabel(rawCategory?: string): string {
+  const cleaned = (rawCategory || '').trim();
+  if (!cleaned) return 'OPPORTUNITY';
+  const normalized = cleaned.toLowerCase();
+  if (normalized === 'events' || normalized === 'event') {
+    return 'OPPORTUNITY';
+  }
+  return cleaned.toUpperCase();
 }
 
 function getKindMeta(kind: CaptureKind): {
@@ -742,7 +803,7 @@ export default function FastCaptureModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="capture-pad-title"
-        className="fixed bottom-24 right-4 sm:right-6 z-[150] w-[calc(100vw-2rem)] sm:w-[376px] h-[516px] max-h-[calc(100dvh-7.5rem)] animate-note-unfold"
+        className="fixed bottom-24 right-4 sm:right-6 z-[150] w-[calc(100vw-2rem)] sm:w-[376px] h-[548px] max-h-[calc(100dvh-7rem)] animate-note-unfold"
         style={{
           filter:
             'drop-shadow(0 16px 34px rgba(32, 26, 18, 0.14)) drop-shadow(0 3px 10px rgba(32, 26, 18, 0.06))',
@@ -903,7 +964,7 @@ export default function FastCaptureModal({
 
               <nav
                 aria-label="What are you capturing?"
-                className="mt-3.5 flex flex-col gap-0.5"
+                className="mt-3.5 flex flex-col gap-2"
               >
                 {CAPTURE_OPTIONS.map((option) => {
                   const Icon = option.icon;
@@ -912,34 +973,36 @@ export default function FastCaptureModal({
                       key={option.id}
                       type="button"
                       onClick={() => handleChooseOption(option.id)}
-                      className="group w-full flex items-center gap-3 px-2.5 py-2 -mx-2.5 rounded-xl text-left text-[14px] font-medium text-[#252C27] hover:bg-[#EFE8D7]/85 active:bg-[#E9E0CB] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                      className={`group w-full flex items-center gap-3 px-2.5 py-2 rounded-[12px] border text-left text-[14.5px] font-semibold text-[#252C27] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer ${option.cardClass}`}
                     >
-                      <Icon
-                        className="w-[17px] h-[17px] text-[#215B52] group-hover:text-[#194941] flex-shrink-0 transition-colors"
-                        strokeWidth={1.5}
+                      <span
+                        className={`w-8 h-8 rounded-[9px] flex items-center justify-center flex-shrink-0 ${option.iconBgClass} ${option.iconTextClass}`}
                         aria-hidden="true"
-                      />
+                      >
+                        <Icon className="w-[17px] h-[17px]" strokeWidth={1.7} />
+                      </span>
                       <span className="flex-1 truncate">{option.label}</span>
                     </button>
                   );
                 })}
               </nav>
 
-              <div className="h-px bg-[#E3DAC8] my-2" aria-hidden="true" />
+              <div className="h-px bg-[#E3DAC8] my-3" aria-hidden="true" />
 
               <div>
                 <button
                   type="button"
                   onClick={handlePasteAnythingClick}
-                  className="w-full flex items-start gap-3 px-2.5 py-2 -mx-2.5 rounded-xl text-left hover:bg-[#EFE8D7]/85 active:bg-[#E9E0CB] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                  className="w-full flex items-center gap-3 px-2 py-1.5 -mx-2 rounded-[12px] text-left hover:bg-[#EFE8D7]/80 active:bg-[#E9E0CB] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
                 >
-                  <Clipboard
-                    className="w-[17px] h-[17px] text-[#43532B] flex-shrink-0 mt-0.5"
-                    strokeWidth={1.5}
+                  <span
+                    className="w-9 h-9 rounded-[10px] bg-[#E2EAD7] text-[#3F5B31] flex items-center justify-center flex-shrink-0"
                     aria-hidden="true"
-                  />
+                  >
+                    <Clipboard className="w-[18px] h-[18px]" strokeWidth={1.7} />
+                  </span>
                   <div className="min-w-0">
-                    <div className="text-[13.5px] font-medium text-[#252C27] leading-snug">
+                    <div className="text-[14px] font-semibold text-[#252C27] leading-snug">
                       Paste anything
                     </div>
                     <div className="text-[11.5px] text-[#5D655E] leading-snug mt-0.5">
@@ -1048,8 +1111,8 @@ export default function FastCaptureModal({
                         <>
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-[#215B52]">
-                              <Sparkles className="w-3 h-3" aria-hidden="true" />
-                              {progressState.extraction.category || 'Analysis'}
+                              <Ticket className="w-3 h-3" aria-hidden="true" />
+                              {formatCaptureCategoryLabel(progressState.extraction.category)}
                             </span>
                             {progressState.extraction.organization && (
                               <span className="text-[11px] text-[#5D655E] truncate max-w-[170px]">

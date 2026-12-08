@@ -209,24 +209,25 @@ export default function NavSidebar() {
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              className="relative w-8 h-8 flex-shrink-0 rounded-lg overflow-hidden bg-[#0E242B] shadow-xs border border-[#1B3A44] cursor-pointer hover:border-[#0DDCF2]/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
+              className="relative w-8 h-8 flex-shrink-0 rounded-lg flex items-center justify-center cursor-pointer hover:bg-cream-fill transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
               onClick={() => navigate('/')}
-              aria-label="CLNCH Home"
-              title="CLNCH Home"
+              aria-label="Clnch Home"
+              title="Clnch Home"
             >
               <img
-                src="/assets/aistudio/clnch-paper-plane-transparent_d0c5ef19.png"
+                src="/assets/aistudio/clnch-nav-plane.png"
                 alt=""
                 referrerPolicy="no-referrer"
-                className="w-[69px] h-[62px] max-w-none absolute left-[-25px] top-[-20.5px] pointer-events-none select-none"
+                className="w-7 h-7 object-contain pointer-events-none select-none"
               />
             </button>
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="font-bold text-charcoal text-[14px] tracking-[0.16em] uppercase whitespace-nowrap overflow-hidden cursor-pointer hover:text-burnt-orange transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange rounded"
+              aria-label="Clnch Home"
+              className="inline-flex items-center font-editorial italic font-semibold text-[21px] leading-none tracking-[-0.015em] text-charcoal whitespace-nowrap cursor-pointer hover:text-burnt-orange transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange rounded"
             >
-              CLNCH
+              Clnch
             </button>
           </div>
           <button
@@ -242,18 +243,18 @@ export default function NavSidebar() {
         </div>
       ) : (
         <div className="flex flex-col items-center gap-2 py-2.5 px-1.5 flex-shrink-0 min-h-[76px]">
-          <NavTooltip label="CLNCH Home" show={true}>
+          <NavTooltip label="Clnch Home" show={true}>
             <button
               type="button"
-              className="relative w-8 h-8 flex-shrink-0 rounded-lg overflow-hidden bg-[#0E242B] shadow-xs border border-[#1B3A44] cursor-pointer hover:border-[#0DDCF2]/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
+              className="relative w-8 h-8 flex-shrink-0 rounded-lg flex items-center justify-center cursor-pointer hover:bg-cream-fill transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
               onClick={() => navigate('/')}
-              aria-label="CLNCH Home"
+              aria-label="Clnch Home"
             >
               <img
-                src="/assets/aistudio/clnch-paper-plane-transparent_d0c5ef19.png"
+                src="/assets/aistudio/clnch-nav-plane.png"
                 alt=""
                 referrerPolicy="no-referrer"
-                className="w-[69px] h-[62px] max-w-none absolute left-[-25px] top-[-20.5px] pointer-events-none select-none"
+                className="w-7 h-7 object-contain pointer-events-none select-none"
               />
             </button>
           </NavTooltip>
