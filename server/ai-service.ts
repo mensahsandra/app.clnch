@@ -9,6 +9,7 @@ import {
   type VoiceProfileContext,
   type ConversationMessage,
   type AssessmentResult,
+  type ThreadContext,
 } from './context-builder.ts';
 import {
   posthogTelemetry,
@@ -533,7 +534,8 @@ export async function chatWithOpportunityCoach(
   voiceProfile?: VoiceProfileContext,
   assessment?: AssessmentResult,
   attachments?: Array<{ name?: string; type?: string; dataUrl?: string }>,
-  tracking?: AiTrackingContext
+  tracking?: AiTrackingContext,
+  threadContext?: ThreadContext
 ): Promise<{ reply: string; source: string }> {
   const systemPrompt = buildAssistantSystemPrompt({
     opportunity,
@@ -541,6 +543,7 @@ export async function chatWithOpportunityCoach(
     voiceProfile,
     pageContent,
     assessment,
+    threadContext,
   });
 
   const historyFormatted = conversationHistory

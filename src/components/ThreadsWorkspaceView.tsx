@@ -21,9 +21,13 @@ import {
   Archive,
   Pencil,
   Sparkles,
+  Send,
+  Loader2,
+  Link2,
+  X,
 } from 'lucide-react';
 import CaptureTimelineCard, { type TimelineCaptureItem } from './CaptureTimelineCard';
-import type { ApplicationSession, InquiryStage, Opportunity } from '../types';
+import type { ApplicationSession } from '../types';
 import {
   getThreadWorkspaceState,
   mapStepToInquiryStage,
@@ -34,42 +38,40 @@ import {
   type ThreadWorkStatus,
   type ThreadWorkspaceState,
 } from '../services/threadWorkspaceService';
+import {
+  buildGroundedThreadRetrievalBundle,
+  type CanonicalCapture,
+  type CanonicalThread,
+  type ThreadPurposeType,
+} from '../services/unifiedContextService';
+import { chatWithAssistant } from '../services/intelligenceService';
 import { updateSessionStage, updateSessionTitle } from '../services/sessionService';
-
-export interface ThreadWorkspaceItem {
-  id: string;
-  title: string;
-  description: string;
-  org?: string;
-  category?: string;
-  sourceUrl?: string;
-  domain?: string;
-  sessionId?: string;
-  opportunityId?: string;
-  stage?: InquiryStage;
-  opportunityStatus?: string;
-  requirements?: string[];
-  updatedAtMs: number;
-  to: string;
-  linkedCaptures: TimelineCaptureItem[];
-  monogram?: string;
-  badgeStyle: 'maroon' | 'layers' | 'grad' | 'leaf' | 'briefcase' | 'compass';
-}
 
 type ThreadDetailSubTab = 'journey' | 'captures' | 'notes' | 'decisions' | 'next_steps';
 
 interface ThreadsWorkspaceViewProps {
   userId?: string | null;
-  threads: ThreadWorkspaceItem[];
+  threads: CanonicalThread[];
+  allCaptures: CanonicalCapture[];
+  timelineItemsById: Map<string, TimelineCaptureItem>;
+  sessions: ApplicationSession[];
+  initialSelectedThreadId?: string | null;
   loading: boolean;
   searchQuery: string;
   bookmarkedIds: Set<string>;
-  onOpenCapture: (item: TimelineCaptureItem) => void;
+  onOpenCaptureDetail: (captureId: string) => void;
+  onAttachCaptureToThread: (captureId: string, threadId: string) => void;
+  onDetachCaptureFromThread: (captureId: string, threadId: string) => void;
+  onCreateThread: (params: {
+    title: string;
+    purpose: string;
+    threadType: ThreadPurposeType;
+  }) => CanonicalThread | void;
   onToggleBookmark: (id: string) => void;
   onArchiveCapture: (item: TimelineCaptureItem) => void;
   onOpenChat: (path: string) => void;
-  onArchiveThread: (thread: ThreadWorkspaceItem) => void;
-  onThreadRenamed?: (thread: ThreadWorkspaceItem, newTitle: string) => void;
+  onDeleteThread: (thread: CanonicalThread) => void;
+  onThreadRenamed?: (thread: CanonicalThread, newTitle: string) => void;
   onSwitchToCaptures: () => void;
 }
 
@@ -117,11 +119,140 @@ const STATUS_OPTIONS: Array<{
   },
 ];
 
+const PURPOSE_LABELS: Record<ThreadPurposeType, string> = {
+  application: 'Application',
+  research: 'Research',
+  product: 'Product',
+  exploratory: 'Exploratory',
+};
+
+function getAdaptiveStepsForThread(thread: CanonicalThread): Array<{
+  num: number;
+  code: string;
+  title: string;
+  desc: string;
+}> {
+  if (thread.threadType === 'research') {
+    return [
+      {
+        num: 1,
+        code: '01',
+        title: 'Frame Core Questions',
+        desc: `Clarify what you want to investigate around ${thread.title}.`,
+      },
+      {
+        num: 2,
+        code: '02',
+        title: 'Gather Sources & Evidence',
+        desc: 'Collect papers, links, notes, and observations into this thread.',
+      },
+      {
+        num: 3,
+        code: '03',
+        title: 'Synthesize Themes & Findings',
+        desc: 'Connect patterns across your captures and log key takeaways.',
+      },
+      {
+        num: 4,
+        code: '04',
+        title: 'Open Questions & Next Inquiry',
+        desc: 'Track unresolved questions and decide where to dig deeper.',
+      },
+    ];
+  }
+
+  if (thread.threadType === 'product') {
+    return [
+      {
+        num: 1,
+        code: '01',
+        title: 'Scope & Architecture',
+        desc: `Define the problem, constraints, and direction for ${thread.title}.`,
+      },
+      {
+        num: 2,
+        code: '02',
+        title: 'Build & Prototype',
+        desc: 'Assemble references, specs, and working iterations.',
+      },
+      {
+        num: 3,
+        code: '03',
+        title: 'Validate & Refine',
+        desc: 'Test assumptions against captures, notes, and recorded decisions.',
+      },
+      {
+        num: 4,
+        code: '04',
+        title: 'Ship & Iterate',
+        desc: 'Track rollout, feedback, and next engineering steps.',
+      },
+    ];
+  }
+
+  if (thread.threadType === 'exploratory') {
+    return [
+      {
+        num: 1,
+        code: '01',
+        title: 'Initial Sparks & Signals',
+        desc: `Hold early ideas, links, and curiosities around ${thread.title}.`,
+      },
+      {
+        num: 2,
+        code: '02',
+        title: 'Collect Relevant Context',
+        desc: 'Bring related captures and notes together without forcing structure.',
+      },
+      {
+        num: 3,
+        code: '03',
+        title: 'Emerging Patterns & Decisions',
+        desc: 'Clarify what resonates, what fits, and what to pursue.',
+      },
+      {
+        num: 4,
+        code: '04',
+        title: 'Next Experiments',
+        desc: 'Choose concrete conversations or follow-ups to move forward.',
+      },
+    ];
+  }
+
+  // Default: 'application'
+  return [
+    {
+      num: 1,
+      code: '01',
+      title: 'Discover & Understand',
+      desc: `Learn about ${thread.org || thread.title}, focus areas and eligibility.`,
+    },
+    {
+      num: 2,
+      code: '02',
+      title: 'Gather & Prepare',
+      desc: 'Collect requirements, examples and prepare application materials.',
+    },
+    {
+      num: 3,
+      code: '03',
+      title: 'Apply',
+      desc: 'Complete and submit the application.',
+    },
+    {
+      num: 4,
+      code: '04',
+      title: 'Follow Up',
+      desc: 'Track status and respond if further information is needed.',
+    },
+  ];
+}
+
 function ThreadIconBadge({
   thread,
   size = 'sm',
 }: {
-  thread: ThreadWorkspaceItem;
+  thread: CanonicalThread;
   size?: 'sm' | 'lg';
 }) {
   const dim = size === 'lg' ? 'w-11 h-11 rounded-xl text-[13px]' : 'w-9 h-9 rounded-xl text-[11px]';
@@ -187,7 +318,8 @@ function ThreadIconBadge({
 }
 
 interface JourneyCurveCanvasProps {
-  thread: ThreadWorkspaceItem;
+  thread: CanonicalThread;
+  linkedCaptures: CanonicalCapture[];
   workspaceState: ThreadWorkspaceState;
   onToggleStep: (stepNumber: number) => void;
   onOpenChat: () => void;
@@ -195,6 +327,7 @@ interface JourneyCurveCanvasProps {
 
 function JourneyCurveCanvas({
   thread,
+  linkedCaptures,
   workspaceState,
   onToggleStep,
   onOpenChat,
@@ -204,13 +337,6 @@ function JourneyCurveCanvas({
   const [svgSize, setSvgSize] = useState({ width: 700, height: 440 });
   const [points, setPoints] = useState<Array<{ x: number; y: number }>>([]);
   const [isDesktop, setIsDesktop] = useState(true);
-
-  const isApplicationLike = Boolean(
-    thread.opportunityId ||
-      /grant|fellowship|scholarship|application|accelerator|award|apply/i.test(
-        `${thread.title} ${thread.category || ''}`
-      )
-  );
 
   const shortBadgeText = useMemo(() => {
     if (thread.monogram) return thread.monogram;
@@ -222,44 +348,9 @@ function JourneyCurveCanvas({
       .join('');
   }, [thread.monogram, thread.title]);
 
-  const docCapture = thread.linkedCaptures.find((c) => c.captureType === 'document');
-  const noteCapture = thread.linkedCaptures.find((c) => c.captureType === 'note');
-
-  const steps = useMemo(
-    () => [
-      {
-        num: 1,
-        code: '01',
-        title: 'Discover & Understand',
-        desc: isApplicationLike
-          ? `Learn about ${thread.org || thread.title}, focus areas and eligibility.`
-          : 'Explore context, scope, and core questions around this thread.',
-      },
-      {
-        num: 2,
-        code: '02',
-        title: 'Gather & Prepare',
-        desc: isApplicationLike
-          ? 'Collect requirements, examples and prepare application materials.'
-          : 'Bring together key links, documents, and supporting notes.',
-      },
-      {
-        num: 3,
-        code: '03',
-        title: isApplicationLike ? 'Apply' : 'Synthesize & Act',
-        desc: isApplicationLike
-          ? 'Complete and submit the application.'
-          : 'Turn captured research into a clear decision or deliverable.',
-      },
-      {
-        num: 4,
-        code: '04',
-        title: 'Follow Up',
-        desc: 'Track status and respond if further information is needed.',
-      },
-    ],
-    [isApplicationLike, thread.org, thread.title]
-  );
+  const docCapture = linkedCaptures.find((c) => c.captureType === 'document');
+  const noteCapture = linkedCaptures.find((c) => c.captureType === 'note');
+  const steps = useMemo(() => getAdaptiveStepsForThread(thread), [thread]);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -305,7 +396,6 @@ function JourneyCurveCanvas({
     };
   }, [thread.id, steps]);
 
-  // Build sweeping organic S-curve path matching the reference screenshot
   const curvePaths = useMemo(() => {
     if (points.length < 4) return null;
     const [p1, p2, p3, p4] = points;
@@ -344,8 +434,7 @@ function JourneyCurveCanvas({
   const completedSet = new Set(workspaceState.completedSteps);
 
   return (
-    <div ref={containerRef} className="relative pt-3 pb-6 min-h-[420px] select-none">
-      {/* Continuous Dashed S-Curve SVG Layer */}
+    <div ref={containerRef} className="relative pt-3 pb-5 min-h-[400px] select-none">
       {curvePaths && (
         <svg
           aria-hidden="true"
@@ -417,7 +506,6 @@ function JourneyCurveCanvas({
           const isCompleted = completedSet.has(step.num);
           const isActive = !isCompleted && workspaceState.activeStep === step.num;
 
-          // Match exact staggered desktop alignment from reference image
           const alignmentClass =
             idx === 0
               ? 'md:ml-[13%] md:max-w-[540px]'
@@ -429,7 +517,6 @@ function JourneyCurveCanvas({
 
           return (
             <div key={step.code} className={`relative flex items-center gap-4 ${alignmentClass}`}>
-              {/* Left side decorative anchor on Step 02 (tilted PDF/Note tiles) and Step 04 (Bell tile) */}
               {idx === 1 && (
                 <div
                   aria-hidden="true"
@@ -460,7 +547,6 @@ function JourneyCurveCanvas({
                 </div>
               )}
 
-              {/* Step Pill/Card Surface */}
               <div
                 className={`group flex-1 rounded-2xl border px-4 py-3.5 transition-all bg-[#FFFCF7]/95 backdrop-blur-xs ${
                   isActive
@@ -501,7 +587,7 @@ function JourneyCurveCanvas({
                         </span>
                         {step.title}
                       </h4>
-                      {isActive && (
+                      {isActive && thread.sessionId && (
                         <button
                           type="button"
                           onClick={onOpenChat}
@@ -519,7 +605,6 @@ function JourneyCurveCanvas({
                 </div>
               </div>
 
-              {/* Right side decorative anchor on Step 01 (Monogram + Card) and Step 03 (Laptop Check) */}
               {idx === 0 && (
                 <div
                   aria-hidden="true"
@@ -557,141 +642,30 @@ function JourneyCurveCanvas({
   );
 }
 
-export function deriveThreadsFromRecords(
-  sessions: ApplicationSession[],
-  opportunities: Opportunity[],
-  allCaptures: TimelineCaptureItem[],
-  archivedIds: Set<string>
-): ThreadWorkspaceItem[] {
-  const oppById = new Map<string, Opportunity>(opportunities.map((o) => [o.id, o]));
-  const consumedOppIds = new Set<string>();
-  const results: ThreadWorkspaceItem[] = [];
-
-  const pickBadgeStyle = (
-    text: string,
-    category?: string
-  ): { style: ThreadWorkspaceItem['badgeStyle']; monogram?: string } => {
-    const combined = `${text} ${category || ''}`.toLowerCase();
-    if (/16vc|founder|vc|grant|seed|fellowship|yc/i.test(combined)) {
-      const words = text.replace(/[^a-zA-Z0-9\s]/g, ' ').trim().split(/\s+/);
-      const first = words[0] || '';
-      const monogram =
-        first.length <= 5 && first.length >= 2
-          ? first.toUpperCase()
-          : words
-              .slice(0, 2)
-              .map((w) => w[0]?.toUpperCase() || '')
-              .join('') || 'TH';
-      return { style: 'maroon', monogram };
-    }
-    if (/stanford|university|college|school|academic|scholarship|admissions/i.test(combined)) {
-      return { style: 'grad' };
-    }
-    if (/energy|climate|green|research|sustainab|bio|infra/i.test(combined)) {
-      return { style: 'leaf' };
-    }
-    if (/job|career|internship|role|hiring|work/i.test(combined)) {
-      return { style: 'briefcase' };
-    }
-    if (/grid|product|system|stack|app|project|lab/i.test(combined)) {
-      return { style: 'layers' };
-    }
-    return { style: 'compass' };
-  };
-
-  for (const sess of sessions) {
-    if (sess.status === 'archived') continue;
-    if (archivedIds.has(`sess-${sess.id}`)) continue;
-
-    const linkedOpp = sess.opportunity_id ? oppById.get(sess.opportunity_id) : undefined;
-    if (linkedOpp) consumedOppIds.add(linkedOpp.id);
-
-    const title = linkedOpp?.title || sess.opportunity_title || 'Untitled Thread';
-    const description =
-      linkedOpp?.description ||
-      sess.inquiry_query ||
-      sess.last_message_preview ||
-      (sess.opportunity_org ? `Working thread with ${sess.opportunity_org}.` : 'Active pursuit and context.');
-    const linkedCaptures = allCaptures.filter(
-      (c) =>
-        c.rawEntityId === sess.id ||
-        (linkedOpp && c.rawEntityId === linkedOpp.id) ||
-        (c.threadLabel && c.threadLabel.toLowerCase() === title.toLowerCase())
-    );
-    const badge = pickBadgeStyle(`${title} ${sess.opportunity_org || ''}`, linkedOpp?.category);
-    const ts = Date.parse(sess.last_active_at || sess.created_at || '') || Date.now();
-
-    results.push({
-      id: `sess-${sess.id}`,
-      title,
-      description,
-      org: linkedOpp?.org || sess.opportunity_org,
-      category: linkedOpp?.category,
-      sourceUrl: sess.opportunity_link || linkedOpp?.link,
-      sessionId: sess.id,
-      opportunityId: linkedOpp?.id,
-      stage: sess.current_stage,
-      opportunityStatus: linkedOpp?.status,
-      requirements: linkedOpp?.requirements,
-      updatedAtMs: ts,
-      to: `/chat/${sess.id}`,
-      linkedCaptures,
-      monogram: badge.monogram,
-      badgeStyle: badge.style,
-    });
-  }
-
-  for (const opp of opportunities) {
-    if (opp.archived || opp.status === 'archived') continue;
-    if (consumedOppIds.has(opp.id)) continue;
-    if (archivedIds.has(`opp-${opp.id}`)) continue;
-
-    const badge = pickBadgeStyle(`${opp.title} ${opp.org || ''}`, opp.category);
-    const linkedCaptures = allCaptures.filter(
-      (c) =>
-        c.rawEntityId === opp.id ||
-        (c.threadLabel && c.threadLabel.toLowerCase() === opp.title.toLowerCase())
-    );
-    const ts = Date.parse(opp.createdAt || '') || Date.now();
-
-    results.push({
-      id: `opp-${opp.id}`,
-      title: opp.title,
-      description:
-        opp.description ||
-        (opp.org ? `Research, prepare and act on ${opp.org}.` : 'Saved pursuit and context.'),
-      org: opp.org,
-      category: opp.category,
-      sourceUrl: opp.link || opp.application_url,
-      opportunityId: opp.id,
-      opportunityStatus: opp.status,
-      requirements: opp.requirements,
-      updatedAtMs: ts,
-      to: `/found?q=${encodeURIComponent(opp.title)}`,
-      linkedCaptures,
-      monogram: badge.monogram,
-      badgeStyle: badge.style,
-    });
-  }
-
-  return results.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-}
-
 export default function ThreadsWorkspaceView({
   userId,
   threads,
+  allCaptures,
+  timelineItemsById,
+  sessions,
+  initialSelectedThreadId,
   loading,
   searchQuery,
   bookmarkedIds,
-  onOpenCapture,
+  onOpenCaptureDetail,
+  onAttachCaptureToThread,
+  onDetachCaptureFromThread,
+  onCreateThread,
   onToggleBookmark,
   onArchiveCapture,
   onOpenChat,
-  onArchiveThread,
+  onDeleteThread,
   onThreadRenamed,
   onSwitchToCaptures,
 }: ThreadsWorkspaceViewProps) {
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(
+    initialSelectedThreadId || null
+  );
   const [subTab, setSubTab] = useState<ThreadDetailSubTab>('journey');
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
@@ -699,17 +673,40 @@ export default function ThreadsWorkspaceView({
   const [draftTitle, setDraftTitle] = useState('');
   const [draftDescription, setDraftDescription] = useState('');
 
-  // Form states for Notes, Decisions, Next Steps
+  // Standalone Thread creation state
+  const [showCreateThread, setShowCreateThread] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newPurpose, setNewPurpose] = useState('');
+  const [newType, setNewType] = useState<ThreadPurposeType>('exploratory');
+
+  // Attach capture inside Thread
+  const [showAttachCapture, setShowAttachCapture] = useState(false);
+
+  // Forms for Notes, Decisions, Next Steps
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [decisionTitle, setDecisionTitle] = useState('');
   const [decisionRationale, setDecisionRationale] = useState('');
   const [nextStepLabel, setNextStepLabel] = useState('');
 
+  // Cross-record grounded Thread Q&A
+  const [askQuestion, setAskQuestion] = useState('');
+  const [askLoading, setAskLoading] = useState(false);
+  const [askAnswer, setAskAnswer] = useState<{
+    text: string;
+    sources: Array<{ label: string; kind: string; captureId?: string }>;
+  } | null>(null);
+
   const [workspaceMap, setWorkspaceMap] = useState<Record<string, ThreadWorkspaceState>>({});
 
   const statusMenuRef = useRef<HTMLDivElement>(null);
   const overflowRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (initialSelectedThreadId && threads.some((t) => t.id === initialSelectedThreadId)) {
+      setSelectedThreadId(initialSelectedThreadId);
+    }
+  }, [initialSelectedThreadId, threads]);
 
   useEffect(() => {
     if (threads.length === 0) {
@@ -726,7 +723,6 @@ export default function ThreadsWorkspaceView({
     [threads, selectedThreadId]
   );
 
-  // Hydrate selected thread state cleanly
   const currentState = useMemo(() => {
     if (!selectedThread) return null;
     return (
@@ -740,10 +736,22 @@ export default function ThreadsWorkspaceView({
     );
   }, [selectedThread, workspaceMap, userId]);
 
+  const retrievalBundle = useMemo(() => {
+    if (!selectedThread) return null;
+    return buildGroundedThreadRetrievalBundle({
+      userId,
+      thread: selectedThread,
+      allCaptures,
+      sessions,
+    });
+  }, [userId, selectedThread, allCaptures, sessions]);
+
   useEffect(() => {
     setStatusMenuOpen(false);
     setOverflowOpen(false);
     setEditingMeta(false);
+    setShowAttachCapture(false);
+    setAskAnswer(null);
   }, [selectedThread?.id]);
 
   useEffect(() => {
@@ -897,9 +905,124 @@ export default function ThreadsWorkspaceView({
     setEditingMeta(false);
   };
 
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    const created = onCreateThread({
+      title: newTitle.trim(),
+      purpose: newPurpose.trim(),
+      threadType: newType,
+    });
+    if (created && 'id' in created) {
+      setSelectedThreadId(created.id);
+    }
+    setNewTitle('');
+    setNewPurpose('');
+    setNewType('exploratory');
+    setShowCreateThread(false);
+  };
+
+  const handleAskAcrossThread = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!askQuestion.trim() || !selectedThread || !retrievalBundle) return;
+    setAskLoading(true);
+
+    const sources: Array<{ label: string; kind: string; captureId?: string }> = [];
+    for (const c of retrievalBundle.captures) {
+      sources.push({ label: c.title, kind: c.captureType, captureId: c.id });
+    }
+    for (const n of retrievalBundle.notes) {
+      sources.push({ label: n.title, kind: 'note' });
+    }
+    for (const d of retrievalBundle.decisions) {
+      sources.push({ label: d.title, kind: 'decision' });
+    }
+
+    try {
+      const response = await chatWithAssistant(
+        askQuestion.trim(),
+        {
+          title: selectedThread.title,
+          org: selectedThread.org || 'Thread Workspace',
+          category: selectedThread.category || selectedThread.threadType,
+          description: selectedThread.purpose,
+          link: selectedThread.sourceUrl,
+          requirements: selectedThread.requirements,
+        },
+        [],
+        undefined,
+        undefined,
+        {
+          id: selectedThread.id,
+          title: selectedThread.title,
+          purpose: selectedThread.purpose,
+          threadType: selectedThread.threadType,
+          status: currentState?.status,
+          captures: retrievalBundle.captures.map((c) => ({
+            id: c.id,
+            title: c.title,
+            captureType: c.captureType,
+            sourceLabel: c.sourceLabel,
+            sourceUrl: c.sourceUrl,
+            userReason: c.userReason,
+            aiInterpretation: c.aiInterpretation,
+            rawContent: c.rawContent || c.description,
+          })),
+          notes: retrievalBundle.notes.map((n) => ({ title: n.title, body: n.body })),
+          decisions: retrievalBundle.decisions.map((d) => ({
+            title: d.title,
+            rationale: d.rationale,
+            outcome: d.outcome,
+          })),
+          nextSteps: retrievalBundle.nextSteps.map((s) => ({
+            label: s.label,
+            completed: s.completed,
+          })),
+          conversations: retrievalBundle.conversations.map((c) => ({
+            title: c.title,
+            preview: c.preview,
+          })),
+        }
+      );
+
+      setAskAnswer({
+        text: response.reply,
+        sources,
+      });
+    } catch {
+      const hasRecords =
+        retrievalBundle.captures.length > 0 ||
+        retrievalBundle.notes.length > 0 ||
+        retrievalBundle.decisions.length > 0;
+      setAskAnswer({
+        text: hasRecords
+          ? `Retrieved ${retrievalBundle.captures.length} capture(s), ${retrievalBundle.notes.length} note(s), and ${retrievalBundle.decisions.length} decision(s) connected to "${selectedThread.title}". Live AI synthesis could not run right now, so inspect the cited sources below directly.`
+          : `There are no connected captures, notes, or decisions in "${selectedThread.title}" yet to answer that question. Connect captures or add notes first.`,
+        sources,
+      });
+    } finally {
+      setAskLoading(false);
+    }
+  };
+
   const activeStatusConfig =
     STATUS_OPTIONS.find((s) => s.id === (currentState?.status || 'in_progress')) ||
     STATUS_OPTIONS[1];
+
+  const unattachedCaptures = useMemo(() => {
+    if (!selectedThread) return [];
+    const attached = new Set(selectedThread.connectedCaptureIds);
+    return allCaptures.filter((c) => !attached.has(c.id));
+  }, [allCaptures, selectedThread]);
+
+  const journeyTabLabel =
+    selectedThread?.threadType === 'research'
+      ? 'Inquiry Path'
+      : selectedThread?.threadType === 'product'
+        ? 'Milestones'
+        : selectedThread?.threadType === 'exploratory'
+          ? 'Direction'
+          : 'Journey';
 
   return (
     <div className="space-y-4">
@@ -943,6 +1066,68 @@ export default function ThreadsWorkspaceView({
         </svg>
       </div>
 
+      {/* Inline New Thread Modal Drawer when toggled from sidebar */}
+      {showCreateThread && (
+        <form
+          onSubmit={handleCreateSubmit}
+          className="rounded-2xl bg-[#FFFCF7] border border-[#E5D7C3] p-4 shadow-sm space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-[14px] font-bold text-[#2E1412]">Start a new Thread</h3>
+            <button
+              type="button"
+              onClick={() => setShowCreateThread(false)}
+              className="p-1 rounded-full text-[#7D6660] hover:bg-[#F3ECE0] cursor-pointer"
+              aria-label="Cancel new thread"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input
+              type="text"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="Thread title (e.g. Energy Infrastructure Research)"
+              className="rounded-xl border border-[#DECBB6] bg-[#FBF6EE] px-3 py-2 text-[13px] text-[#2E1412] focus:outline-none focus:border-[#EB6E2D]"
+            />
+            <input
+              type="text"
+              value={newPurpose}
+              onChange={(e) => setNewPurpose(e.target.value)}
+              placeholder="What is the purpose or guiding question?"
+              className="rounded-xl border border-[#DECBB6] bg-[#FBF6EE] px-3 py-2 text-[13px] text-[#2E1412] focus:outline-none focus:border-[#EB6E2D]"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11.5px] font-medium text-[#7D6660] mr-1">Focus:</span>
+              {(['application', 'research', 'product', 'exploratory'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setNewType(t)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                    newType === t
+                      ? 'bg-[#FCE7D6] text-[#C65214]'
+                      : 'bg-[#F7F1E7] text-[#5C4641] hover:bg-[#EFE5D5]'
+                  }`}
+                >
+                  {PURPOSE_LABELS[t]}
+                </button>
+              ))}
+            </div>
+            <button
+              type="submit"
+              disabled={!newTitle.trim()}
+              className="px-4 py-1.5 rounded-full bg-[#EB6E2D] text-white text-xs font-semibold disabled:opacity-45 hover:bg-[#D55E20] cursor-pointer"
+            >
+              Create thread
+            </button>
+          </div>
+        </form>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-6 pt-2">
           <div className="space-y-2.5">
@@ -964,9 +1149,16 @@ export default function ThreadsWorkspaceView({
           <p className="text-[13px] text-[#6B5650] mt-1 max-w-md mx-auto">
             {searchQuery.trim()
               ? 'Try another keyword or clear your search filter.'
-              : 'Every saved opportunity or conversation creates a thread you can track from discovery to follow-up.'}
+              : 'Create a thread for a project, application, or research question — and connect captures whenever helpful.'}
           </p>
-          <div className="mt-4 flex items-center justify-center gap-2.5">
+          <div className="mt-4 flex items-center justify-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowCreateThread(true)}
+              className="px-4 py-2 rounded-full bg-[#EB6E2D] text-white text-xs font-semibold hover:bg-[#D55E20] transition-colors cursor-pointer"
+            >
+              Create a thread
+            </button>
             <button
               type="button"
               onClick={onSwitchToCaptures}
@@ -974,19 +1166,26 @@ export default function ThreadsWorkspaceView({
             >
               Browse Captures
             </button>
-            <button
-              type="button"
-              onClick={() => onOpenChat('/chat')}
-              className="px-4 py-2 rounded-full bg-[#FFFCF7] border border-[#E5DDD0] text-[#2E1412] text-xs font-semibold hover:bg-[#F5EFE4] transition-colors cursor-pointer"
-            >
-              Start a conversation
-            </button>
           </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-5 lg:gap-7 items-start pt-1">
           {/* Left Sidebar Thread Switcher */}
-          <aside aria-label="Your threads" className="w-full">
+          <aside aria-label="Your threads" className="w-full space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[11.5px] font-semibold text-[#7D6660] tabular-nums">
+                {threads.length} {threads.length === 1 ? 'thread' : 'threads'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCreateThread((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#C65214] hover:underline cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New thread</span>
+              </button>
+            </div>
+
             <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0 no-scrollbar lg:divide-y lg:divide-[#EFE6D8]/70">
               {threads.map((thread) => {
                 const isSelected = thread.id === selectedThread.id;
@@ -1002,13 +1201,19 @@ export default function ThreadsWorkspaceView({
                     }`}
                   >
                     <ThreadIconBadge thread={thread} size="sm" />
-                    <span
-                      className={`text-[13.5px] leading-snug line-clamp-2 ${
-                        isSelected ? 'font-bold text-[#2E1412]' : 'font-semibold text-[#3C2522]'
-                      }`}
-                    >
-                      {thread.title}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span
+                        className={`block text-[13.5px] leading-snug line-clamp-2 ${
+                          isSelected ? 'font-bold text-[#2E1412]' : 'font-semibold text-[#3C2522]'
+                        }`}
+                      >
+                        {thread.title}
+                      </span>
+                      <span className="text-[11px] text-[#7D6660] tabular-nums">
+                        {PURPOSE_LABELS[thread.threadType]} · {thread.connectedCaptureIds.length}{' '}
+                        {thread.connectedCaptureIds.length === 1 ? 'capture' : 'captures'}
+                      </span>
+                    </div>
                   </button>
                 );
               })}
@@ -1018,10 +1223,10 @@ export default function ThreadsWorkspaceView({
           {/* Right Thread Detail Workspace */}
           <section
             aria-label={selectedThread.title}
-            className="min-w-0 lg:border-l lg:border-[#EDE4D7] lg:pl-7"
+            className="min-w-0 lg:border-l lg:border-[#EDE4D7] lg:pl-7 space-y-4"
           >
             {/* Thread Detail Header */}
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div className="flex items-start gap-3.5 min-w-0">
                 <ThreadIconBadge thread={selectedThread} size="lg" />
                 <div className="min-w-0">
@@ -1059,11 +1264,16 @@ export default function ThreadsWorkspaceView({
                     </form>
                   ) : (
                     <>
-                      <h2 className="text-[19px] sm:text-[21px] font-bold text-[#2E1412] leading-tight">
-                        {selectedThread.title}
-                      </h2>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-[19px] sm:text-[21px] font-bold text-[#2E1412] leading-tight">
+                          {selectedThread.title}
+                        </h2>
+                        <span className="text-[11.5px] font-medium text-[#7D6660]">
+                          · {PURPOSE_LABELS[selectedThread.threadType]}
+                        </span>
+                      </div>
                       <p className="text-[13px] sm:text-[13.5px] text-[#6B5650] mt-0.5 line-clamp-2 leading-relaxed">
-                        {currentState.customDescription || selectedThread.description}
+                        {currentState.customDescription || selectedThread.purpose}
                       </p>
                     </>
                   )}
@@ -1134,20 +1344,22 @@ export default function ThreadsWorkspaceView({
                   {overflowOpen && (
                     <div
                       role="menu"
-                      className="absolute right-0 top-full mt-1.5 w-52 rounded-xl bg-[#FFFCF7] border border-[#E6DDD0] shadow-lg py-1.5 z-40 animate-fade-in"
+                      className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-[#FFFCF7] border border-[#E6DDD0] shadow-lg py-1.5 z-40 animate-fade-in"
                     >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setOverflowOpen(false);
-                          onOpenChat(selectedThread.to);
-                        }}
-                        className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2 cursor-pointer"
-                      >
-                        <ArrowUpRight className="w-3.5 h-3.5 text-[#EB6E2D]" />
-                        <span>Open conversation</span>
-                      </button>
+                      {selectedThread.sessionId && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOverflowOpen(false);
+                            onOpenChat(selectedThread.to);
+                          }}
+                          className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2 cursor-pointer"
+                        >
+                          <ArrowUpRight className="w-3.5 h-3.5 text-[#EB6E2D]" />
+                          <span>Open conversation</span>
+                        </button>
+                      )}
 
                       {selectedThread.sourceUrl && (
                         <a
@@ -1170,14 +1382,14 @@ export default function ThreadsWorkspaceView({
                           setOverflowOpen(false);
                           setDraftTitle(selectedThread.title);
                           setDraftDescription(
-                            currentState.customDescription || selectedThread.description
+                            currentState.customDescription || selectedThread.purpose
                           );
                           setEditingMeta(true);
                         }}
                         className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2 cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5 text-[#5C4641]" />
-                        <span>Edit title & goal</span>
+                        <span>Edit title & purpose</span>
                       </button>
 
                       <div className="my-1 border-t border-[#EFE7DA]" />
@@ -1187,12 +1399,12 @@ export default function ThreadsWorkspaceView({
                         role="menuitem"
                         onClick={() => {
                           setOverflowOpen(false);
-                          onArchiveThread(selectedThread);
+                          onDeleteThread(selectedThread);
                         }}
                         className="w-full px-3 py-2 text-left text-xs font-medium text-[#9A3224] hover:bg-[#FCEEEA] flex items-center gap-2 cursor-pointer"
                       >
                         <Archive className="w-3.5 h-3.5" />
-                        <span>Archive thread</span>
+                        <span>Delete thread (keeps captures)</span>
                       </button>
                     </div>
                   )}
@@ -1200,18 +1412,18 @@ export default function ThreadsWorkspaceView({
               </div>
             </div>
 
-            {/* Thread Sub-Tabs: Journey | Captures (N) | Notes | Decisions | Next Steps */}
+            {/* Thread Sub-Tabs: Adaptive Journey | Captures (N) | Notes | Decisions | Next Steps */}
             <div
               role="tablist"
               aria-label="Thread sections"
-              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 mb-3"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2"
             >
               {(
                 [
-                  { id: 'journey', label: 'Journey', isJourney: true },
+                  { id: 'journey', label: journeyTabLabel, isJourney: true },
                   {
                     id: 'captures',
-                    label: `Captures (${selectedThread.linkedCaptures.length})`,
+                    label: `Captures (${selectedThread.connectedCaptureIds.length})`,
                     icon: Folder,
                   },
                   {
@@ -1281,46 +1493,105 @@ export default function ThreadsWorkspaceView({
             </div>
 
             {/* Sub-Tab Content */}
-            {subTab === 'journey' && (
+            {subTab === 'journey' && retrievalBundle && (
               <JourneyCurveCanvas
                 thread={selectedThread}
+                linkedCaptures={retrievalBundle.captures}
                 workspaceState={currentState}
                 onToggleStep={handleToggleStep}
                 onOpenChat={() => onOpenChat(selectedThread.to)}
               />
             )}
 
-            {subTab === 'captures' && (
+            {subTab === 'captures' && retrievalBundle && (
               <div className="space-y-3 pt-1">
-                {selectedThread.linkedCaptures.length === 0 ? (
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-[#7D6660]">
+                    Opening a capture opens the original record; unlinking keeps the capture intact.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowAttachCapture((prev) => !prev)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FCE7D6] text-[#C65214] text-xs font-semibold hover:bg-[#F7D7BC] cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Connect capture</span>
+                  </button>
+                </div>
+
+                {showAttachCapture && (
+                  <div className="rounded-2xl bg-[#FFFCF7] border border-[#E5DDD0] p-3.5 space-y-2">
+                    <p className="text-xs font-semibold text-[#4A3531]">
+                      Attach existing captures to {selectedThread.title}:
+                    </p>
+                    {unattachedCaptures.length === 0 ? (
+                      <p className="text-xs text-[#7D6660]">
+                        All your captures are already connected here.
+                      </p>
+                    ) : (
+                      <div className="max-h-44 overflow-y-auto space-y-1.5">
+                        {unattachedCaptures.map((cap) => (
+                          <button
+                            key={cap.id}
+                            type="button"
+                            onClick={() => {
+                              onAttachCaptureToThread(cap.id, selectedThread.id);
+                              setShowAttachCapture(false);
+                            }}
+                            className="w-full px-3 py-2 rounded-xl bg-[#FBF6EE] border border-[#EAE1D3] hover:border-[#EB6E2D] text-left flex items-center justify-between gap-2 text-xs cursor-pointer"
+                          >
+                            <span className="font-semibold text-[#2E1412] truncate">
+                              {cap.title}
+                            </span>
+                            <span className="text-[11px] text-[#7D6660] capitalize flex-shrink-0">
+                              {cap.captureType}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {retrievalBundle.captures.length === 0 ? (
                   <div className="rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] px-5 py-10 text-center">
                     <Folder className="w-7 h-7 text-[#8E7A74]/70 mx-auto mb-2" />
                     <p className="text-[14px] font-semibold text-[#2E1412]">
-                      No captures linked to this thread yet
+                      No captures connected to this thread yet
                     </p>
                     <p className="text-[12.5px] text-[#6B5650] mt-1">
-                      Open the conversation or capture links, documents, and notes from the + button.
+                      Connect existing captures above or browse your Captures timeline.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => onOpenChat(selectedThread.to)}
-                      className="mt-3 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#FCE7D6] text-[#C65214] text-xs font-semibold hover:bg-[#F8D8BF] transition-colors cursor-pointer"
-                    >
-                      <span>Open thread chat</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 ) : (
-                  selectedThread.linkedCaptures.map((item) => (
-                    <CaptureTimelineCard
-                      key={item.id}
-                      item={item}
-                      isBookmarked={bookmarkedIds.has(item.id)}
-                      onOpen={onOpenCapture}
-                      onToggleBookmark={onToggleBookmark}
-                      onArchive={onArchiveCapture}
-                    />
-                  ))
+                  retrievalBundle.captures.map((cap) => {
+                    const timelineItem = timelineItemsById.get(cap.id);
+                    if (!timelineItem) return null;
+                    return (
+                      <div key={cap.id} className="space-y-1">
+                        <CaptureTimelineCard
+                          item={timelineItem}
+                          isBookmarked={bookmarkedIds.has(cap.id)}
+                          onOpen={() => onOpenCaptureDetail(cap.id)}
+                          onOpenConversation={(entry) => onOpenChat(entry.to)}
+                          onToggleBookmark={onToggleBookmark}
+                          onArchive={onArchiveCapture}
+                        />
+                        <div className="flex justify-end pr-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onDetachCaptureFromThread(cap.id, selectedThread.id)
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7D6660] hover:text-[#9A3224] cursor-pointer"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            <span>Remove from thread</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             )}
@@ -1342,7 +1613,7 @@ export default function ThreadsWorkspaceView({
                     rows={3}
                     value={noteBody}
                     onChange={(e) => setNoteBody(e.target.value)}
-                    placeholder="Jot down context, eligibility notes, or takeaways for this thread..."
+                    placeholder="Jot down context, findings, or takeaways for this thread..."
                     className="w-full resize-none bg-transparent text-[13px] text-[#4A3531] placeholder:text-[#9A857E] focus:outline-none leading-relaxed"
                   />
                   <div className="flex justify-end pt-1 border-t border-[#F2EAE0]">
@@ -1399,7 +1670,7 @@ export default function ThreadsWorkspaceView({
                     type="text"
                     value={decisionTitle}
                     onChange={(e) => setDecisionTitle(e.target.value)}
-                    placeholder="Record a decision (e.g. Target Fellowship Track A)"
+                    placeholder="Record a decision (e.g. Focus on Track A grant)"
                     className="w-full bg-transparent text-[13.5px] font-semibold text-[#2E1412] placeholder:text-[#9A857E] focus:outline-none"
                   />
                   <input
@@ -1503,7 +1774,7 @@ export default function ThreadsWorkspaceView({
                       No next steps queued yet
                     </p>
                     <p className="text-[12.5px] text-[#6B5650] mt-1">
-                      Add concrete tasks above or continue in chat to draft an action plan.
+                      Add concrete tasks above as you move this thread forward.
                     </p>
                   </div>
                 ) : (
@@ -1552,6 +1823,69 @@ export default function ThreadsWorkspaceView({
                 )}
               </div>
             )}
+
+            {/* Grounded Cross-Record Question Bar (retrieves across Captures, Notes, Decisions, Next Steps & Conversations) */}
+            <div className="pt-2 border-t border-[#EDE4D7] space-y-2.5">
+              <form
+                onSubmit={handleAskAcrossThread}
+                className="flex items-center gap-2 rounded-full bg-[#FFFCF7] border border-[#E5DDD0] px-4 py-2 shadow-2xs focus-within:border-[#EB6E2D]/60"
+              >
+                <Sparkles className="w-4 h-4 text-[#EB6E2D] flex-shrink-0" />
+                <input
+                  type="text"
+                  value={askQuestion}
+                  onChange={(e) => setAskQuestion(e.target.value)}
+                  placeholder={`Ask across ${selectedThread.title} (captures, notes, decisions)...`}
+                  className="flex-1 min-w-0 bg-transparent text-[13px] text-[#2E1412] placeholder:text-[#8E7A74] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={askLoading || !askQuestion.trim()}
+                  aria-label="Ask across thread context"
+                  className="w-7 h-7 rounded-full bg-[#EB6E2D] text-white flex items-center justify-center disabled:opacity-40 hover:bg-[#D65E20] transition-colors cursor-pointer flex-shrink-0"
+                >
+                  {askLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </form>
+
+              {askAnswer && (
+                <div className="rounded-2xl bg-[#FFFCF7] border border-[#E6D7C3] p-4 space-y-2.5">
+                  <p className="text-[13px] text-[#2E1412] leading-relaxed whitespace-pre-wrap">
+                    {askAnswer.text}
+                  </p>
+                  {askAnswer.sources.length > 0 && (
+                    <div className="pt-2 border-t border-[#F2EAE0] flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-[#7D6660] mr-1">
+                        Sources checked:
+                      </span>
+                      {askAnswer.sources.map((src, i) =>
+                        src.captureId ? (
+                          <button
+                            key={`${src.captureId}-${i}`}
+                            type="button"
+                            onClick={() => onOpenCaptureDetail(src.captureId!)}
+                            className="px-2 py-0.5 rounded-full bg-[#F7F1E7] border border-[#E6DAC7] text-[11px] font-medium text-[#2E1412] hover:border-[#EB6E2D] cursor-pointer"
+                          >
+                            {src.label} ({src.kind})
+                          </button>
+                        ) : (
+                          <span
+                            key={`src-${i}`}
+                            className="px-2 py-0.5 rounded-full bg-[#F7F1E7] text-[11px] text-[#5C4641]"
+                          >
+                            {src.label} ({src.kind})
+                          </span>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </section>
         </div>
       )}

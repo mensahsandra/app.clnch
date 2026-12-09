@@ -189,7 +189,28 @@ export async function chatWithAssistant(
   },
   conversationHistory?: { role: 'user' | 'assistant'; content: string }[],
   pageContent?: string,
-  assessment?: AssessmentResult
+  assessment?: AssessmentResult,
+  threadContext?: {
+    id: string;
+    title: string;
+    purpose: string;
+    threadType?: string;
+    status?: string;
+    captures?: Array<{
+      id: string;
+      title: string;
+      captureType: string;
+      sourceLabel?: string;
+      sourceUrl?: string;
+      userReason?: string;
+      aiInterpretation?: string;
+      rawContent?: string;
+    }>;
+    notes?: Array<{ title: string; body: string }>;
+    decisions?: Array<{ title: string; rationale?: string; outcome: string }>;
+    nextSteps?: Array<{ label: string; completed: boolean }>;
+    conversations?: Array<{ title: string; preview?: string }>;
+  }
 ): Promise<ChatReply> {
   const headers = await getAuthHeaders();
   const response = await fetch('/api/chat', {
@@ -201,6 +222,7 @@ export async function chatWithAssistant(
       conversationHistory,
       pageContent,
       assessment,
+      threadContext,
     }),
   });
 

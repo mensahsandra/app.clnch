@@ -12,6 +12,7 @@ interface WindingCaptureTrailProps {
   children: ReactNode;
   nodeColors: TrailNodeColor[];
   layoutKey: string;
+  showTopPlane?: boolean;
 }
 
 const NODE_PALETTE: Record<TrailNodeColor, { outer: string; inner: string }> = {
@@ -34,7 +35,7 @@ function buildSmoothCurvePath(
   const startX = isMobile ? 13 : 17;
   const segments: string[] = [];
 
-  // Lead-in dashed curve from top paper-plane accent to the first node
+  // Lead-in dashed curve from top of first date group to the first node
   const first = points[0];
   const leadMidY = Math.max(startY + 8, (startY + first.y) / 2);
   segments.push(
@@ -72,6 +73,7 @@ export default function WindingCaptureTrail({
   children,
   nodeColors,
   layoutKey,
+  showTopPlane = false,
 }: WindingCaptureTrailProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [svgWidth, setSvgWidth] = useState(54);
@@ -160,24 +162,26 @@ export default function WindingCaptureTrail({
             opacity="0.85"
           />
 
-          {/* Top paper-plane accent launching the trail */}
-          <g
-            transform={`translate(${isMobile ? 4 : 6}, ${Math.max(2, topAnchorY - 12)}) rotate(-12)`}
-          >
-            <path
-              d="M1 7.5L14 2L9.5 14L7.2 9.4L1 7.5Z"
-              fill="#FFFDF9"
-              stroke="#EA6D28"
-              strokeWidth="1.5"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M7.2 9.4L14 2"
-              stroke="#EA6D28"
-              strokeWidth="1.35"
-              strokeLinecap="round"
-            />
-          </g>
+          {/* Optional top paper-plane accent */}
+          {showTopPlane && (
+            <g
+              transform={`translate(${isMobile ? 4 : 6}, ${Math.max(2, topAnchorY - 12)}) rotate(-12)`}
+            >
+              <path
+                d="M1 7.5L14 2L9.5 14L7.2 9.4L1 7.5Z"
+                fill="#FFFDF9"
+                stroke="#EA6D28"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M7.2 9.4L14 2"
+                stroke="#EA6D28"
+                strokeWidth="1.35"
+                strokeLinecap="round"
+              />
+            </g>
+          )}
 
           {/* Subtle occasional paper-plane accents along long timelines */}
           {!isMobile &&

@@ -763,7 +763,7 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
 
 // 3. AI Assistant chat endpoint with full shared context (opportunity + profile + assessment)
 app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
-  const { message, opportunity, conversationHistory, pageContent, assessment, sessionId: bodySessionId } = req.body || {};
+  const { message, opportunity, conversationHistory, pageContent, assessment, threadContext, sessionId: bodySessionId } = req.body || {};
 
   if (!message || typeof message !== 'string') {
     res.status(400).json({ error: 'Message text is required.' });
@@ -796,7 +796,8 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
         sessionId,
         distinctId,
         feature: 'ai_chat',
-      }
+      },
+      threadContext
     );
 
     res.json(result);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
   X,
@@ -12,7 +12,6 @@ import {
   ChevronRight,
   Calendar as CalendarIcon,
   Scan,
-  Inbox,
   Share2,
   Folder,
 } from 'lucide-react';
@@ -23,21 +22,34 @@ import { supabase } from '../services/supabase';
 import { updateSessionStatus } from '../services/sessionService';
 import {
   archiveLocalCaptureId,
-  getArchivedCaptureIds,
   getBookmarkedCaptureIds,
-  getStoredCaptureMetaMap,
-  inferDomainFromUrl,
   searchCaptureTranscriptMatches,
   toggleBookmarkedCaptureId,
   type CaptureMediaType,
 } from '../services/captureService';
-import WindingCaptureTrail, { type TrailNodeColor } from '../components/WindingCaptureTrail';
-import CaptureTimelineCard, { type TimelineCaptureItem } from '../components/CaptureTimelineCard';
-import ThreadsWorkspaceView, {
-  deriveThreadsFromRecords,
-  type ThreadWorkspaceItem,
-} from '../components/ThreadsWorkspaceView';
-import type { ApplicationSession, Opportunity } from '../types';
+import {
+  buildUnifiedContextGraph,
+  computeThreadSuggestionsForCapture,
+  createThreadRecord,
+  deleteThreadWithoutDeletingCaptures,
+  dismissThreadSuggestion,
+  linkCaptureToThread,
+  saveCaptureReasonOverride,
+  searchAcrossThreadsAndCaptures,
+  unlinkCaptureFromThread,
+  type CanonicalCapture,
+  type CanonicalThread,
+  type RelationshipSuggestion,
+  type ThreadPurposeType,
+} from '../services/unifiedContextService';
+import WindingCaptureTrail from '../components/WindingCaptureTrail';
+import CaptureTimelineCard, {
+  type ConnectedThreadSummary,
+  type TimelineCaptureItem,
+} from '../components/CaptureTimelineCard';
+import ThreadsWorkspaceView from '../components/ThreadsWorkspaceView';
+import CaptureDetailModal from '../components/CaptureDetailModal';
+import type { ApplicationSession } from '../types';
 
 type FilterTabId = 'all' | 'links' | 'screenshots' | 'documents' | 'notes' | 'conversations';
 
@@ -55,14 +67,6 @@ const FILTER_CHIPS: FilterChipConfig[] = [
   { id: 'notes', label: 'Notes', icon: StickyNote },
   { id: 'conversations', label: 'Conversations', icon: MessageSquare },
 ];
-
-const NODE_COLORS_BY_TYPE: Record<CaptureMediaType, TrailNodeColor> = {
-  link: 'orange',
-  document: 'blue',
-  note: 'violet',
-  screenshot: 'teal',
-  conversation: 'blue',
-};
 
 function toDateKey(tsMs: number): string {
   const d = new Date(tsMs);
@@ -103,7 +107,7 @@ function formatMonthHeading(monthKey: string): string {
 function formatDateGroupHeading(dateKey: string): string {
   const [y, m, d] = dateKey.split('-').map(Number);
   return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('en-US', {
-    month: 'short',
+    month: 'long',
     day: 'numeric',
     year: 'numeric',
   });
@@ -124,21 +128,6 @@ function formatTimeLabel(tsMs: number): string {
   });
 }
 
-function formatCategoryBadge(raw?: string): string | undefined {
-  if (!raw) return undefined;
-  const clean = raw.trim();
-  if (!clean) return undefined;
-  return clean.charAt(0).toUpperCase() + clean.slice(1).replace(/_/g, ' ');
-}
-
-function parseTimestampMs(raw?: string, fallback?: number): number {
-  if (raw) {
-    const parsed = Date.parse(raw);
-    if (!Number.isNaN(parsed)) return parsed;
-  }
-  return fallback ?? Date.now();
-}
-
 function filterMatchesType(filter: FilterTabId, captureType: CaptureMediaType): boolean {
   if (filter === 'all') return true;
   if (filter === 'links') return captureType === 'link';
@@ -151,13 +140,24 @@ function filterMatchesType(filter: FilterTabId, captureType: CaptureMediaType): 
 
 export default function CapturesPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { opportunities, updateOpportunity } = useOpportunities();
   const { imports } = useMemory();
 
   const [sessions, setSessions] = useState<ApplicationSession[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(true);
-  const [workspaceTab, setWorkspaceTab] = useState<'captures' | 'threads'>('captures');
+  const [workspaceTab, setWorkspaceTab] = useState<'captures' | 'threads'>(() =>
+    searchParams.get('tab') === 'threads' ? 'threads' : 'captures'
+  );
+  const [focusedThreadId, setFocusedThreadId] = useState<string | null>(() =>
+    searchParams.get('thread')
+  );
+  const [selectedCaptureId, setSelectedCaptureId] = useState<string | null>(() =>
+    searchParams.get('item')
+  );
+  const [graphRevision, setGraphRevision] = useState(0);
+
   const [filter, setFilter] = useState<FilterTabId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [transcriptSessionMatches, setTranscriptSessionMatches] = useState<Set<string>>(
@@ -166,9 +166,6 @@ export default function CapturesPage() {
 
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(() =>
     getBookmarkedCaptureIds(user?.id)
-  );
-  const [archivedIds, setArchivedIds] = useState<Set<string>>(() =>
-    getArchivedCaptureIds(user?.id)
   );
 
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>(() =>
@@ -184,8 +181,18 @@ export default function CapturesPage() {
 
   useEffect(() => {
     setBookmarkedIds(getBookmarkedCaptureIds(user?.id));
-    setArchivedIds(getArchivedCaptureIds(user?.id));
+    setGraphRevision((prev) => prev + 1);
   }, [user?.id]);
+
+  // Keep query params synchronized cleanly without colliding with FastCapture's ?capture= handler
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    const threadParam = searchParams.get('thread');
+    const itemParam = searchParams.get('item');
+    setWorkspaceTab(tabParam === 'threads' ? 'threads' : 'captures');
+    if (threadParam) setFocusedThreadId(threadParam);
+    if (itemParam) setSelectedCaptureId(itemParam);
+  }, [searchParams]);
 
   useEffect(() => {
     let active = true;
@@ -244,186 +251,95 @@ export default function CapturesPage() {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [calendarOpen]);
 
-  const storedMetaMap = useMemo(() => getStoredCaptureMetaMap(user?.id), [user?.id, sessions]);
+  // Unified Context Graph: Canonical Captures + Canonical Threads + M:N capture_threads
+  const contextGraph = useMemo(
+    () =>
+      buildUnifiedContextGraph({
+        userId: user?.id,
+        sessions,
+        opportunities,
+        imports,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user?.id, sessions, opportunities, imports, graphRevision]
+  );
 
-  // Build unified chronological capture list from real records
-  const allItems = useMemo((): TimelineCaptureItem[] => {
-    const oppById = new Map<string, Opportunity>(
-      opportunities.map((opp) => [opp.id, opp])
-    );
-    const consumedOppIds = new Set<string>();
-    const items: TimelineCaptureItem[] = [];
+  const threadById = useMemo(
+    () => new Map<string, CanonicalThread>(contextGraph.threads.map((t) => [t.id, t])),
+    [contextGraph.threads]
+  );
 
-    for (const sess of sessions) {
-      if (sess.status === 'archived') continue;
-      const itemId = `sess-${sess.id}`;
-      if (archivedIds.has(itemId)) continue;
+  const captureById = useMemo(
+    () => new Map<string, CanonicalCapture>(contextGraph.captures.map((c) => [c.id, c])),
+    [contextGraph.captures]
+  );
 
-      const meta = storedMetaMap[itemId];
-      const linkedOpp = sess.opportunity_id ? oppById.get(sess.opportunity_id) : undefined;
-      if (linkedOpp) {
-        consumedOppIds.add(linkedOpp.id);
-      }
+  // Convert canonical captures into timeline card items with live connected Thread summaries
+  const timelineItemsById = useMemo(() => {
+    const map = new Map<string, TimelineCaptureItem>();
+    for (const cap of contextGraph.captures) {
+      const connectedThreads: ConnectedThreadSummary[] = cap.connectedThreadIds
+        .map((tid) => threadById.get(tid))
+        .filter((t): t is CanonicalThread => Boolean(t))
+        .map((t) => ({
+          id: t.id,
+          title: t.title,
+          badgeStyle: t.badgeStyle,
+        }));
 
-      const rawUrl = meta?.sourceUrl || sess.opportunity_link || linkedOpp?.link;
-      const domain = inferDomainFromUrl(rawUrl);
-
-      let captureType: CaptureMediaType = meta?.captureType || 'conversation';
-      if (!meta?.captureType) {
-        if (rawUrl) {
-          captureType = 'link';
-        } else if (
-          sess.opportunity_org === 'Captured Note' ||
-          sess.opportunity_org === 'Note & Research'
-        ) {
-          captureType = 'note';
-        } else {
-          captureType = 'conversation';
-        }
-      }
-
-      const timestampMs = parseTimestampMs(
-        meta?.createdAt || sess.created_at || sess.last_active_at || linkedOpp?.createdAt
-      );
-
-      const categoryLabel =
-        meta?.threadLabel ||
-        formatCategoryBadge(linkedOpp?.category) ||
-        (sess.inquiry_query ? 'Conversation thread' : undefined);
-
-      items.push({
-        id: itemId,
-        captureType,
-        title: meta?.title || linkedOpp?.title || sess.opportunity_title || 'Captured item',
-        description:
-          meta?.summary ||
-          linkedOpp?.description ||
-          sess.last_message_preview ||
-          sess.inquiry_query ||
-          undefined,
-        reason: meta?.reason,
-        sourceLabel:
-          meta?.sourceLabel || linkedOpp?.org || sess.opportunity_org || domain || 'CLNCH',
-        sourceUrl: rawUrl,
-        domain,
-        thumbnailUrl: meta?.thumbnailDataUrl,
-        fileName: meta?.fileName,
-        fileType: meta?.fileType,
-        fileSize: meta?.fileSize,
-        threadLabel: categoryLabel,
-        threadKind: linkedOpp
-          ? 'category'
-          : sess.inquiry_query || captureType === 'conversation'
-            ? 'thread'
-            : categoryLabel
-              ? 'category'
-              : 'unlinked',
-        providerLabel: meta?.providerLabel || (captureType === 'conversation' ? 'CLNCH Chat' : undefined),
-        timestampMs,
-        timeLabel: formatTimeLabel(timestampMs),
-        to: `/chat/${sess.id}`,
-        nodeColor: NODE_COLORS_BY_TYPE[captureType],
-        sourceEntity: 'session',
-        rawEntityId: sess.id,
+      map.set(cap.id, {
+        id: cap.id,
+        captureType: cap.captureType,
+        title: cap.title,
+        description: cap.description,
+        reason: cap.userReason,
+        aiInterpretation: cap.aiInterpretation,
+        rawContent: cap.rawContent,
+        sourceLabel: cap.sourceLabel,
+        sourceUrl: cap.sourceUrl,
+        domain: cap.domain,
+        thumbnailUrl: cap.thumbnailUrl,
+        fileName: cap.fileName,
+        fileType: cap.fileType,
+        fileSize: cap.fileSize,
+        connectedThreads,
+        providerLabel: cap.providerLabel,
+        timestampMs: cap.timestampMs,
+        timeLabel: formatTimeLabel(cap.timestampMs),
+        to: cap.to,
+        nodeColor: cap.nodeColor,
+        sourceEntity: cap.sourceEntity,
+        rawEntityId: cap.rawEntityId,
+        sessionId: cap.sessionId,
+        opportunityId: cap.opportunityId,
       });
     }
+    return map;
+  }, [contextGraph.captures, threadById]);
 
-    for (const opp of opportunities) {
-      if (opp.archived || opp.status === 'archived') continue;
-      if (consumedOppIds.has(opp.id)) continue;
-      const itemId = `opp-${opp.id}`;
-      if (archivedIds.has(itemId)) continue;
+  // Cross-record grounded search across Captures, Threads, Notes, Decisions, Next Steps, and Transcripts
+  const searchResults = useMemo(
+    () =>
+      searchAcrossThreadsAndCaptures({
+        query: searchQuery,
+        threads: contextGraph.threads,
+        captures: contextGraph.captures,
+        userId: user?.id,
+        transcriptSessionMatches,
+      }),
+    [searchQuery, contextGraph.threads, contextGraph.captures, user?.id, transcriptSessionMatches]
+  );
 
-      const meta = storedMetaMap[itemId];
-      const rawUrl = meta?.sourceUrl || opp.link || opp.application_url;
-      const domain = inferDomainFromUrl(rawUrl);
-      const timestampMs = parseTimestampMs(opp.createdAt || meta?.createdAt);
-      const categoryLabel = meta?.threadLabel || formatCategoryBadge(opp.category);
-
-      items.push({
-        id: itemId,
-        captureType: meta?.captureType || 'link',
-        title: opp.title,
-        description:
-          opp.description ||
-          (opp.org ? `Saved from ${opp.org}${opp.deadline ? ` · Due ${opp.deadline}` : ''}` : undefined),
-        reason: meta?.reason,
-        sourceLabel: opp.org || domain || 'Saved link',
-        sourceUrl: rawUrl,
-        domain,
-        thumbnailUrl: meta?.thumbnailDataUrl,
-        threadLabel: categoryLabel,
-        threadKind: categoryLabel ? 'category' : 'unlinked',
-        timestampMs,
-        timeLabel: formatTimeLabel(timestampMs),
-        to: `/found?q=${encodeURIComponent(opp.title)}`,
-        nodeColor: 'orange',
-        sourceEntity: 'opportunity',
-        rawEntityId: opp.id,
-      });
-    }
-
-    for (const imp of imports) {
-      const itemId = `imp-${imp.id}`;
-      if (archivedIds.has(itemId)) continue;
-
-      const lowerType = `${imp.fileType} ${imp.fileName}`.toLowerCase();
-      const isImage =
-        lowerType.includes('image') ||
-        /\.(png|jpe?g|webp|gif)$/i.test(imp.fileName);
-      const captureType: CaptureMediaType = isImage ? 'screenshot' : 'document';
-      const timestampMs = parseTimestampMs(imp.uploadedAt);
-
-      items.push({
-        id: itemId,
-        captureType,
-        title: imp.fileName,
-        description: imp.extractedText || `${imp.fileType} · ${imp.fileSize}`,
-        sourceLabel: 'Uploaded File',
-        fileName: imp.fileName,
-        fileType: imp.fileName.split('.').pop()?.toUpperCase() || imp.fileType,
-        fileSize: imp.fileSize,
-        threadLabel: imp.memoryCreated ? 'Saved to Memory' : undefined,
-        threadKind: imp.memoryCreated ? 'thread' : 'unlinked',
-        timestampMs,
-        timeLabel: formatTimeLabel(timestampMs),
-        to: '/settings?tab=imports',
-        nodeColor: NODE_COLORS_BY_TYPE[captureType],
-        sourceEntity: 'import',
-        rawEntityId: imp.id,
-      });
-    }
-
-    return items.sort((a, b) => b.timestampMs - a.timestampMs);
-  }, [opportunities, sessions, imports, storedMetaMap, archivedIds]);
-
-  // Filter by capture type + search query (before month partitioning so timeline adapts dynamically)
+  // Filter matched captures by capture type chip
   const searchedAndTypeFiltered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return allItems.filter((item) => {
-      if (!filterMatchesType(filter, item.captureType)) return false;
-      if (!q) return true;
-      if (
-        item.sourceEntity === 'session' &&
-        transcriptSessionMatches.has(item.rawEntityId)
-      ) {
-        return true;
-      }
-      const haystack = [
-        item.title,
-        item.description,
-        item.reason,
-        item.sourceLabel,
-        item.domain,
-        item.fileName,
-        item.threadLabel,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [allItems, filter, searchQuery, transcriptSessionMatches]);
+    const result: TimelineCaptureItem[] = [];
+    for (const cap of searchResults.matchedCaptures) {
+      if (!filterMatchesType(filter, cap.captureType)) continue;
+      const item = timelineItemsById.get(cap.id);
+      if (item) result.push(item);
+    }
+    return result;
+  }, [searchResults.matchedCaptures, filter, timelineItemsById]);
 
   // Available months ordered newest-first from actual capture timestamps
   const availableMonths = useMemo(() => {
@@ -446,7 +362,11 @@ export default function CapturesPage() {
 
   // If filter/search leaves the selected month empty while other months match, auto-jump cleanly
   useEffect(() => {
-    if (availableMonths.length > 0 && !availableMonths.includes(selectedMonthKey) && !showAllMonths) {
+    if (
+      availableMonths.length > 0 &&
+      !availableMonths.includes(selectedMonthKey) &&
+      !showAllMonths
+    ) {
       setSelectedMonthKey(availableMonths[0]);
       setActiveDateKey(null);
     }
@@ -508,11 +428,15 @@ export default function CapturesPage() {
 
   const layoutKey = useMemo(
     () =>
-      `${filter}|${searchQuery}|${selectedMonthKey}|${showAllMonths}|${dateGroups
+      `${filter}|${searchQuery}|${selectedMonthKey}|${showAllMonths}|${graphRevision}|${dateGroups
         .map((g) => `${g.dateKey}:${g.entries.length}`)
         .join(',')}`,
-    [filter, searchQuery, selectedMonthKey, showAllMonths, dateGroups]
+    [filter, searchQuery, selectedMonthKey, showAllMonths, graphRevision, dateGroups]
   );
+
+  const bumpGraph = useCallback(() => {
+    setGraphRevision((prev) => prev + 1);
+  }, []);
 
   const handleToggleBookmark = useCallback(
     (captureId: string) => {
@@ -522,8 +446,9 @@ export default function CapturesPage() {
   );
 
   const handleArchiveCapture = useCallback(
-    async (item: TimelineCaptureItem) => {
-      setArchivedIds(archiveLocalCaptureId(user?.id, item.id));
+    async (item: Pick<TimelineCaptureItem, 'id' | 'sourceEntity' | 'rawEntityId'>) => {
+      archiveLocalCaptureId(user?.id, item.id);
+      bumpGraph();
       if (item.sourceEntity === 'session') {
         setSessions((prev) => prev.filter((s) => s.id !== item.rawEntityId));
         await updateSessionStatus(item.rawEntityId, 'archived');
@@ -537,7 +462,112 @@ export default function CapturesPage() {
         }
       }
     },
-    [user, updateOpportunity]
+    [user, updateOpportunity, bumpGraph]
+  );
+
+  // Connecting/unlinking & Thread creation without duplicating Captures
+  const handleConnectThread = useCallback(
+    (captureId: string, threadId: string, reason?: string) => {
+      linkCaptureToThread(user?.id, captureId, threadId, {
+        linkReason: reason,
+        linkedBy: 'user',
+      });
+      bumpGraph();
+    },
+    [user?.id, bumpGraph]
+  );
+
+  const handleUnlinkThread = useCallback(
+    (captureId: string, threadId: string) => {
+      unlinkCaptureFromThread(user?.id, captureId, threadId);
+      bumpGraph();
+    },
+    [user?.id, bumpGraph]
+  );
+
+  const handleCreateThread = useCallback(
+    (params: {
+      title: string;
+      purpose: string;
+      threadType: ThreadPurposeType;
+      initialCaptureId?: string;
+    }) => {
+      const created = createThreadRecord(user?.id, params);
+      bumpGraph();
+      return created;
+    },
+    [user?.id, bumpGraph]
+  );
+
+  const handleCreateThreadAndConnect = useCallback(
+    (params: {
+      captureId: string;
+      title: string;
+      purpose: string;
+      threadType: ThreadPurposeType;
+    }) => {
+      createThreadRecord(user?.id, {
+        title: params.title,
+        purpose: params.purpose,
+        threadType: params.threadType,
+        initialCaptureId: params.captureId,
+      });
+      bumpGraph();
+    },
+    [user?.id, bumpGraph]
+  );
+
+  const handleAcceptSuggestion = useCallback(
+    (captureId: string, suggestion: RelationshipSuggestion) => {
+      linkCaptureToThread(user?.id, captureId, suggestion.threadId, {
+        linkReason: suggestion.reason,
+        linkedBy: 'suggestion_accepted',
+      });
+      bumpGraph();
+    },
+    [user?.id, bumpGraph]
+  );
+
+  const handleDismissSuggestion = useCallback(
+    (captureId: string, threadId: string) => {
+      dismissThreadSuggestion(user?.id, captureId, threadId);
+      bumpGraph();
+    },
+    [user?.id, bumpGraph]
+  );
+
+  const handleUpdateUserReason = useCallback(
+    (captureId: string, reason: string) => {
+      saveCaptureReasonOverride(user?.id, captureId, reason);
+      bumpGraph();
+    },
+    [user?.id, bumpGraph]
+  );
+
+  // Deleting a Thread deletes ONLY the Thread and its capture_threads links; all Captures remain intact!
+  const handleDeleteThread = useCallback(
+    (thread: CanonicalThread) => {
+      deleteThreadWithoutDeletingCaptures(user?.id, thread.id);
+      bumpGraph();
+    },
+    [user?.id, bumpGraph]
+  );
+
+  const handleThreadRenamed = useCallback(
+    (thread: CanonicalThread, newTitle: string) => {
+      if (thread.sessionId) {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === thread.sessionId ? { ...s, opportunity_title: newTitle } : s
+          )
+        );
+      }
+      if (thread.opportunityId) {
+        updateOpportunity(thread.opportunityId, { title: newTitle });
+      }
+      bumpGraph();
+    },
+    [updateOpportunity, bumpGraph]
   );
 
   const handlePrevMonth = () => {
@@ -572,6 +602,18 @@ export default function CapturesPage() {
     });
   };
 
+  const switchWorkspaceTab = (nextTab: 'captures' | 'threads') => {
+    setWorkspaceTab(nextTab);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextTab === 'threads') {
+      nextParams.set('tab', 'threads');
+    } else {
+      nextParams.delete('tab');
+      nextParams.delete('thread');
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
   // Calendar grid for the selected month popover
   const calendarDays = useMemo(() => {
     const { year, monthIndex } = parseMonthKey(selectedMonthKey);
@@ -589,77 +631,22 @@ export default function CapturesPage() {
 
   const effectiveActiveDate = activeDateKey || monthDateChips[monthDateChips.length - 1] || null;
 
-  const allThreads = useMemo(
-    () => deriveThreadsFromRecords(sessions, opportunities, allItems, archivedIds),
-    [sessions, opportunities, allItems, archivedIds]
-  );
-
-  const filteredThreads = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return allThreads;
-    return allThreads.filter((thread) => {
-      if (thread.sessionId && transcriptSessionMatches.has(thread.sessionId)) return true;
-      const haystack = [
-        thread.title,
-        thread.description,
-        thread.org,
-        thread.category,
-        ...thread.linkedCaptures.map((c) => c.title),
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
+  const selectedCapture = selectedCaptureId ? captureById.get(selectedCaptureId) || null : null;
+  const selectedCaptureSuggestions = useMemo(() => {
+    if (!selectedCapture) return [];
+    return computeThreadSuggestionsForCapture({
+      userId: user?.id,
+      capture: selectedCapture,
+      threads: contextGraph.threads,
+      allCaptures: contextGraph.captures,
     });
-  }, [allThreads, searchQuery, transcriptSessionMatches]);
-
-  const handleArchiveThread = useCallback(
-    async (thread: ThreadWorkspaceItem) => {
-      setArchivedIds(archiveLocalCaptureId(user?.id, thread.id));
-      if (thread.sessionId) {
-        setSessions((prev) => prev.filter((s) => s.id !== thread.sessionId));
-        await updateSessionStatus(thread.sessionId, 'archived');
-      }
-      if (thread.opportunityId) {
-        updateOpportunity(thread.opportunityId, { archived: true, status: 'archived' });
-        if (user) {
-          await supabase
-            .from('opportunities')
-            .update({ status: 'archived' })
-            .eq('id', thread.opportunityId);
-        }
-      }
-    },
-    [user, updateOpportunity]
-  );
-
-  const handleThreadRenamed = useCallback(
-    (thread: ThreadWorkspaceItem, newTitle: string) => {
-      if (thread.sessionId) {
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === thread.sessionId ? { ...s, opportunity_title: newTitle } : s
-          )
-        );
-      }
-      if (thread.opportunityId) {
-        updateOpportunity(thread.opportunityId, { title: newTitle });
-      }
-    },
-    [updateOpportunity]
-  );
+  }, [user?.id, selectedCapture, contextGraph.threads, contextGraph.captures]);
 
   return (
     <div className="flex-1 h-full overflow-y-auto bg-[#FBF6EE]">
       <div className="w-full max-w-[1160px] mx-auto px-4 sm:px-8 lg:px-10 py-5 sm:py-7">
-        {/* Top Bar: Captures | Threads (inline right search when on Threads, full-width below when on Captures) */}
-        <div
-          className={`flex flex-col ${
-            workspaceTab === 'threads'
-              ? 'md:flex-row md:items-center md:justify-between gap-3 mb-3.5'
-              : 'gap-3.5 mb-3.5'
-          }`}
-        >
+        {/* Shared Top Bar: Captures | Threads on left, inline rounded Search bar on right */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-3.5">
           <div
             role="tablist"
             aria-label="Capture workspace views"
@@ -669,18 +656,14 @@ export default function CapturesPage() {
               type="button"
               role="tab"
               aria-selected={workspaceTab === 'captures'}
-              onClick={() => setWorkspaceTab('captures')}
+              onClick={() => switchWorkspaceTab('captures')}
               className={`inline-flex items-center gap-2 px-4 py-2 text-[14px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceTab === 'captures'
-                  ? 'rounded-t-xl rounded-b-xs bg-[#FFFCF7] text-[#E86621] font-semibold border-b-2 border-[#EB6E2D] shadow-[0_1px_4px_rgba(46,20,18,0.04)]'
+                  ? 'rounded-xl bg-[#FCE7D6]/90 text-[#D25F21] font-semibold border border-[#F5D2B4]/75 shadow-[0_1px_4px_rgba(235,110,45,0.08)]'
                   : 'rounded-xl bg-[#FFFCF7] border border-[#EAE1D3] text-[#2E1412] font-medium hover:bg-[#F7F1E5] shadow-[0_1px_3px_rgba(46,20,18,0.03)]'
               }`}
             >
-              {workspaceTab === 'threads' ? (
-                <Folder className="w-4 h-4 flex-shrink-0" strokeWidth={1.85} />
-              ) : (
-                <Inbox className="w-4 h-4 flex-shrink-0" strokeWidth={1.85} />
-              )}
+              <Folder className="w-4 h-4 flex-shrink-0" strokeWidth={1.85} />
               <span>Captures</span>
             </button>
 
@@ -688,7 +671,7 @@ export default function CapturesPage() {
               type="button"
               role="tab"
               aria-selected={workspaceTab === 'threads'}
-              onClick={() => setWorkspaceTab('threads')}
+              onClick={() => switchWorkspaceTab('threads')}
               className={`inline-flex items-center gap-2 px-4 py-2 text-[14px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceTab === 'threads'
                   ? 'rounded-xl bg-[#FCE7D6]/90 text-[#D25F21] font-semibold border border-[#F5D2B4]/75 shadow-[0_1px_4px_rgba(235,110,45,0.08)]'
@@ -700,11 +683,7 @@ export default function CapturesPage() {
             </button>
           </div>
 
-          <div
-            className={
-              workspaceTab === 'threads' ? 'w-full md:max-w-[400px]' : 'w-full'
-            }
-          >
+          <div className="w-full md:max-w-[440px]">
             <div className="flex items-center gap-2.5 w-full rounded-full bg-[#FFFCF7] border border-[#E5DDD0] px-4 py-2.5 shadow-[0_1px_5px_rgba(46,20,18,0.035)] focus-within:border-[#EB6E2D]/60 focus-within:ring-2 focus-within:ring-[#EB6E2D]/15 transition-all">
               <Search className="w-4 h-4 text-[#6B5650] flex-shrink-0" aria-hidden="true" />
               <input
@@ -740,298 +719,380 @@ export default function CapturesPage() {
         {workspaceTab === 'threads' ? (
           <ThreadsWorkspaceView
             userId={user?.id}
-            threads={filteredThreads}
+            threads={searchResults.matchedThreads}
+            allCaptures={contextGraph.captures}
+            timelineItemsById={timelineItemsById}
+            sessions={sessions}
+            initialSelectedThreadId={focusedThreadId}
             loading={loadingSessions}
             searchQuery={searchQuery}
             bookmarkedIds={bookmarkedIds}
-            onOpenCapture={(entry) => navigate(entry.to)}
+            onOpenCaptureDetail={(captureId) => setSelectedCaptureId(captureId)}
+            onAttachCaptureToThread={(captureId, threadId) =>
+              handleConnectThread(captureId, threadId, 'Attached inside Thread')
+            }
+            onDetachCaptureFromThread={handleUnlinkThread}
+            onCreateThread={handleCreateThread}
             onToggleBookmark={handleToggleBookmark}
             onArchiveCapture={handleArchiveCapture}
             onOpenChat={(path) => navigate(path)}
-            onArchiveThread={handleArchiveThread}
+            onDeleteThread={handleDeleteThread}
             onThreadRenamed={handleThreadRenamed}
-            onSwitchToCaptures={() => setWorkspaceTab('captures')}
+            onSwitchToCaptures={() => switchWorkspaceTab('captures')}
           />
         ) : (
           <>
-        {/* Filter Chips */}
-        <div
-          role="tablist"
-          aria-label="Filter captures by type"
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 mb-4"
-        >
-          {FILTER_CHIPS.map((chip) => {
-            const Icon = chip.icon;
-            const active = filter === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setFilter(chip.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap flex-shrink-0 border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#FCE7D6] border-transparent text-[#C65214] font-semibold'
-                    : 'bg-[#FFFCF7] border-[#EAE1D3] text-[#2E1412] hover:bg-[#F6EFE4] font-medium shadow-[0_1px_3px_rgba(46,20,18,0.03)]'
-                }`}
+            {/* Editorial Tagline + Dashed Paper Plane Flourish */}
+            <div className="flex items-center justify-between gap-4 pb-3.5">
+              <p className="font-editorial italic text-[14.5px] sm:text-[15.5px] text-[#3B211E] leading-snug">
+                Everything you&apos;ve brought in, and everything that&apos;s unfolding.
+              </p>
+
+              <svg
+                aria-hidden="true"
+                width="140"
+                height="28"
+                viewBox="0 0 140 28"
+                className="hidden sm:block flex-shrink-0 text-[#EB6E2D]"
+                fill="none"
               >
-                {Icon && <Icon className="w-3.5 h-3.5 flex-shrink-0" strokeWidth={1.75} />}
-                <span>{chip.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Month-Based Timeline Navigator */}
-        <section
-          aria-label="Timeline navigation"
-          className="relative mb-6 pt-1 pb-2 border-b border-[#EDE4D7]"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={handlePrevMonth}
-              aria-label="Previous month"
-              title="Previous month"
-              className="w-8 h-8 rounded-full bg-[#FFFCF7] border border-[#E6DDD0] flex items-center justify-center text-[#4A3531] hover:bg-[#F5EFE4] hover:border-[#D9C6B2] transition-colors flex-shrink-0 cursor-pointer shadow-2xs"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-
-            <div className="flex-1 min-w-0 flex flex-col items-center">
-              <div className="flex items-center gap-2">
-                <h2 className="text-[14.5px] sm:text-[15.5px] font-bold text-[#2E1412]">
-                  {showAllMonths || searchQuery.trim().length > 0
-                    ? 'All captures'
-                    : formatMonthHeading(selectedMonthKey)}
-                </h2>
-                {availableMonths.length > 1 && !searchQuery.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAllMonths((prev) => !prev);
-                      setActiveDateKey(null);
-                    }}
-                    className="text-[11px] font-medium text-[#C65214] hover:underline cursor-pointer"
-                  >
-                    {showAllMonths ? 'By month' : `All (${searchedAndTypeFiltered.length})`}
-                  </button>
-                )}
-              </div>
-
-              {/* Date strip driven by real capture dates in the active month */}
-              {monthDateChips.length > 0 && !showAllMonths && !searchQuery.trim() && (
-                <div className="mt-2 flex items-center justify-center gap-2 sm:gap-4 overflow-x-auto no-scrollbar max-w-full px-1">
-                  {monthDateChips.map((dateKey) => {
-                    const isSelected = effectiveActiveDate === dateKey;
-                    return (
-                      <button
-                        key={dateKey}
-                        type="button"
-                        onClick={() => handleSelectDateChip(dateKey)}
-                        className={`px-3 py-0.5 rounded-full text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'border border-[#EB6E2D] bg-[#FFFCF7] text-[#C65214] font-semibold shadow-2xs'
-                            : 'text-[#6B5650] hover:text-[#2E1412] font-medium'
-                        }`}
-                      >
-                        {formatShortDateChip(dateKey)}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                <path
+                  d="M2 22C34 24 64 11 108 16"
+                  stroke="#EA894E"
+                  strokeWidth="1.4"
+                  strokeDasharray="3.5 3.5"
+                  strokeLinecap="round"
+                  opacity="0.75"
+                />
+                <g transform="translate(114, 4) rotate(-6)">
+                  <path
+                    d="M1 9L17 2L11.5 17L8.6 11.4L1 9Z"
+                    fill="#FFFDF9"
+                    stroke="#EB6E2D"
+                    strokeWidth="1.5"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M8.6 11.4L17 2"
+                    stroke="#EB6E2D"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                  />
+                </g>
+              </svg>
             </div>
 
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <button
-                type="button"
-                onClick={handleNextMonth}
-                aria-label="Next month"
-                title="Next month"
-                className="w-8 h-8 rounded-full bg-[#FFFCF7] border border-[#E6DDD0] flex items-center justify-center text-[#4A3531] hover:bg-[#F5EFE4] hover:border-[#D9C6B2] transition-colors cursor-pointer shadow-2xs"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+            {/* Filter Chips */}
+            <div
+              role="tablist"
+              aria-label="Filter captures by type"
+              className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 mb-3.5"
+            >
+              {FILTER_CHIPS.map((chip) => {
+                const Icon = chip.icon;
+                const active = filter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilter(chip.id)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap flex-shrink-0 border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#FCE7D6] border-transparent text-[#C65214] font-semibold'
+                        : 'bg-[#FFFCF7] border-[#EAE1D3] text-[#2E1412] hover:bg-[#F6EFE4] font-medium shadow-[0_1px_3px_rgba(46,20,18,0.03)]'
+                    }`}
+                  >
+                    {Icon && <Icon className="w-3.5 h-3.5 flex-shrink-0" strokeWidth={1.75} />}
+                    <span>{chip.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-              <div ref={calendarRef} className="relative">
+            {/* Soft Cream Month-Based Timeline Navigator Band */}
+            <section
+              aria-label="Timeline navigation"
+              className="relative mb-6 rounded-2xl bg-[#F6F0E6]/85 border border-[#EDE4D7]/75 px-3 sm:px-4 py-2.5"
+            >
+              <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => setCalendarOpen((prev) => !prev)}
-                  aria-label="Select date from calendar"
-                  aria-expanded={calendarOpen}
-                  title="Select date"
-                  className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer shadow-2xs ${
-                    calendarOpen
-                      ? 'bg-[#FCE7D6] border-[#EB6E2D] text-[#C65214]'
-                      : 'bg-[#FFFCF7] border-[#E6DDD0] text-[#4A3531] hover:bg-[#F5EFE4]'
-                  }`}
+                  onClick={handlePrevMonth}
+                  aria-label="Previous month"
+                  title="Previous month"
+                  className="w-8 h-8 rounded-full bg-[#FFFCF7] border border-[#E6DDD0] flex items-center justify-center text-[#4A3531] hover:bg-[#F5EFE4] hover:border-[#D9C6B2] transition-colors flex-shrink-0 cursor-pointer shadow-2xs"
                 >
-                  <CalendarIcon className="w-4 h-4" strokeWidth={1.75} />
+                  <ChevronLeft className="w-4 h-4" />
                 </button>
 
-                {calendarOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-[#FFFCF7] border border-[#E4DBCC] shadow-xl p-3.5 z-50 animate-fade-in">
-                    <div className="flex items-center justify-between mb-2.5">
+                <div className="flex-1 min-w-0 flex flex-col items-center">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[14.5px] sm:text-[15.5px] font-bold text-[#2E1412]">
+                      {showAllMonths || searchQuery.trim().length > 0
+                        ? 'All captures'
+                        : formatMonthHeading(selectedMonthKey)}
+                    </h2>
+                    {availableMonths.length > 1 && !searchQuery.trim() && (
                       <button
                         type="button"
-                        onClick={() =>
-                          setSelectedMonthKey((prev) => shiftMonthKey(prev, -1))
-                        }
-                        aria-label="Calendar previous month"
-                        className="p-1 rounded-lg hover:bg-[#F3ECE0] text-[#4A3531] cursor-pointer"
+                        onClick={() => {
+                          setShowAllMonths((prev) => !prev);
+                          setActiveDateKey(null);
+                        }}
+                        className="text-[11px] font-medium text-[#C65214] hover:underline cursor-pointer"
                       >
-                        <ChevronLeft className="w-4 h-4" />
+                        {showAllMonths ? 'By month' : `All (${searchedAndTypeFiltered.length})`}
                       </button>
-                      <span className="text-xs font-bold text-[#2E1412]">
-                        {formatMonthHeading(selectedMonthKey)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedMonthKey((prev) => shiftMonthKey(prev, 1))
-                        }
-                        aria-label="Calendar next month"
-                        className="p-1 rounded-lg hover:bg-[#F3ECE0] text-[#4A3531] cursor-pointer"
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
-                    </div>
+                    )}
+                  </div>
 
-                    <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-[#8E7A74] mb-1">
-                      {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, idx) => (
-                        <span key={idx}>{d}</span>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-7 gap-1">
-                      {calendarDays.map((cell, idx) => {
-                        if (!cell) return <span key={`empty-${idx}`} className="h-7" />;
-                        const hasCaptures = allCaptureDateSet.has(cell.dateKey);
-                        const isSelected = activeDateKey === cell.dateKey;
+                  {/* Date strip driven by real capture dates in the active month */}
+                  {monthDateChips.length > 0 && !showAllMonths && !searchQuery.trim() && (
+                    <div className="mt-2 pt-2 border-t border-[#EAE0D0]/70 w-full flex items-center justify-center gap-2 sm:gap-5 overflow-x-auto no-scrollbar px-1">
+                      {monthDateChips.map((dateKey) => {
+                        const isSelected = effectiveActiveDate === dateKey;
                         return (
                           <button
-                            key={cell.dateKey}
+                            key={dateKey}
                             type="button"
-                            onClick={() => {
-                              setCalendarOpen(false);
-                              handleSelectDateChip(cell.dateKey);
-                            }}
-                            className={`relative h-7 rounded-lg text-[11px] font-medium flex items-center justify-center transition-colors cursor-pointer ${
+                            onClick={() => handleSelectDateChip(dateKey)}
+                            className={`px-3 py-0.5 rounded-full text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
                               isSelected
-                                ? 'bg-[#EB6E2D] text-white font-semibold'
-                                : hasCaptures
-                                  ? 'bg-[#FCE7D6]/80 text-[#9C3E0E] font-semibold hover:bg-[#F8D6BA]'
-                                  : 'text-[#6B5650] hover:bg-[#F3ECE0]'
+                                ? 'border border-[#EB6E2D] bg-[#FFFCF7] text-[#C65214] font-semibold shadow-2xs'
+                                : 'text-[#6B5650] hover:text-[#2E1412] font-medium'
                             }`}
                           >
-                            {cell.day}
-                            {hasCaptures && !isSelected && (
-                              <span className="absolute bottom-0.5 w-1 h-1 rounded-full bg-[#EB6E2D]" />
-                            )}
+                            {formatShortDateChip(dateKey)}
                           </button>
                         );
                       })}
                     </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleNextMonth}
+                    aria-label="Next month"
+                    title="Next month"
+                    className="w-8 h-8 rounded-full bg-[#FFFCF7] border border-[#E6DDD0] flex items-center justify-center text-[#4A3531] hover:bg-[#F5EFE4] hover:border-[#D9C6B2] transition-colors cursor-pointer shadow-2xs"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+
+                  <div ref={calendarRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setCalendarOpen((prev) => !prev)}
+                      aria-label="Select date from calendar"
+                      aria-expanded={calendarOpen}
+                      title="Select date"
+                      className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer shadow-2xs ${
+                        calendarOpen
+                          ? 'bg-[#FCE7D6] border-[#EB6E2D] text-[#C65214]'
+                          : 'bg-[#FFFCF7] border-[#E6DDD0] text-[#4A3531] hover:bg-[#F5EFE4]'
+                      }`}
+                    >
+                      <CalendarIcon className="w-4 h-4" strokeWidth={1.75} />
+                    </button>
+
+                    {calendarOpen && (
+                      <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-[#FFFCF7] border border-[#E4DBCC] shadow-xl p-3.5 z-50 animate-fade-in">
+                        <div className="flex items-center justify-between mb-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedMonthKey((prev) => shiftMonthKey(prev, -1))
+                            }
+                            aria-label="Calendar previous month"
+                            className="p-1 rounded-lg hover:bg-[#F3ECE0] text-[#4A3531] cursor-pointer"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <span className="text-xs font-bold text-[#2E1412]">
+                            {formatMonthHeading(selectedMonthKey)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedMonthKey((prev) => shiftMonthKey(prev, 1))
+                            }
+                            aria-label="Calendar next month"
+                            className="p-1 rounded-lg hover:bg-[#F3ECE0] text-[#4A3531] cursor-pointer"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-[#8E7A74] mb-1">
+                          {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, idx) => (
+                            <span key={idx}>{d}</span>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-1">
+                          {calendarDays.map((cell, idx) => {
+                            if (!cell) return <span key={`empty-${idx}`} className="h-7" />;
+                            const hasCaptures = allCaptureDateSet.has(cell.dateKey);
+                            const isSelected = activeDateKey === cell.dateKey;
+                            return (
+                              <button
+                                key={cell.dateKey}
+                                type="button"
+                                onClick={() => {
+                                  setCalendarOpen(false);
+                                  handleSelectDateChip(cell.dateKey);
+                                }}
+                                className={`relative h-7 rounded-lg text-[11px] font-medium flex items-center justify-center transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#EB6E2D] text-white font-semibold'
+                                    : hasCaptures
+                                      ? 'bg-[#FCE7D6]/80 text-[#9C3E0E] font-semibold hover:bg-[#F8D6BA]'
+                                      : 'text-[#6B5650] hover:bg-[#F3ECE0]'
+                                }`}
+                              >
+                                {cell.day}
+                                {hasCaptures && !isSelected && (
+                                  <span className="absolute bottom-0.5 w-1 h-1 rounded-full bg-[#EB6E2D]" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Main Winding Capture Timeline */}
+            {loadingSessions ? (
+              <div className="pl-[28px] sm:pl-[54px] space-y-3.5">
+                {[0, 1, 2].map((idx) => (
+                  <div
+                    key={idx}
+                    className="h-[110px] rounded-[18px] bg-[#FFFCF7] border border-[#EAE1D3] animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : dateGroups.length === 0 ? (
+              <div className="rounded-2xl bg-[#FFFCF7] border border-[#E7DEC9] px-6 py-12 text-center shadow-2xs">
+                <Scan className="w-8 h-8 text-[#8E7A74]/60 mx-auto mb-3" strokeWidth={1.6} />
+                <h3 className="text-[15.5px] font-bold text-[#2E1412]">
+                  {searchQuery.trim() || filter !== 'all'
+                    ? 'No matching captures found'
+                    : 'No captures in this month'}
+                </h3>
+                <p className="text-[13px] text-[#6B5650] mt-1 max-w-md mx-auto">
+                  {searchQuery.trim() || filter !== 'all'
+                    ? 'Try clearing your search or switching capture filters.'
+                    : availableMonths.length > 0
+                      ? 'Select another month above or view all captures across dates.'
+                      : 'Use the + button anytime to save a link, screenshot, document, note, or conversation.'}
+                </p>
+                {(searchQuery.trim() ||
+                  filter !== 'all' ||
+                  (!showAllMonths && availableMonths.length > 0)) && (
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    {(searchQuery.trim() || filter !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setFilter('all');
+                        }}
+                        className="px-4 py-1.5 rounded-full bg-[#FCE7D6] text-[#C65214] text-xs font-semibold hover:bg-[#F9D8BD] transition-colors cursor-pointer"
+                      >
+                        Reset filters
+                      </button>
+                    )}
+                    {!showAllMonths && availableMonths.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllMonths(true)}
+                        className="px-4 py-1.5 rounded-full bg-[#F5EFE4] text-[#2E1412] text-xs font-semibold hover:bg-[#ECE2D1] transition-colors cursor-pointer"
+                      >
+                        Show all {searchedAndTypeFiltered.length} captures
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Main Winding Capture Timeline */}
-        {loadingSessions ? (
-          <div className="pl-[28px] sm:pl-[54px] space-y-3.5">
-            {[0, 1, 2].map((idx) => (
-              <div
-                key={idx}
-                className="h-[110px] rounded-[18px] bg-[#FFFCF7] border border-[#EAE1D3] animate-pulse"
-              />
-            ))}
-          </div>
-        ) : dateGroups.length === 0 ? (
-          <div className="rounded-2xl bg-[#FFFCF7] border border-[#E7DEC9] px-6 py-12 text-center shadow-2xs">
-            <Scan className="w-8 h-8 text-[#8E7A74]/60 mx-auto mb-3" strokeWidth={1.6} />
-            <h3 className="text-[15.5px] font-bold text-[#2E1412]">
-              {searchQuery.trim() || filter !== 'all'
-                ? 'No matching captures found'
-                : 'No captures in this month'}
-            </h3>
-            <p className="text-[13px] text-[#6B5650] mt-1 max-w-md mx-auto">
-              {searchQuery.trim() || filter !== 'all'
-                ? 'Try clearing your search or switching capture filters.'
-                : availableMonths.length > 0
-                  ? 'Select another month above or view all captures across dates.'
-                  : 'Use the + button anytime to save a link, screenshot, document, note, or conversation.'}
-            </p>
-            {(searchQuery.trim() || filter !== 'all' || (!showAllMonths && availableMonths.length > 0)) && (
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {(searchQuery.trim() || filter !== 'all') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setFilter('all');
-                    }}
-                    className="px-4 py-1.5 rounded-full bg-[#FCE7D6] text-[#C65214] text-xs font-semibold hover:bg-[#F9D8BD] transition-colors cursor-pointer"
-                  >
-                    Reset filters
-                  </button>
-                )}
-                {!showAllMonths && availableMonths.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllMonths(true)}
-                    className="px-4 py-1.5 rounded-full bg-[#F5EFE4] text-[#2E1412] text-xs font-semibold hover:bg-[#ECE2D1] transition-colors cursor-pointer"
-                  >
-                    Show all {searchedAndTypeFiltered.length} captures
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        ) : (
-          <WindingCaptureTrail nodeColors={nodeColors} layoutKey={layoutKey}>
-            {dateGroups.map((group) => (
-              <section
-                key={group.dateKey}
-                ref={(el) => {
-                  dateGroupRefs.current[group.dateKey] = el;
-                }}
-                aria-label={group.heading}
-                className="scroll-mt-6"
+            ) : (
+              <WindingCaptureTrail
+                nodeColors={nodeColors}
+                layoutKey={layoutKey}
+                showTopPlane={false}
               >
-                <div className="flex items-baseline gap-2 mb-3">
-                  <h3 className="text-[15.5px] sm:text-[16.5px] font-bold text-[#2E1412]">
-                    {group.heading}
-                  </h3>
-                  <span className="text-[12.5px] text-[#7D6660] font-medium">
-                    · {group.entries.length}{' '}
-                    {group.entries.length === 1 ? 'capture' : 'captures'}
-                  </span>
-                </div>
+                {dateGroups.map((group) => (
+                  <section
+                    key={group.dateKey}
+                    ref={(el) => {
+                      dateGroupRefs.current[group.dateKey] = el;
+                    }}
+                    aria-label={group.heading}
+                    className="scroll-mt-6"
+                  >
+                    <div className="inline-flex items-baseline gap-2.5 mb-3 rounded-xl bg-[#F7EFE2] px-3.5 py-1.5 border border-[#EDE3D3]/70">
+                      <h3 className="text-[15.5px] sm:text-[16.5px] font-bold text-[#2E1412]">
+                        {group.heading}
+                      </h3>
+                      <span className="text-[12.5px] text-[#7D6660] font-medium">
+                        {group.entries.length}{' '}
+                        {group.entries.length === 1 ? 'capture' : 'captures'}
+                      </span>
+                    </div>
 
-                <div className="space-y-3">
-                  {group.entries.map((item) => (
-                    <CaptureTimelineCard
-                      key={item.id}
-                      item={item}
-                      isBookmarked={bookmarkedIds.has(item.id)}
-                      onOpen={(entry) => navigate(entry.to)}
-                      onToggleBookmark={handleToggleBookmark}
-                      onArchive={handleArchiveCapture}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))}
-          </WindingCaptureTrail>
-        )}
+                    <div className="space-y-3">
+                      {group.entries.map((item) => (
+                        <CaptureTimelineCard
+                          key={item.id}
+                          item={item}
+                          isBookmarked={bookmarkedIds.has(item.id)}
+                          onOpen={(entry) => setSelectedCaptureId(entry.id)}
+                          onOpenConversation={(entry) => navigate(entry.to)}
+                          onToggleBookmark={handleToggleBookmark}
+                          onArchive={handleArchiveCapture}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </WindingCaptureTrail>
+            )}
           </>
         )}
       </div>
+
+      {/* Canonical Capture Inspector & M:N Thread Connection Modal */}
+      <CaptureDetailModal
+        capture={selectedCapture}
+        allThreads={contextGraph.threads}
+        suggestions={selectedCaptureSuggestions}
+        isBookmarked={selectedCapture ? bookmarkedIds.has(selectedCapture.id) : false}
+        onClose={() => setSelectedCaptureId(null)}
+        onConnectThread={handleConnectThread}
+        onUnlinkThread={handleUnlinkThread}
+        onCreateThreadAndConnect={handleCreateThreadAndConnect}
+        onAcceptSuggestion={handleAcceptSuggestion}
+        onDismissSuggestion={handleDismissSuggestion}
+        onUpdateUserReason={handleUpdateUserReason}
+        onOpenThread={(threadId) => {
+          setSelectedCaptureId(null);
+          setFocusedThreadId(threadId);
+          switchWorkspaceTab('threads');
+        }}
+        onOpenConversation={(cap) => {
+          setSelectedCaptureId(null);
+          navigate(cap.to);
+        }}
+        onToggleBookmark={handleToggleBookmark}
+        onArchiveCapture={handleArchiveCapture}
+      />
     </div>
   );
 }
