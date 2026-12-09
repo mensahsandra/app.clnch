@@ -54,6 +54,7 @@ function mapRowToOpportunity(row: Record<string, unknown>): Opportunity {
     lastCheckedAt: undefined,
     changeSummary: undefined,
     archived: row.status === 'archived',
+    createdAt: (row.created_at as string | undefined) || undefined,
   };
 }
 

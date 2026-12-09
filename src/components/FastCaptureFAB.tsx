@@ -3,12 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import FastCaptureModal, { type CaptureData } from './FastCaptureModal';
 import { useFastCapture, type InteractiveCaptureProgress } from '../context/FastCaptureContext';
+import { useAuth } from '../context/AuthContext';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
+import { saveStoredCaptureMeta, type CaptureMediaType } from '../services/captureService';
 import { analytics } from '../services/analytics';
 
 export default function FastCaptureFAB() {
   const [modalOpen, setModalOpen] = useState(false);
   const { captureUrlInteractive } = useFastCapture();
+  const { user } = useAuth();
   const navigate = useNavigate();
 
   const handleSubmit = async (
@@ -54,6 +57,20 @@ export default function FastCaptureFAB() {
         },
         onProgress
       );
+      saveStoredCaptureMeta(user?.id, {
+        id: `sess-${result.sessionId}`,
+        sessionId: result.sessionId,
+        opportunityId: result.opportunity?.id,
+        captureType: 'link',
+        title: result.opportunity?.title || data.title,
+        reason: data.whyNote,
+        summary: result.extraction?.description || result.opportunity?.description,
+        sourceLabel: result.opportunity?.org || data.sourceInfo?.origin,
+        sourceUrl: data.link,
+        thumbnailDataUrl: data.screenshotPreviews?.[0],
+        threadLabel: result.extraction?.category || result.opportunity?.category,
+        createdAt: new Date().toISOString(),
+      });
       return { sessionId: result.sessionId };
     }
 
@@ -96,6 +113,41 @@ export default function FastCaptureFAB() {
     const messageContent = parts.join('\n\n') || 'Captured item into CLNCH workspace.';
 
     await appendSessionMessage(session.id, 'user', messageContent);
+
+    const resolveCaptureType = (): CaptureMediaType => {
+      if (data.captureKind === 'screenshot' || (data.screenshotPreviews && data.screenshotPreviews.length > 0)) {
+        return 'screenshot';
+      }
+      if (data.captureKind === 'document' || (data.attachedFileNames && data.attachedFileNames.length > 0)) {
+        return 'document';
+      }
+      if (data.captureKind === 'conversation') {
+        return 'conversation';
+      }
+      if (data.link && !data.sourceInfo?.hasSourceRemoved) {
+        return 'link';
+      }
+      return 'note';
+    };
+
+    const resolvedFileName = data.attachedFileNames?.[0];
+    const resolvedFileExt = resolvedFileName?.split('.').pop()?.toUpperCase();
+
+    saveStoredCaptureMeta(user?.id, {
+      id: `sess-${session.id}`,
+      sessionId: session.id,
+      captureType: resolveCaptureType(),
+      title: displayTitle,
+      reason: data.whyNote || data.description,
+      summary: data.description,
+      sourceLabel,
+      sourceUrl: data.sourceInfo?.hasSourceRemoved ? undefined : data.link,
+      thumbnailDataUrl: data.screenshotPreviews?.[0],
+      fileName: resolvedFileName,
+      fileType: resolvedFileExt,
+      threadLabel: data.categoryHints?.[0],
+      createdAt: session.created_at || new Date().toISOString(),
+    });
 
     onProgress?.({
       stage: 'complete',

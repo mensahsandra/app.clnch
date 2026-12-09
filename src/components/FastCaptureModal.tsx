@@ -38,6 +38,9 @@ export interface CaptureData {
   categoryHints?: string[];
   screenshots?: File[];
   screenshotPreviews?: string[];
+  captureKind?: CaptureKind;
+  whyNote?: string;
+  attachedFileNames?: string[];
   destination: 'new_chat' | 'existing_chat';
   targetSessionId?: string;
   sourceInfo?: {
@@ -656,6 +659,9 @@ export default function FastCaptureModal({
         screenshotPreviews: filePreviews
           .map((p) => p.url)
           .filter((u): u is string => Boolean(u)),
+        captureKind: selectedKind ?? undefined,
+        whyNote: trimmedWhy || (selectedTags.length > 0 ? selectedTags.join(', ') : undefined),
+        attachedFileNames: nonImageNames.length > 0 ? nonImageNames : undefined,
         destination: 'new_chat',
         sourceInfo: {
           origin: urlCandidate ? extractDomain(urlCandidate) : kindTitle,

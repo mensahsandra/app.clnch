@@ -45,6 +45,7 @@ export interface Opportunity {
   lastCheckedAt?: string;
   changeSummary?: string;
   archived?: boolean;
+  createdAt?: string;
 }
 
 export type InquiryStage =

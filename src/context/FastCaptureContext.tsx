@@ -171,6 +171,7 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
         location: oppFields.location,
         description: oppFields.description,
         award_value: oppFields.award_value,
+        createdAt: new Date().toISOString(),
       };
 
       addOpportunity(opp);
