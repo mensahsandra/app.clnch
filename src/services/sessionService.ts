@@ -1,13 +1,24 @@
 import { supabase } from './supabase';
 import type { InquiryStage, ApplicationSession, ApplicationAnswer } from '../types';
-import type { AssessmentResultData, ClnchPreparedAction } from '../types/intelligence';
+import type {
+  Artifact,
+  AssessmentResultData,
+  ClnchPreparedAction,
+  ContentUnderstanding,
+  ContextualSuggestedAction,
+} from '../types/intelligence';
 
 export interface LocalSessionMetadata {
   inquiryQuery?: string;
   stage?: InquiryStage;
   assessment?: AssessmentResultData;
   preparedActions?: ClnchPreparedAction[];
+  artifacts?: Artifact[];
+  contentUnderstanding?: ContentUnderstanding;
+  suggestedActions?: ContextualSuggestedAction[];
   notes?: string;
+  projectId?: string;
+  projectTitle?: string;
 }
 
 const LOCAL_STORAGE_METADATA_KEY = 'clnch_session_metadata_map';
@@ -231,6 +242,7 @@ export async function updateSessionStage(
 }
 
 const PINNED_STORAGE_KEY = 'clnch_pinned_session_ids';
+const LOCKED_STORAGE_KEY = 'clnch_locked_session_ids';
 
 export function getPinnedSessionIds(): string[] {
   try {
@@ -248,6 +260,27 @@ export function togglePinSessionId(sessionId: string): boolean {
     const updated = isPinned ? current.filter((id) => id !== sessionId) : [sessionId, ...current];
     localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(updated));
     return !isPinned;
+  } catch {
+    return false;
+  }
+}
+
+export function getLockedSessionIds(): string[] {
+  try {
+    const raw = localStorage.getItem(LOCKED_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function toggleLockSessionId(sessionId: string): boolean {
+  try {
+    const current = getLockedSessionIds();
+    const isLocked = current.includes(sessionId);
+    const updated = isLocked ? current.filter((id) => id !== sessionId) : [sessionId, ...current];
+    localStorage.setItem(LOCKED_STORAGE_KEY, JSON.stringify(updated));
+    return !isLocked;
   } catch {
     return false;
   }
@@ -310,9 +343,11 @@ export async function deleteConversationSession(sessionId: string): Promise<bool
     await supabase.from('application_answers').delete().eq('session_id', sessionId);
     // 2. Delete session
     const { error } = await supabase.from('application_sessions').delete().eq('id', sessionId);
-    // 3. Remove pin if pinned
+    // 3. Remove pin & lock if present
     const pinned = getPinnedSessionIds().filter((id) => id !== sessionId);
     localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(pinned));
+    const locked = getLockedSessionIds().filter((id) => id !== sessionId);
+    localStorage.setItem(LOCKED_STORAGE_KEY, JSON.stringify(locked));
     return !error;
   } catch (err) {
     console.warn('Failed to delete session in DB:', err);

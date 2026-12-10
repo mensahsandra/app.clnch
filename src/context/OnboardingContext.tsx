@@ -89,16 +89,18 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   });
   const [tips, setTips] = useState<Record<string, boolean>>({});
 
-  // Sync state when user changes or loads from Supabase
+  const userId = user?.id ?? null;
+
+  // Sync state when user ID changes
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       setState(DEFAULT_STATE);
       setTips({});
       setLoading(false);
       return;
     }
 
-    const cached = getCachedState(user.id);
+    const cached = getCachedState(userId);
     if (cached) {
       setState(cached);
       setLoading(false);
@@ -117,7 +119,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
         const { data: profile } = await supabase
           .from('user_profiles')
           .select('*')
-          .eq('user_id', user.id)
+          .eq('user_id', userId)
           .maybeSingle();
 
         if (!isMounted) return;
@@ -140,14 +142,14 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
             spotlightStep: profile.spotlight_tour_step ?? 0,
           };
           setState(nextState);
-          setCachedState(user.id, nextState);
+          setCachedState(userId, nextState);
         }
 
         // Load tips
         const { data: tipsData } = await supabase
           .from('user_tips')
           .select('tip_id, dismissed')
-          .eq('user_id', user.id);
+          .eq('user_id', userId);
 
         if (!isMounted) return;
 
@@ -173,7 +175,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     return () => {
       isMounted = false;
     };
-  }, [user]);
+  }, [userId]);
 
   const updateProfile = useCallback((patch: Partial<OnboardingProfile>) => {
     setState((prev) => {

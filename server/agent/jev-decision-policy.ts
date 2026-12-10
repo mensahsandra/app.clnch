@@ -11,7 +11,11 @@ import type {
   NextCapabilityDecision,
   HumanReviewDecision,
 } from './decision-boundary';
-import { DeterministicRuleDecisionPolicy } from './decision-boundary';
+import {
+  DeterministicRuleDecisionPolicy,
+  resolveTaskModeIntent,
+  resolveTaskModeCapability,
+} from './decision-boundary';
 import { JevClient, type JevChoiceAnswer } from './jev-client';
 
 /**
@@ -50,6 +54,9 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
     inquiry: string,
     context: AgentContext
   ): Promise<DecisionIntentClassification> {
+    const modeIntent = resolveTaskModeIntent(context.taskMode, inquiry);
+    if (modeIntent) return modeIntent;
+
     if (!this.isConfigured) {
       return this.fallbackPolicy.classifyIntent(inquiry, context);
     }
@@ -122,6 +129,9 @@ export class JevDecisionPolicy implements DecisionPolicyBoundary {
         reason: 'Inquiry contains a direct URL requiring web intelligence retrieval.',
       };
     }
+
+    const modeDecision = resolveTaskModeCapability(context.taskMode, inquiry, context);
+    if (modeDecision) return modeDecision;
 
     if (!this.isConfigured) {
       return this.fallbackPolicy.selectNextCapability(inquiry, context);

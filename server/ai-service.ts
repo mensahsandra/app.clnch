@@ -213,7 +213,7 @@ async function emitGeminiUsage(params: {
 async function generateWithFallback(
   contents: string | any[],
   isJson = false,
-  meta?: { operation: string; tracking?: AiTrackingContext }
+  meta?: { operation: string; tracking?: AiTrackingContext; thinkingLevel?: ThinkingLevel }
 ): Promise<string | null> {
   const ai = getAiClient();
   if (!ai) {
@@ -231,7 +231,7 @@ async function generateWithFallback(
           model,
           contents: contents as any,
           config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            thinkingConfig: { thinkingLevel: meta?.thinkingLevel || ThinkingLevel.LOW },
             ...(isJson ? { responseMimeType: 'application/json' } : {}),
           },
         });
@@ -535,7 +535,8 @@ export async function chatWithOpportunityCoach(
   assessment?: AssessmentResult,
   attachments?: Array<{ name?: string; type?: string; dataUrl?: string }>,
   tracking?: AiTrackingContext,
-  threadContext?: ThreadContext
+  threadContext?: ThreadContext,
+  options?: { taskMode?: string; deepThink?: boolean }
 ): Promise<{ reply: string; source: string }> {
   const systemPrompt = buildAssistantSystemPrompt({
     opportunity,
@@ -544,6 +545,7 @@ export async function chatWithOpportunityCoach(
     pageContent,
     assessment,
     threadContext,
+    taskMode: options?.taskMode,
   });
 
   const historyFormatted = conversationHistory
@@ -582,8 +584,14 @@ Assistant:`;
     }
   }
 
+  const useDeeperThinking =
+    Boolean(options?.deepThink) ||
+    options?.taskMode === 'research' ||
+    options?.taskMode === 'analyze';
+
   const reply = await generateWithFallback(requestContents, false, {
     operation: 'opportunity_coach_chat',
+    thinkingLevel: useDeeperThinking ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
     tracking: {
       ...tracking,
       feature: tracking?.feature || 'ai_chat',
@@ -593,8 +601,12 @@ Assistant:`;
     const oppTitle = opportunity.title || 'this opportunity';
     const org = opportunity.org ? ` by ${opportunity.org}` : '';
     const dl = opportunity.deadline ? ` (Deadline: ${opportunity.deadline})` : '';
+    const modeNote =
+      options?.taskMode && options.taskMode !== 'auto'
+        ? ` Active task mode: **${options.taskMode.replace(/_/g, ' ')}**.`
+        : '';
     return {
-      reply: `I have loaded context for **${oppTitle}**${org}.${dl}\n\nTo enable live interactive AI analysis, please attach a Gemini API key in the AI Studio **Settings > Secrets** panel. In the meantime, you can review requirements, schedule deadlines, and prepare your next action.`,
+      reply: `I have loaded context for **${oppTitle}**${org}.${dl}${modeNote}\n\nTo enable live interactive AI analysis, please attach a Gemini API key in the AI Studio **Settings > Secrets** panel. In the meantime, you can review requirements, schedule deadlines, and prepare your next action.`,
       source: 'system_context',
     };
   }

@@ -331,11 +331,18 @@ export async function executeAgentInquiry(
     opportunityContext?: Record<string, unknown>;
     conversationHistory?: { role: 'user' | 'assistant'; content: string }[];
     currentStage?: string;
+    taskMode?: import('../types/intelligence').ClnchTaskMode;
     parameters?: Record<string, unknown>;
     signal?: AbortSignal;
   }
 ): Promise<import('../types/intelligence').AgentInquiryResult> {
   const headers = await getAuthHeaders();
+  const resolvedTaskMode =
+    context?.taskMode ||
+    (typeof context?.parameters?.taskMode === 'string'
+      ? (context.parameters.taskMode as import('../types/intelligence').ClnchTaskMode)
+      : 'auto');
+
   const response = await fetch('/api/agent/inquiry', {
     method: 'POST',
     headers,
@@ -346,6 +353,7 @@ export async function executeAgentInquiry(
       opportunityContext: context?.opportunityContext,
       conversationHistory: context?.conversationHistory,
       currentStage: context?.currentStage,
+      taskMode: resolvedTaskMode,
       parameters: context?.parameters,
     }),
   });

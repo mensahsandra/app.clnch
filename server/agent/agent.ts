@@ -355,64 +355,104 @@ export class ClnchAgent {
         });
 
         if (!toolResult.success) {
-          state.fail(toolResult.error || `Tool ${toolName} failed.`);
-          return state.toResult();
-        }
+          const isQueryOnlyDiscovery =
+            toolName === 'retrieve_web' &&
+            !capabilityDecision.parameters?.url &&
+            (state.taskMode === 'research' ||
+              state.taskMode === 'find_opportunities' ||
+              state.taskMode === 'find_people');
 
-        // Record discovery or Alexandria specialized sources and pass to Gemini synthesis
-        if (toolName === 'retrieve_web' && toolResult.data) {
-          const webOut = toolResult.data as RetrieveWebOutput;
-          retrievedPageContent = webOut.markdown;
+          if (isQueryOnlyDiscovery) {
+            retrievedPageContent = `Live web search could not complete (${toolResult.error || 'provider unavailable'}). Answer strictly using loaded capture/opportunity/profile context and explicitly disclose that live web search results were unavailable.`;
+          } else {
+            state.fail(toolResult.error || `Tool ${toolName} failed.`);
+            return state.toResult();
+          }
+        } else {
+          // Record discovery or Alexandria specialized sources and pass to Gemini synthesis
+          if (toolName === 'retrieve_web' && toolResult.data) {
+            const webOut = toolResult.data as RetrieveWebOutput;
+            retrievedPageContent = webOut.markdown;
 
-          if (Array.isArray(webOut.sources)) {
-            webOut.sources.slice(0, 6).forEach((src, idx) => {
-              state.addArtifact({
-                id: `art_disc_src_${Date.now()}_${idx}`,
-                category: 'sources',
-                title: src.title || src.url,
-                type: 'webpage',
-                url: src.url,
-                content: src.snippet || `Source discovered via ${webOut.provider}`,
-                metadata: {
-                  provider: src.provider || webOut.provider,
-                  capability: webOut.capability,
-                  publishedDate: src.publishedDate,
-                  retrievedAt: webOut.provenance?.retrievedAt,
-                },
-                createdAt: new Date().toISOString(),
+            if (Array.isArray(webOut.sources)) {
+              webOut.sources.slice(0, 6).forEach((src, idx) => {
+                state.addArtifact({
+                  id: `art_disc_src_${Date.now()}_${idx}`,
+                  category: 'sources',
+                  title: src.title || src.url,
+                  type: 'webpage',
+                  url: src.url,
+                  content: src.snippet || `Source discovered via ${webOut.provider}`,
+                  metadata: {
+                    provider: src.provider || webOut.provider,
+                    capability: webOut.capability,
+                    publishedDate: src.publishedDate,
+                    retrievedAt: webOut.provenance?.retrievedAt,
+                    taskMode: state.taskMode,
+                  },
+                  createdAt: new Date().toISOString(),
+                });
               });
+            }
+
+            state.addArtifact({
+              id: `art_web_res_${Date.now()}`,
+              category: 'research',
+              title: webOut.title || 'Web Intelligence Findings',
+              type: 'structured_notes',
+              content: webOut.markdown.slice(0, 1200),
+              metadata: {
+                provider: webOut.provider,
+                capability: webOut.capability,
+                provenance: webOut.provenance,
+                routing: webOut.routing,
+                usageAttribution: webOut.usageAttribution,
+                taskMode: state.taskMode,
+              },
+              createdAt: new Date().toISOString(),
             });
           }
 
-          state.addArtifact({
-            id: `art_web_res_${Date.now()}`,
-            category: 'research',
-            title: webOut.title || 'Web Intelligence Findings',
-            type: 'structured_notes',
-            content: webOut.markdown.slice(0, 1200),
-            metadata: {
-              provider: webOut.provider,
-              capability: webOut.capability,
-              provenance: webOut.provenance,
-              routing: webOut.routing,
-              usageAttribution: webOut.usageAttribution,
-            },
-            createdAt: new Date().toISOString(),
-          });
-        }
-
-        // If tool generated assessment data, record research artifact
-        if (toolName === 'assess_fit' && toolResult.data) {
-          const fitData = toolResult.data as { assessment?: { summary?: string; fit_rating?: string } };
-          if (fitData.assessment?.summary) {
-            state.addArtifact({
-              id: `art_assess_${Date.now()}`,
-              category: 'research',
-              title: `Fit Assessment: ${fitData.assessment.fit_rating?.toUpperCase() || 'EVALUATED'}`,
-              type: 'assessment_report',
-              content: fitData.assessment.summary,
-              createdAt: new Date().toISOString(),
-            });
+          // If tool generated assessment data, store structured assessment and record research artifact
+          if (toolName === 'assess_fit' && toolResult.data) {
+            const fitData = toolResult.data as {
+              fit_rating?: 'strong' | 'moderate' | 'weak';
+              summary?: string;
+              matching_criteria?: string[];
+              missing_criteria?: string[];
+              recommendations?: string[];
+              assessment?: {
+                fit_rating?: 'strong' | 'moderate' | 'weak';
+                summary?: string;
+                matching_criteria?: string[];
+                missing_criteria?: string[];
+                recommendations?: string[];
+              };
+            };
+            const resolvedAssessment = fitData.assessment || fitData;
+            if (resolvedAssessment?.summary && resolvedAssessment?.fit_rating) {
+              state.assessment = {
+                fit_rating: resolvedAssessment.fit_rating,
+                summary: resolvedAssessment.summary,
+                matching_criteria: Array.isArray(resolvedAssessment.matching_criteria)
+                  ? resolvedAssessment.matching_criteria
+                  : [],
+                missing_criteria: Array.isArray(resolvedAssessment.missing_criteria)
+                  ? resolvedAssessment.missing_criteria
+                  : [],
+                recommendations: Array.isArray(resolvedAssessment.recommendations)
+                  ? resolvedAssessment.recommendations
+                  : [],
+              };
+              state.addArtifact({
+                id: `art_assess_${Date.now()}`,
+                category: 'research',
+                title: `Fit Assessment: ${resolvedAssessment.fit_rating.toUpperCase()}`,
+                type: 'assessment_report',
+                content: resolvedAssessment.summary,
+                createdAt: new Date().toISOString(),
+              });
+            }
           }
         }
       }
@@ -447,15 +487,32 @@ export class ClnchAgent {
           retrievedPageContent,
           state.context.userProfile,
           state.context.voiceProfile,
-          undefined,
+          state.assessment,
           attachments,
           {
             userId: state.userId,
             accountId: state.context.accountId,
             sessionId: state.sessionId,
             feature: 'agent_orchestration',
+          },
+          undefined,
+          {
+            taskMode: state.taskMode,
+            deepThink: Boolean(input.parameters?.deepThink),
           }
         );
+
+        if (state.taskMode === 'create' && coachResponse.source === 'gemini' && coachResponse.reply.trim()) {
+          state.addArtifact({
+            id: `art_create_${Date.now()}`,
+            category: 'drafts',
+            title: `Draft: ${state.conversationTitle || input.inquiry.slice(0, 40)}`,
+            type: 'generated_draft',
+            content: coachResponse.reply.trim(),
+            metadata: { taskMode: 'create' },
+            createdAt: new Date().toISOString(),
+          });
+        }
 
         state.complete(coachResponse.reply);
       } catch (coachErr: unknown) {

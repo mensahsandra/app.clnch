@@ -43,7 +43,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updateAuth = useCallback((s: Session | null, u: User | null) => {
     setSession(s);
-    setUser(u);
+    setUser((prev) => {
+      if (
+        prev &&
+        u &&
+        prev.id === u.id &&
+        prev.email === u.email &&
+        prev.updated_at === u.updated_at
+      ) {
+        return prev;
+      }
+      return u;
+    });
     if (u?.id) {
       analytics.identifyUser(u.id);
     }

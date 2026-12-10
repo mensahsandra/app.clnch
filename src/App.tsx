@@ -35,6 +35,7 @@ function Layout() {
   const location = useLocation();
   const { layoutMarginLeft } = useSidebar();
   const isDirectChatPage = location.pathname.startsWith('/chat/');
+  const isChatRoute = isDirectChatPage || location.pathname.startsWith('/chats');
 
   return (
     <div className="flex h-[100dvh] bg-cream overflow-hidden">
@@ -72,7 +73,7 @@ function Layout() {
           </Routes>
         )}
       </div>
-      <FastCaptureFAB />
+      {!isChatRoute && <FastCaptureFAB />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { supabase } from '../services/supabase';
 import { useAuth } from './AuthContext';
 import type { Opportunity } from '../types';
@@ -60,17 +60,23 @@ function mapRowToOpportunity(row: Record<string, unknown>): Opportunity {
 
 export function OpportunitiesProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const userId = user?.id ?? null;
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const loadedForUserRef = useRef<string | null>(null);
 
-  const fetchOpportunities = useCallback(async () => {
-    if (!user) {
+  const fetchOpportunities = useCallback(async (forceSpinner = false) => {
+    if (!userId) {
+      loadedForUserRef.current = null;
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    const isInitialForUser = loadedForUserRef.current !== userId;
+    if (isInitialForUser || forceSpinner) {
+      setLoading(true);
+    }
     setError(null);
 
     try {
@@ -83,16 +89,17 @@ export function OpportunitiesProvider({ children }: { children: ReactNode }) {
 
       const mapped = (data || []).map(mapRowToOpportunity);
       setOpportunities(mapped);
+      loadedForUserRef.current = userId;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load opportunities';
       setError(message);
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
-    fetchOpportunities();
+    fetchOpportunities(false);
   }, [fetchOpportunities]);
 
   const addOpportunity = useCallback((opp: Opportunity) => {

@@ -328,6 +328,21 @@ input:-webkit-autofill:active {
   background: var(--color-cream-fill);
 }
 
+.recents-faded-dashes {
+  height: 1px;
+  width: 100%;
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--sidebar-text-muted) 0,
+    var(--sidebar-text-muted) 5px,
+    transparent 5px,
+    transparent 10px
+  );
+  opacity: 0.5;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 16%, #000 84%, transparent 100%);
+}
+
 /* ── ballScaleRippleMultiple (NVActivityIndicatorView recreation) ── */
 @keyframes ball-scale-ripple-multiple {
   0% {
@@ -355,6 +370,19 @@ input:-webkit-autofill:active {
   animation: ball-scale-ripple-multiple 1.25s cubic-bezier(0.21, 0.53, 0.56, 0.8) 0.5s infinite;
 }
 
+@keyframes chat-title-marquee {
+  0%, 15% {
+    transform: translateX(0);
+  }
+  82%, 100% {
+    transform: translateX(var(--marquee-offset, 0px));
+  }
+}
+
+.chat-history-item:hover .chat-title-marquee-active {
+  animation: chat-title-marquee var(--marquee-duration, 4.2s) linear infinite alternate;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ball-scale-ripple-multiple .ring-item-1 {
     animation: none !important;
@@ -375,5 +403,8 @@ input:-webkit-autofill:active {
     opacity: 1 !important;
     transform: none !important;
   }
+  .chat-history-item:hover .chat-title-marquee-active {
+    animation: none !important;
+    transform: none !important;
+  }
 }
-

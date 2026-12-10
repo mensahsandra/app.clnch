@@ -181,6 +181,43 @@ export interface AssistantSystemPromptOptions {
   pageContent?: string;
   assessment?: AssessmentResult;
   threadContext?: ThreadContext;
+  taskMode?: string;
+}
+
+function buildTaskModeDirective(taskMode?: string): string {
+  switch (taskMode) {
+    case 'research':
+      return (
+        '=== ACTIVE TASK MODE: RESEARCH ===\n' +
+        'The user explicitly selected Research mode. Explore, compare, and synthesize from retrieved/verified sources. ' +
+        'Cite concrete source domains/titles when available, clearly flag gaps or unverified claims, and highlight key facts rather than guessing.'
+      );
+    case 'find_opportunities':
+      return (
+        '=== ACTIVE TASK MODE: FIND OPPORTUNITIES ===\n' +
+        'The user explicitly selected Find Opportunities mode. Focus on discovering relevant scholarships, fellowships, grants, jobs, internships, or programs aligned with the user context and query. ' +
+        'Only present specific opportunities backed by retrieved search results or loaded context, including eligibility highlights, deadlines, and verified links where known. Never invent program names, URLs, or deadlines.'
+      );
+    case 'find_people':
+      return (
+        '=== ACTIVE TASK MODE: FIND PEOPLE ===\n' +
+        'The user explicitly selected Find People mode. Identify relevant mentors, program coordinators, faculty, founders, alumni, or decision-makers related to this capture or query based strictly on retrieved sources and context. ' +
+        'Highlight their role, relevance, and respectful outreach angles. Never fabricate emails, social handles, or personal contact details.'
+      );
+    case 'analyze':
+      return (
+        '=== ACTIVE TASK MODE: ANALYZE ===\n' +
+        'The user explicitly selected Analyze mode. Break down criteria, trade-offs, profile fit, gaps, risks, and strategic value methodically. ' +
+        'Separate observed source facts from your analytical judgment, and be candid about missing criteria or unanswered requirements.'
+      );
+    case 'create':
+      return (
+        '=== ACTIVE TASK MODE: CREATE ===\n' +
+        'The user explicitly selected Create mode. Draft, outline, plan, or build concrete written material (such as a personal statement, outreach email, application response, or action plan) grounded in the active capture context and the user voice/profile.'
+      );
+    default:
+      return '';
+  }
 }
 
 export function buildAssistantSystemPrompt(opts: AssistantSystemPromptOptions): string {
@@ -192,6 +229,11 @@ export function buildAssistantSystemPrompt(opts: AssistantSystemPromptOptions): 
     "You understand what the user has given you, understand what they want, determine what is relevant, and then respond conversationally with only the useful insights and appropriate next steps. " +
     "The conversation must feel like speaking with a sharp, candid human advisor, not a generic search bot or rigid database form."
   );
+
+  const modeDirective = buildTaskModeDirective(opts.taskMode);
+  if (modeDirective) {
+    sections.push(modeDirective);
+  }
 
   sections.push("=== OPPORTUNITY CONTEXT ===\n" + buildOpportunityContext(opts.opportunity));
 

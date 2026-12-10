@@ -1003,12 +1003,26 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
 // 7. Intelligent Agent Inquiry endpoint (Phase 3B - Step 4)
 // USER INPUT -> CLNCH UNDERSTANDS -> INSPECTS CONTEXT -> NATURAL RESPONSE -> CONTEXTUAL ACTIONS -> ARTIFACTS
 app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void> => {
-  const { inquiry, sessionId, opportunityContext, conversationHistory, currentStage, parameters } = req.body || {};
+  const { inquiry, sessionId, opportunityContext, conversationHistory, currentStage, taskMode, parameters } = req.body || {};
 
   if (!inquiry || typeof inquiry !== 'string') {
     res.status(400).json({ error: 'A valid inquiry string is required.' });
     return;
   }
+
+  const allowedTaskModes = new Set([
+    'auto',
+    'research',
+    'find_opportunities',
+    'find_people',
+    'analyze',
+    'create',
+  ]);
+  const rawMode = taskMode ?? parameters?.taskMode;
+  const resolvedTaskMode =
+    typeof rawMode === 'string' && allowedTaskModes.has(rawMode)
+      ? (rawMode as 'auto' | 'research' | 'find_opportunities' | 'find_people' | 'analyze' | 'create')
+      : 'auto';
 
   try {
     const authHeader = req.headers.authorization;
@@ -1025,6 +1039,7 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
       userProfile,
       voiceProfile,
       currentStage,
+      taskMode: resolvedTaskMode,
       parameters,
     });
 

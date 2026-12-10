@@ -19,6 +19,8 @@ import { useSidebar } from '../context/SidebarContext';
 import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { checkAdminAccess } from '../services/usageService';
+import { getRecentSessions, getPinnedSessionIds } from '../services/sessionService';
+import type { ApplicationSession } from '../types';
 
 interface NavGroup {
   groupName?: string;
@@ -137,12 +139,53 @@ function LogoutButton({ isOpen }: { isOpen: boolean }) {
 export default function NavSidebar() {
   const { expanded, width, toggleExpanded } = useSidebar();
   const [profileOpen, setProfileOpen] = useState(false);
+  const [recentsOpen, setRecentsOpen] = useState(false);
+  const [recentsLoading, setRecentsLoading] = useState(false);
+  const [recentChats, setRecentChats] = useState<ApplicationSession[]>([]);
+  const [recentsCoords, setRecentsCoords] = useState<{ top: number; left: number } | null>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+  const chatsBtnRef = useRef<HTMLButtonElement>(null);
+  const recentsMenuRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const { user, session } = useAuth();
   const { profile: onboardingProfile } = useOnboarding();
   const [isAdminOperator, setIsAdminOperator] = useState(false);
+
+  const loadRecentChats = async () => {
+    setRecentsLoading(true);
+    try {
+      const list = await getRecentSessions(30);
+      const pinnedIds = getPinnedSessionIds();
+      const sorted = list
+        .filter((s) => s.status !== 'archived')
+        .sort((a, b) => {
+          const ap = pinnedIds.includes(a.id);
+          const bp = pinnedIds.includes(b.id);
+          if (ap && !bp) return -1;
+          if (!ap && bp) return 1;
+          return new Date(b.last_active_at).getTime() - new Date(a.last_active_at).getTime();
+        });
+      setRecentChats(sorted);
+    } catch {
+      // Keep prior list on transient error
+    } finally {
+      setRecentsLoading(false);
+    }
+  };
+
+  const updateRecentsPosition = () => {
+    if (!chatsBtnRef.current) return;
+    const rect = chatsBtnRef.current.getBoundingClientRect();
+    const menuWidth = 264;
+    const maxMenuHeight = 400;
+    const left = Math.min(rect.right + 10, Math.max(12, window.innerWidth - menuWidth - 12));
+    const top = Math.min(
+      Math.max(12, rect.top - 10),
+      Math.max(12, window.innerHeight - maxMenuHeight - 12)
+    );
+    setRecentsCoords({ top, left });
+  };
 
   useEffect(() => {
     let active = true;
@@ -166,23 +209,65 @@ export default function NavSidebar() {
   }, [user, session?.access_token]);
 
   useEffect(() => {
+    if (!user) {
+      setRecentChats([]);
+      return;
+    }
+    void loadRecentChats();
+  }, [user]);
+
+  useEffect(() => {
     function handleOutside(e: MouseEvent | TouchEvent) {
-      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (profileRef.current && !profileRef.current.contains(target)) {
         setProfileOpen(false);
+      }
+      if (
+        recentsOpen &&
+        recentsMenuRef.current &&
+        !recentsMenuRef.current.contains(target) &&
+        chatsBtnRef.current &&
+        !chatsBtnRef.current.contains(target)
+      ) {
+        setRecentsOpen(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setRecentsOpen(false);
+        setProfileOpen(false);
+      }
+    }
+    function handleResize() {
+      if (recentsOpen) {
+        updateRecentsPosition();
       }
     }
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('touchstart', handleOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
     };
-  }, []);
+  }, [recentsOpen]);
 
   const isActive = (path: string) => {
     if (path === '/') return location.pathname === '/';
+    if (path === '/chats') {
+      return location.pathname.startsWith('/chats') || location.pathname.startsWith('/chat/');
+    }
     return location.pathname.startsWith(path);
   };
+
+  const activeChatId = location.pathname.startsWith('/chats')
+    ? new URLSearchParams(location.search).get('id')
+    : location.pathname.startsWith('/chat/')
+    ? location.pathname.replace('/chat/', '').split('/')[0]
+    : null;
 
   const displayName =
     onboardingProfile.fullName ||
@@ -230,7 +315,11 @@ export default function NavSidebar() {
           </div>
           <button
             type="button"
-            onClick={toggleExpanded}
+            onClick={() => {
+              setRecentsOpen(false);
+              setProfileOpen(false);
+              toggleExpanded();
+            }}
             aria-label="Collapse sidebar"
             aria-expanded={true}
             title="Collapse sidebar"
@@ -259,7 +348,11 @@ export default function NavSidebar() {
           <NavTooltip label="Expand sidebar" show={true}>
             <button
               type="button"
-              onClick={toggleExpanded}
+              onClick={() => {
+                setRecentsOpen(false);
+                setProfileOpen(false);
+                toggleExpanded();
+              }}
               aria-label="Expand sidebar"
               aria-expanded={false}
               className="min-w-[40px] min-h-[36px] p-1.5 rounded-lg text-slate hover:text-charcoal hover:bg-cream-fill transition-colors flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange cursor-pointer"
@@ -289,29 +382,59 @@ export default function NavSidebar() {
             )}
             {group.items.map(({ icon: Icon, label, path, tourId }) => {
               const active = isActive(path);
+              const isChatsNav = path === '/chats';
+              const highlighted = active || (isChatsNav && recentsOpen);
               return (
-                <NavTooltip key={path} label={label} show={!expanded}>
+                <NavTooltip
+                  key={path}
+                  label={label}
+                  show={!expanded && !(isChatsNav && recentsOpen)}
+                >
                   <button
+                    ref={isChatsNav ? chatsBtnRef : undefined}
                     type="button"
                     data-tour={tourId}
-                    onClick={() => navigate(path)}
+                    onClick={() => {
+                      if (isChatsNav) {
+                        setProfileOpen(false);
+                        setRecentsOpen((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            updateRecentsPosition();
+                            void loadRecentChats();
+                          }
+                          return next;
+                        });
+                        return;
+                      }
+                      setRecentsOpen(false);
+                      navigate(path);
+                    }}
                     aria-label={label}
+                    aria-expanded={isChatsNav ? recentsOpen : undefined}
+                    aria-haspopup={isChatsNav ? 'menu' : undefined}
                     aria-current={active ? 'page' : undefined}
                     style={{
-                      color: active ? 'var(--color-accent)' : 'var(--sidebar-text)',
+                      color: active
+                        ? 'var(--color-accent)'
+                        : highlighted
+                        ? 'var(--sidebar-text-strong)'
+                        : 'var(--sidebar-text)',
                       backgroundColor: active
                         ? 'var(--color-accent-subtle, rgba(244,115,22,0.12))'
+                        : highlighted
+                        ? 'var(--sidebar-hover-bg)'
                         : 'transparent',
-                      fontWeight: active ? 600 : 500,
+                      fontWeight: highlighted ? 600 : 500,
                     }}
                     onMouseEnter={(e) => {
-                      if (!active) {
+                      if (!highlighted) {
                         e.currentTarget.style.backgroundColor = 'var(--sidebar-hover-bg)';
                         e.currentTarget.style.color = 'var(--sidebar-text-strong)';
                       }
                     }}
                     onMouseLeave={(e) => {
-                      if (!active) {
+                      if (!highlighted) {
                         e.currentTarget.style.backgroundColor = 'transparent';
                         e.currentTarget.style.color = 'var(--sidebar-text)';
                       }
@@ -474,6 +597,104 @@ export default function NavSidebar() {
           )}
         </div>
       </div>
+
+      {/* Floating Recents Menu for Chats Navigation Icon */}
+      {recentsOpen && recentsCoords && (
+        <div
+          ref={recentsMenuRef}
+          role="menu"
+          aria-label="Recent chats"
+          style={{
+            top: `${recentsCoords.top}px`,
+            left: `${recentsCoords.left}px`,
+            backgroundColor: 'var(--sidebar-popup-bg)',
+            border: '1px solid var(--sidebar-border)',
+            boxShadow: '0 16px 40px rgba(0, 0, 0, 0.18)',
+          }}
+          className="fixed z-[95] w-[264px] rounded-2xl p-2 animate-fade-in select-none"
+        >
+          <div className="px-3 pt-1 pb-1">
+            <span
+              className="text-[12px] font-medium tracking-tight"
+              style={{ color: 'var(--sidebar-text-muted)' }}
+            >
+              Recents
+            </span>
+          </div>
+
+          <div className="px-2 my-1" aria-hidden="true">
+            <div className="recents-faded-dashes" />
+          </div>
+
+          <div className="max-h-[340px] overflow-y-auto scrollbar-thin px-0.5 py-0.5 space-y-0.5">
+            {recentsLoading && recentChats.length === 0 ? (
+              <div className="space-y-1.5 px-1 py-1">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="h-8 rounded-xl animate-pulse"
+                    style={{ backgroundColor: 'var(--sidebar-hover-bg)' }}
+                  />
+                ))}
+              </div>
+            ) : recentChats.length === 0 ? (
+              <div className="px-3 py-3 text-center space-y-2">
+                <p
+                  className="text-xs"
+                  style={{ color: 'var(--sidebar-text-muted)' }}
+                >
+                  No recent chats yet.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecentsOpen(false);
+                    navigate('/chats?new=1');
+                  }}
+                  className="w-full px-3 py-1.5 rounded-xl text-xs font-medium bg-burnt-orange text-white hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  Start a new chat
+                </button>
+              </div>
+            ) : (
+              recentChats.map((chat) => {
+                const chatTitle = chat.opportunity_title?.trim() || 'Untitled chat';
+                const isSelected = activeChatId === chat.id;
+                return (
+                  <button
+                    key={chat.id}
+                    type="button"
+                    role="menuitem"
+                    title={chatTitle}
+                    onClick={() => {
+                      setRecentsOpen(false);
+                      navigate(`/chats?id=${encodeURIComponent(chat.id)}`);
+                    }}
+                    style={{
+                      color: isSelected
+                        ? 'var(--sidebar-text-strong)'
+                        : 'var(--sidebar-text-strong)',
+                      backgroundColor: isSelected ? 'var(--sidebar-hover-bg)' : 'transparent',
+                      fontWeight: isSelected ? 600 : 400,
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = 'var(--sidebar-hover-bg)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = isSelected
+                        ? 'var(--sidebar-hover-bg)'
+                        : 'transparent';
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl text-[13px] transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
+                  >
+                    <span className="block truncate whitespace-nowrap">{chatTitle}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

@@ -39,6 +39,137 @@ export interface DecisionPolicyBoundary {
   classifyContent?(content: { title?: string; text: string; url?: string; siteName?: string }): Promise<ContentUnderstanding>;
 }
 
+export function resolveTaskModeIntent(
+  taskMode: AgentContext['taskMode'],
+  _inquiry: string
+): DecisionIntentClassification | null {
+  switch (taskMode) {
+    case 'research':
+    case 'find_opportunities':
+    case 'find_people':
+      return { intent: 'research', confidence: 0.96, suggestedStage: 'understand' };
+    case 'analyze':
+      return { intent: 'eligibility', confidence: 0.95, suggestedStage: 'assess' };
+    case 'create':
+      return { intent: 'preparation', confidence: 0.96, suggestedStage: 'prepare' };
+    default:
+      return null;
+  }
+}
+
+export function resolveTaskModeCapability(
+  taskMode: AgentContext['taskMode'],
+  inquiry: string,
+  context: AgentContext
+): NextCapabilityDecision | null {
+  if (!taskMode || taskMode === 'auto') return null;
+  const trimmed = inquiry.trim();
+  const urlMatch = trimmed.match(/https?:\/\/[^\s]+/i);
+  if (urlMatch) {
+    return {
+      capability: 'retrieve_web',
+      parameters: { url: urlMatch[0], mode: 'url_extraction' },
+      reason: 'Inquiry contains an external URL requiring primary web retrieval.',
+    };
+  }
+
+  const oppContextHint = [context.opportunity?.title, context.opportunity?.org]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .join(' ');
+
+  if (taskMode === 'research') {
+    const query =
+      trimmed.length < 48 && oppContextHint && !trimmed.toLowerCase().includes(oppContextHint.toLowerCase())
+        ? `${trimmed} ${oppContextHint}`
+        : trimmed;
+    return {
+      capability: 'retrieve_web',
+      parameters: {
+        query,
+        mode: /\balexandria\b/i.test(trimmed) ? 'specialized_data' : 'web_discovery',
+      },
+      reason: 'Task Mode "Research" selected: dispatching multi-source web research.',
+    };
+  }
+
+  if (taskMode === 'find_opportunities') {
+    const profileInterests = context.userProfile?.opportunityTypes?.join(' ') || '';
+    const baseQuery = oppContextHint
+      ? `${trimmed} similar ${oppContextHint}`
+      : trimmed;
+    const enrichedQuery = /scholarship|fellowship|grant|job|internship|accelerator|opportunit/i.test(baseQuery)
+      ? `${baseQuery} ${profileInterests}`.trim()
+      : `${baseQuery} fellowships grants scholarships programs ${profileInterests}`.trim();
+    return {
+      capability: 'retrieve_web',
+      parameters: {
+        query: enrichedQuery,
+        mode: 'web_discovery',
+      },
+      reason: 'Task Mode "Find opportunities" selected: searching live web opportunities.',
+    };
+  }
+
+  if (taskMode === 'find_people') {
+    const targetSubject = oppContextHint ? `${trimmed} ${oppContextHint}` : trimmed;
+    const peopleQuery = /team|director|mentor|alumni|organizer|contact|founder|faculty|staff|people|who/i.test(
+      targetSubject
+    )
+      ? targetSubject
+      : `${targetSubject} team leadership organizers contacts`;
+    return {
+      capability: 'retrieve_web',
+      parameters: {
+        query: peopleQuery.trim(),
+        mode: 'web_discovery',
+      },
+      reason: 'Task Mode "Find people" selected: searching relevant people and contacts.',
+    };
+  }
+
+  if (taskMode === 'analyze') {
+    if (
+      context.opportunity?.title &&
+      (/\b(fit|eligib|qualif|match|worth|assess|chance|score)\b/i.test(trimmed) ||
+        context.opportunity.requirements?.length)
+    ) {
+      return {
+        capability: 'assess_fit',
+        reason: 'Task Mode "Analyze" selected with opportunity context: evaluating profile fit and criteria.',
+      };
+    }
+    if (context.userId) {
+      return {
+        capability: 'get_context',
+        reason: 'Task Mode "Analyze" selected: loading workspace context before structured analysis.',
+      };
+    }
+    return {
+      capability: 'none',
+      reason: 'Task Mode "Analyze" selected: proceeding directly to deep analytical synthesis.',
+    };
+  }
+
+  if (taskMode === 'create') {
+    if (/\b(status|save|mark as|update status|checklist|submit|prepare action)\b/i.test(trimmed)) {
+      return {
+        capability: 'prepare_action',
+        parameters: {
+          actionType: /checklist/i.test(trimmed) ? 'checklist_item' : 'draft_answer',
+          userGoal: trimmed,
+        },
+        reason: 'Task Mode "Create" selected with consequential workspace action: preparing approval proposal.',
+      };
+    }
+    return {
+      capability: 'none',
+      reason: 'Task Mode "Create" selected: generating tailored draft and workspace artifact.',
+    };
+  }
+
+  return null;
+}
+
 /**
  * Default standard decision policy used when external decision engine (Jev) is not attached.
  * Operates purely on explicit deterministic rules without calling external APIs.
@@ -49,8 +180,11 @@ export class DeterministicRuleDecisionPolicy implements DecisionPolicyBoundary {
 
   public async classifyIntent(
     inquiry: string,
-    _context: AgentContext
+    context: AgentContext
   ): Promise<DecisionIntentClassification> {
+    const modeIntent = resolveTaskModeIntent(context.taskMode, inquiry);
+    if (modeIntent) return modeIntent;
+
     const text = inquiry.toLowerCase();
     if (text.includes('fit') || text.includes('eligible') || text.includes('qualif')) {
       return { intent: 'eligibility', confidence: 0.9, suggestedStage: 'assess' };
@@ -68,6 +202,9 @@ export class DeterministicRuleDecisionPolicy implements DecisionPolicyBoundary {
     inquiry: string,
     context: AgentContext
   ): Promise<NextCapabilityDecision> {
+    const modeDecision = resolveTaskModeCapability(context.taskMode, inquiry, context);
+    if (modeDecision) return modeDecision;
+
     const trimmed = inquiry.trim();
     const urlMatch = trimmed.match(/https?:\/\/[^\s]+/i);
     if (urlMatch) {

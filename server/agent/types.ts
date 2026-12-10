@@ -25,6 +25,14 @@ export type InquiryLifecycleStage =
   | 'act'
   | 'complete';
 
+export type ClnchTaskMode =
+  | 'auto'
+  | 'research'
+  | 'find_opportunities'
+  | 'find_people'
+  | 'analyze'
+  | 'create';
+
 /**
  * Recognizable content categories.
  */
@@ -117,6 +125,7 @@ export interface AgentInput {
   userProfile?: UserProfileContext;
   voiceProfile?: VoiceProfileContext;
   currentStage?: InquiryLifecycleStage;
+  taskMode?: ClnchTaskMode;
   parameters?: Record<string, unknown>;
   onProgress?: (event: ProgressEvent) => void;
 }
@@ -130,6 +139,7 @@ export interface AgentContext {
   voiceProfile?: VoiceProfileContext;
   conversationHistory: ConversationMessage[];
   currentStage: InquiryLifecycleStage;
+  taskMode?: ClnchTaskMode;
   activeTaskId?: string;
   metadata: Record<string, unknown>;
   contentUnderstanding?: ContentUnderstanding;
@@ -214,6 +224,7 @@ export interface AgentResult {
   sessionId: string;
   responseMessage: string;
   currentStage: InquiryLifecycleStage;
+  taskMode?: ClnchTaskMode;
   needsUserInput: boolean;
   requiresHumanApproval: boolean;
   pendingApproval?: PendingHumanApprovalAction;

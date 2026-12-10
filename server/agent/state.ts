@@ -1,3 +1,4 @@
+import type { AssessmentResult } from '../context-builder';
 import type {
   AgentContext,
   AgentExecutionStatus,
@@ -5,6 +6,7 @@ import type {
   AgentResult,
   AgentStep,
   Artifact,
+  ClnchTaskMode,
   ContentUnderstanding,
   ContextualSuggestedAction,
   InquiryLifecycleStage,
@@ -14,11 +16,28 @@ import type {
   ToolResult,
 } from './types';
 
+const VALID_TASK_MODES: ClnchTaskMode[] = [
+  'auto',
+  'research',
+  'find_opportunities',
+  'find_people',
+  'analyze',
+  'create',
+];
+
+function resolveTaskMode(raw?: unknown): ClnchTaskMode {
+  if (typeof raw === 'string' && (VALID_TASK_MODES as string[]).includes(raw)) {
+    return raw as ClnchTaskMode;
+  }
+  return 'auto';
+}
+
 export class AgentState {
   public sessionId: string;
   public userId?: string;
   public inquiry: string;
   public currentStage: InquiryLifecycleStage;
+  public taskMode: ClnchTaskMode;
   public status: AgentExecutionStatus = 'IDLE';
   
   // Execution tracking
@@ -35,6 +54,7 @@ export class AgentState {
   public suggestedActions: ContextualSuggestedAction[] = [];
   public artifacts: Artifact[] = [];
   public progressEvents: ProgressEvent[] = [];
+  public assessment?: AssessmentResult;
   private onProgressCallback?: (event: ProgressEvent) => void;
 
   // Context references
@@ -45,6 +65,7 @@ export class AgentState {
     this.userId = input.userId;
     this.inquiry = input.inquiry;
     this.currentStage = input.currentStage || 'inquiry';
+    this.taskMode = resolveTaskMode(input.taskMode ?? input.parameters?.taskMode);
     this.onProgressCallback = input.onProgress;
 
     this.context = {
@@ -56,6 +77,7 @@ export class AgentState {
       voiceProfile: input.voiceProfile,
       conversationHistory: input.conversationHistory || [],
       currentStage: this.currentStage,
+      taskMode: this.taskMode,
       metadata: input.parameters || {},
       artifacts: this.artifacts,
     };
@@ -146,6 +168,7 @@ export class AgentState {
       sessionId: this.sessionId,
       responseMessage: this.finalResponse || this.error || 'Agent completed operation.',
       currentStage: this.currentStage,
+      taskMode: this.taskMode,
       needsUserInput: this.status === 'WAITING_FOR_USER',
       requiresHumanApproval: this.status === 'WAITING_FOR_APPROVAL' && !!this.pendingApproval,
       pendingApproval: this.pendingApproval,
@@ -158,6 +181,7 @@ export class AgentState {
       artifacts: this.artifacts.length > 0 ? [...this.artifacts] : undefined,
       progressEvents: this.progressEvents.length > 0 ? [...this.progressEvents] : undefined,
       updatedOpportunity: this.context.opportunity,
+      assessment: this.assessment,
     };
   }
 }

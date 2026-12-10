@@ -170,11 +170,20 @@ export interface ProgressEvent {
   timestamp: string;
 }
 
+export type ClnchTaskMode =
+  | 'auto'
+  | 'research'
+  | 'find_opportunities'
+  | 'find_people'
+  | 'analyze'
+  | 'create';
+
 export interface AgentInquiryResult {
   status: 'IDLE' | 'UNDERSTANDING' | 'PLANNING' | 'EXECUTING_TOOL' | 'WAITING_FOR_USER' | 'WAITING_FOR_APPROVAL' | 'COMPLETED' | 'FAILED';
   sessionId: string;
   responseMessage: string;
   currentStage: string;
+  taskMode?: ClnchTaskMode;
   needsUserInput: boolean;
   requiresHumanApproval: boolean;
   pendingApproval?: ClnchPreparedAction;
@@ -184,5 +193,6 @@ export interface AgentInquiryResult {
   artifacts?: Artifact[];
   progressEvents?: ProgressEvent[];
   updatedOpportunity?: OpportunityContextData;
+  assessment?: AssessmentResultData;
   error?: string;
 }

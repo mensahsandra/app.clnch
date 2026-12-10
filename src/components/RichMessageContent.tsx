@@ -288,16 +288,19 @@ export default function RichMessageContent({
     return parseBlocks(content);
   }, [content, isUser]);
 
+  const [copiedBlockIdx, setCopiedBlockIdx] = React.useState<number | null>(null);
+  const [expandedBlockIdx, setExpandedBlockIdx] = React.useState<number | null>(null);
+
   if (isUser) {
     return (
-      <div className="text-sm leading-relaxed whitespace-pre-wrap text-charcoal">
+      <div className="text-[14px] leading-relaxed whitespace-pre-wrap text-[#1D2432]">
         {content}
       </div>
     );
   }
 
   return (
-    <div className="space-y-3.5 text-sm leading-relaxed text-charcoal">
+    <div className="space-y-3.5 text-[14.5px] leading-[1.68] text-charcoal">
       {blocks.map((block, index) => {
         switch (block.type) {
           case 'h1':
@@ -322,7 +325,7 @@ export default function RichMessageContent({
             return (
               <h3
                 key={index}
-                className="text-sm font-bold text-charcoal tracking-tight pt-0.5 text-slate-800"
+                className="text-sm font-bold text-charcoal tracking-tight pt-0.5"
               >
                 {parseInlineFormatting(block.content)}
               </h3>
@@ -338,7 +341,7 @@ export default function RichMessageContent({
             );
           case 'paragraph':
             return (
-              <p key={index} className="text-sm leading-relaxed text-charcoal/90">
+              <p key={index} className="text-[14.5px] leading-[1.68] text-charcoal/95">
                 {parseInlineFormatting(block.content)}
               </p>
             );
@@ -346,9 +349,9 @@ export default function RichMessageContent({
             return (
               <ul key={index} className="space-y-1.5 my-2 pl-1">
                 {block.items?.map((item, itemIdx) => (
-                  <li key={itemIdx} className="flex items-start gap-2.5 text-sm text-charcoal/90">
-                    <span className="w-1.5 h-1.5 rounded-full bg-burnt-orange flex-shrink-0 mt-2" />
-                    <span className="flex-1 leading-relaxed">
+                  <li key={itemIdx} className="flex items-start gap-2.5 text-[14.5px] text-charcoal/95">
+                    <span className="w-1.5 h-1.5 rounded-full bg-burnt-orange flex-shrink-0 mt-2.5" />
+                    <span className="flex-1 leading-[1.65]">
                       {parseInlineFormatting(item)}
                     </span>
                   </li>
@@ -359,11 +362,11 @@ export default function RichMessageContent({
             return (
               <ol key={index} className="space-y-1.5 my-2 pl-1">
                 {block.items?.map((item, itemIdx) => (
-                  <li key={itemIdx} className="flex items-start gap-2.5 text-sm text-charcoal/90">
+                  <li key={itemIdx} className="flex items-start gap-2.5 text-[14.5px] text-charcoal/95">
                     <span className="w-5 h-5 rounded-full bg-cream-fill text-slate text-xs font-semibold flex items-center justify-center flex-shrink-0 mt-0.5 border border-card-border">
                       {itemIdx + 1}
                     </span>
-                    <span className="flex-1 leading-relaxed">
+                    <span className="flex-1 leading-[1.65]">
                       {parseInlineFormatting(item)}
                     </span>
                   </li>
@@ -374,12 +377,59 @@ export default function RichMessageContent({
             return (
               <blockquote
                 key={index}
-                className="border-l-2 border-burnt-orange/60 bg-cream/50 pl-3.5 py-1.5 rounded-r-lg text-sm text-charcoal/80 italic my-2"
+                className="rounded-2xl bg-[#FDF2E3] border border-[#F3DFC6] px-4 py-3 text-[14px] leading-relaxed text-charcoal/95 my-2.5"
               >
                 {parseInlineFormatting(block.content)}
               </blockquote>
             );
-          case 'code_block':
+          case 'code_block': {
+            const lang = (block.language || '').toLowerCase();
+            const isWritingBlock = !lang || lang === 'writing' || lang === 'draft' || lang === 'text' || lang === 'markdown' || lang === 'md';
+            if (isWritingBlock) {
+              const isExpanded = expandedBlockIdx === index;
+              const isCopied = copiedBlockIdx === index;
+              return (
+                <div
+                  key={index}
+                  className="rounded-2xl bg-[#FDF2E3] border border-[#F3DFC6] px-4 py-3.5 my-2.5 space-y-2.5 shadow-[0_1px_3px_rgba(60,40,15,0.04)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FBE5CB] text-[#B8540D] text-xs font-semibold">
+                      {lang === 'draft' ? 'Draft' : 'Writing'}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(block.content);
+                          setCopiedBlockIdx(index);
+                          setTimeout(() => setCopiedBlockIdx(null), 1800);
+                        }}
+                        title="Copy text"
+                        className="p-1.5 rounded-lg text-charcoal/65 hover:text-charcoal hover:bg-black/5 transition-colors cursor-pointer"
+                      >
+                        {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedBlockIdx(isExpanded ? null : index)}
+                        title={isExpanded ? 'Collapse view' : 'Expand view'}
+                        className="p-1.5 rounded-lg text-charcoal/65 hover:text-charcoal hover:bg-black/5 transition-colors cursor-pointer text-xs font-semibold"
+                      >
+                        {isExpanded ? '−' : '⤢'}
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    className={`text-[14px] leading-[1.68] text-charcoal whitespace-pre-wrap ${
+                      isExpanded ? '' : 'max-h-72 overflow-y-auto scrollbar-thin'
+                    }`}
+                  >
+                    {parseInlineFormatting(block.content)}
+                  </div>
+                </div>
+              );
+            }
             return (
               <div
                 key={index}
@@ -395,6 +445,7 @@ export default function RichMessageContent({
                 </pre>
               </div>
             );
+          }
           case 'table':
             return (
               <div
