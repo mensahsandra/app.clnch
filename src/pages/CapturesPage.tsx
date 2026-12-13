@@ -643,7 +643,7 @@ export default function CapturesPage() {
   }, [user?.id, selectedCapture, contextGraph.threads, contextGraph.captures]);
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-[#FBF6EE]">
+    <div className="flex-1 h-full overflow-y-auto bg-cream">
       <div className="w-full max-w-[1160px] mx-auto px-4 sm:px-8 lg:px-10 py-5 sm:py-7">
         {/* Shared Top Bar: Captures | Threads on left, inline rounded Search bar on right */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-3.5">
@@ -659,11 +659,11 @@ export default function CapturesPage() {
               onClick={() => switchWorkspaceTab('captures')}
               className={`inline-flex items-center gap-2 px-4 py-2 text-[14px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceTab === 'captures'
-                  ? 'rounded-xl bg-[#FCE7D6]/90 text-[#D25F21] font-semibold border border-[#F5D2B4]/75 shadow-[0_1px_4px_rgba(235,110,45,0.08)]'
-                  : 'rounded-xl bg-[#FFFCF7] border border-[#EAE1D3] text-[#2E1412] font-medium hover:bg-[#F7F1E5] shadow-[0_1px_3px_rgba(46,20,18,0.03)]'
+                  ? 'rounded-xl bg-cream-fill text-charcoal font-semibold border border-sage-accent/45 shadow-2xs'
+                  : 'rounded-xl bg-card-white border border-card-border text-body font-medium hover:bg-cream-fill/60 shadow-2xs'
               }`}
             >
-              <Folder className="w-4 h-4 flex-shrink-0" strokeWidth={1.85} />
+              <Folder className={`w-4 h-4 flex-shrink-0 ${workspaceTab === 'captures' ? 'text-primary' : ''}`} strokeWidth={1.85} />
               <span>Captures</span>
             </button>
 
@@ -674,18 +674,18 @@ export default function CapturesPage() {
               onClick={() => switchWorkspaceTab('threads')}
               className={`inline-flex items-center gap-2 px-4 py-2 text-[14px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceTab === 'threads'
-                  ? 'rounded-xl bg-[#FCE7D6]/90 text-[#D25F21] font-semibold border border-[#F5D2B4]/75 shadow-[0_1px_4px_rgba(235,110,45,0.08)]'
-                  : 'rounded-xl bg-[#FFFCF7] border border-[#EAE1D3] text-[#2E1412] font-medium hover:bg-[#F7F1E5] shadow-[0_1px_3px_rgba(46,20,18,0.03)]'
+                  ? 'rounded-xl bg-cream-fill text-charcoal font-semibold border border-sage-accent/45 shadow-2xs'
+                  : 'rounded-xl bg-card-white border border-card-border text-body font-medium hover:bg-cream-fill/60 shadow-2xs'
               }`}
             >
-              <Share2 className="w-4 h-4 flex-shrink-0" strokeWidth={1.85} />
+              <Share2 className={`w-4 h-4 flex-shrink-0 ${workspaceTab === 'threads' ? 'text-primary' : ''}`} strokeWidth={1.85} />
               <span>Threads</span>
             </button>
           </div>
 
           <div className="w-full md:max-w-[440px]">
-            <div className="flex items-center gap-2.5 w-full rounded-full bg-[#FFFCF7] border border-[#E5DDD0] px-4 py-2.5 shadow-[0_1px_5px_rgba(46,20,18,0.035)] focus-within:border-[#EB6E2D]/60 focus-within:ring-2 focus-within:ring-[#EB6E2D]/15 transition-all">
-              <Search className="w-4 h-4 text-[#6B5650] flex-shrink-0" aria-hidden="true" />
+            <div className="flex items-center gap-2.5 w-full rounded-full bg-card-white border border-card-border px-4 py-2.5 shadow-2xs focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15 transition-all">
+              <Search className="w-4 h-4 text-slate flex-shrink-0" aria-hidden="true" />
               <input
                 type="search"
                 value={searchQuery}
@@ -700,14 +700,14 @@ export default function CapturesPage() {
                     ? 'Find a thread, goal or project'
                     : 'Find a capture, or describe what you remember'
                 }
-                className="flex-1 min-w-0 bg-transparent text-[13.5px] sm:text-[14px] text-[#2E1412] placeholder:text-[#8E7A74] focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent text-[13.5px] sm:text-[14px] text-charcoal placeholder:text-slate focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear search"
-                  className="p-1 rounded-full text-[#7D6660] hover:text-[#2E1412] hover:bg-[#F3ECE0] transition-colors cursor-pointer"
+                  className="p-1 rounded-full text-slate hover:text-charcoal hover:bg-cream-fill transition-colors cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -744,7 +744,7 @@ export default function CapturesPage() {
           <>
             {/* Editorial Tagline + Dashed Paper Plane Flourish */}
             <div className="flex items-center justify-between gap-4 pb-3.5">
-              <p className="font-editorial italic text-[14.5px] sm:text-[15.5px] text-[#3B211E] leading-snug">
+              <p className="font-editorial italic text-[14.5px] sm:text-[15.5px] text-charcoal leading-snug">
                 Everything you&apos;ve brought in, and everything that&apos;s unfolding.
               </p>
 
@@ -753,12 +753,12 @@ export default function CapturesPage() {
                 width="140"
                 height="28"
                 viewBox="0 0 140 28"
-                className="hidden sm:block flex-shrink-0 text-[#EB6E2D]"
+                className="hidden sm:block flex-shrink-0 text-warm-accent"
                 fill="none"
               >
                 <path
                   d="M2 22C34 24 64 11 108 16"
-                  stroke="#EA894E"
+                  stroke="currentColor"
                   strokeWidth="1.4"
                   strokeDasharray="3.5 3.5"
                   strokeLinecap="round"
@@ -767,14 +767,14 @@ export default function CapturesPage() {
                 <g transform="translate(114, 4) rotate(-6)">
                   <path
                     d="M1 9L17 2L11.5 17L8.6 11.4L1 9Z"
-                    fill="#FFFDF9"
-                    stroke="#EB6E2D"
+                    fill="var(--color-card-white, #FFFFFF)"
+                    stroke="currentColor"
                     strokeWidth="1.5"
                     strokeLinejoin="round"
                   />
                   <path
                     d="M8.6 11.4L17 2"
-                    stroke="#EB6E2D"
+                    stroke="currentColor"
                     strokeWidth="1.35"
                     strokeLinecap="round"
                   />
@@ -800,21 +800,21 @@ export default function CapturesPage() {
                     onClick={() => setFilter(chip.id)}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap flex-shrink-0 border transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#FCE7D6] border-transparent text-[#C65214] font-semibold'
-                        : 'bg-[#FFFCF7] border-[#EAE1D3] text-[#2E1412] hover:bg-[#F6EFE4] font-medium shadow-[0_1px_3px_rgba(46,20,18,0.03)]'
+                        ? 'bg-cream-fill border-sage-accent/55 text-charcoal font-semibold'
+                        : 'bg-card-white border-card-border text-body hover:bg-cream-fill/60 font-medium shadow-2xs'
                     }`}
                   >
-                    {Icon && <Icon className="w-3.5 h-3.5 flex-shrink-0" strokeWidth={1.75} />}
+                    {Icon && <Icon className={`w-3.5 h-3.5 flex-shrink-0 ${active ? 'text-primary' : ''}`} strokeWidth={1.75} />}
                     <span>{chip.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Soft Cream Month-Based Timeline Navigator Band */}
+            {/* Soft Editorial Month-Based Timeline Navigator Band */}
             <section
               aria-label="Timeline navigation"
-              className="relative mb-6 rounded-2xl bg-[#F6F0E6]/85 border border-[#EDE4D7]/75 px-3 sm:px-4 py-2.5"
+              className="relative mb-6 rounded-2xl bg-[#E9EEE8]/75 border border-card-border px-3 sm:px-4 py-2.5"
             >
               <div className="flex items-center justify-between gap-3">
                 <button
@@ -822,14 +822,14 @@ export default function CapturesPage() {
                   onClick={handlePrevMonth}
                   aria-label="Previous month"
                   title="Previous month"
-                  className="w-8 h-8 rounded-full bg-[#FFFCF7] border border-[#E6DDD0] flex items-center justify-center text-[#4A3531] hover:bg-[#F5EFE4] hover:border-[#D9C6B2] transition-colors flex-shrink-0 cursor-pointer shadow-2xs"
+                  className="w-8 h-8 rounded-full bg-card-white border border-card-border flex items-center justify-center text-body hover:bg-cream-fill hover:border-sage-accent transition-colors flex-shrink-0 cursor-pointer shadow-2xs"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
 
                 <div className="flex-1 min-w-0 flex flex-col items-center">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-[14.5px] sm:text-[15.5px] font-bold text-[#2E1412]">
+                    <h2 className="text-[14.5px] sm:text-[15.5px] font-bold text-charcoal">
                       {showAllMonths || searchQuery.trim().length > 0
                         ? 'All captures'
                         : formatMonthHeading(selectedMonthKey)}
@@ -841,7 +841,7 @@ export default function CapturesPage() {
                           setShowAllMonths((prev) => !prev);
                           setActiveDateKey(null);
                         }}
-                        className="text-[11px] font-medium text-[#C65214] hover:underline cursor-pointer"
+                        className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
                       >
                         {showAllMonths ? 'By month' : `All (${searchedAndTypeFiltered.length})`}
                       </button>
@@ -850,7 +850,7 @@ export default function CapturesPage() {
 
                   {/* Date strip driven by real capture dates in the active month */}
                   {monthDateChips.length > 0 && !showAllMonths && !searchQuery.trim() && (
-                    <div className="mt-2 pt-2 border-t border-[#EAE0D0]/70 w-full flex items-center justify-center gap-2 sm:gap-5 overflow-x-auto no-scrollbar px-1">
+                    <div className="mt-2 pt-2 border-t border-card-border/80 w-full flex items-center justify-center gap-2 sm:gap-5 overflow-x-auto no-scrollbar px-1">
                       {monthDateChips.map((dateKey) => {
                         const isSelected = effectiveActiveDate === dateKey;
                         return (
@@ -860,8 +860,8 @@ export default function CapturesPage() {
                             onClick={() => handleSelectDateChip(dateKey)}
                             className={`px-3 py-0.5 rounded-full text-[12px] whitespace-nowrap transition-colors cursor-pointer ${
                               isSelected
-                                ? 'border border-[#EB6E2D] bg-[#FFFCF7] text-[#C65214] font-semibold shadow-2xs'
-                                : 'text-[#6B5650] hover:text-[#2E1412] font-medium'
+                                ? 'border border-primary bg-card-white text-charcoal font-semibold shadow-2xs'
+                                : 'text-body hover:text-charcoal font-medium'
                             }`}
                           >
                             {formatShortDateChip(dateKey)}
@@ -878,7 +878,7 @@ export default function CapturesPage() {
                     onClick={handleNextMonth}
                     aria-label="Next month"
                     title="Next month"
-                    className="w-8 h-8 rounded-full bg-[#FFFCF7] border border-[#E6DDD0] flex items-center justify-center text-[#4A3531] hover:bg-[#F5EFE4] hover:border-[#D9C6B2] transition-colors cursor-pointer shadow-2xs"
+                    className="w-8 h-8 rounded-full bg-card-white border border-card-border flex items-center justify-center text-body hover:bg-cream-fill hover:border-sage-accent transition-colors cursor-pointer shadow-2xs"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -892,15 +892,15 @@ export default function CapturesPage() {
                       title="Select date"
                       className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer shadow-2xs ${
                         calendarOpen
-                          ? 'bg-[#FCE7D6] border-[#EB6E2D] text-[#C65214]'
-                          : 'bg-[#FFFCF7] border-[#E6DDD0] text-[#4A3531] hover:bg-[#F5EFE4]'
+                          ? 'bg-cream-fill border-primary text-primary'
+                          : 'bg-card-white border-card-border text-body hover:bg-cream-fill'
                       }`}
                     >
                       <CalendarIcon className="w-4 h-4" strokeWidth={1.75} />
                     </button>
 
                     {calendarOpen && (
-                      <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-[#FFFCF7] border border-[#E4DBCC] shadow-xl p-3.5 z-50 animate-fade-in">
+                      <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-card-white border border-card-border shadow-xl p-3.5 z-50 animate-fade-in">
                         <div className="flex items-center justify-between mb-2.5">
                           <button
                             type="button"
@@ -908,11 +908,11 @@ export default function CapturesPage() {
                               setSelectedMonthKey((prev) => shiftMonthKey(prev, -1))
                             }
                             aria-label="Calendar previous month"
-                            className="p-1 rounded-lg hover:bg-[#F3ECE0] text-[#4A3531] cursor-pointer"
+                            className="p-1 rounded-lg hover:bg-cream-fill text-body cursor-pointer"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
-                          <span className="text-xs font-bold text-[#2E1412]">
+                          <span className="text-xs font-bold text-charcoal">
                             {formatMonthHeading(selectedMonthKey)}
                           </span>
                           <button
@@ -921,13 +921,13 @@ export default function CapturesPage() {
                               setSelectedMonthKey((prev) => shiftMonthKey(prev, 1))
                             }
                             aria-label="Calendar next month"
-                            className="p-1 rounded-lg hover:bg-[#F3ECE0] text-[#4A3531] cursor-pointer"
+                            className="p-1 rounded-lg hover:bg-cream-fill text-body cursor-pointer"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-[#8E7A74] mb-1">
+                        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-slate mb-1">
                           {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, idx) => (
                             <span key={idx}>{d}</span>
                           ))}
@@ -948,15 +948,15 @@ export default function CapturesPage() {
                                 }}
                                 className={`relative h-7 rounded-lg text-[11px] font-medium flex items-center justify-center transition-colors cursor-pointer ${
                                   isSelected
-                                    ? 'bg-[#EB6E2D] text-white font-semibold'
+                                    ? 'bg-primary text-white font-semibold'
                                     : hasCaptures
-                                      ? 'bg-[#FCE7D6]/80 text-[#9C3E0E] font-semibold hover:bg-[#F8D6BA]'
-                                      : 'text-[#6B5650] hover:bg-[#F3ECE0]'
+                                      ? 'bg-cream-fill text-charcoal font-semibold hover:bg-pale-teal/60'
+                                      : 'text-body hover:bg-cream-fill/60'
                                 }`}
                               >
                                 {cell.day}
                                 {hasCaptures && !isSelected && (
-                                  <span className="absolute bottom-0.5 w-1 h-1 rounded-full bg-[#EB6E2D]" />
+                                  <span className="absolute bottom-0.5 w-1 h-1 rounded-full bg-warm-accent" />
                                 )}
                               </button>
                             );
@@ -975,19 +975,19 @@ export default function CapturesPage() {
                 {[0, 1, 2].map((idx) => (
                   <div
                     key={idx}
-                    className="h-[110px] rounded-[18px] bg-[#FFFCF7] border border-[#EAE1D3] animate-pulse"
+                    className="h-[110px] rounded-[18px] bg-card-white border border-card-border animate-pulse"
                   />
                 ))}
               </div>
             ) : dateGroups.length === 0 ? (
-              <div className="rounded-2xl bg-[#FFFCF7] border border-[#E7DEC9] px-6 py-12 text-center shadow-2xs">
-                <Scan className="w-8 h-8 text-[#8E7A74]/60 mx-auto mb-3" strokeWidth={1.6} />
-                <h3 className="text-[15.5px] font-bold text-[#2E1412]">
+              <div className="rounded-2xl bg-card-white border border-card-border px-6 py-12 text-center shadow-2xs">
+                <Scan className="w-8 h-8 text-sage-accent mx-auto mb-3" strokeWidth={1.6} />
+                <h3 className="text-[15.5px] font-bold text-charcoal">
                   {searchQuery.trim() || filter !== 'all'
                     ? 'No matching captures found'
                     : 'No captures in this month'}
                 </h3>
-                <p className="text-[13px] text-[#6B5650] mt-1 max-w-md mx-auto">
+                <p className="text-[13px] text-body mt-1 max-w-md mx-auto">
                   {searchQuery.trim() || filter !== 'all'
                     ? 'Try clearing your search or switching capture filters.'
                     : availableMonths.length > 0
@@ -1005,7 +1005,7 @@ export default function CapturesPage() {
                           setSearchQuery('');
                           setFilter('all');
                         }}
-                        className="px-4 py-1.5 rounded-full bg-[#FCE7D6] text-[#C65214] text-xs font-semibold hover:bg-[#F9D8BD] transition-colors cursor-pointer"
+                        className="px-4 py-1.5 rounded-full bg-cream-fill text-charcoal text-xs font-semibold hover:bg-pale-teal/60 transition-colors cursor-pointer"
                       >
                         Reset filters
                       </button>
@@ -1014,7 +1014,7 @@ export default function CapturesPage() {
                       <button
                         type="button"
                         onClick={() => setShowAllMonths(true)}
-                        className="px-4 py-1.5 rounded-full bg-[#F5EFE4] text-[#2E1412] text-xs font-semibold hover:bg-[#ECE2D1] transition-colors cursor-pointer"
+                        className="px-4 py-1.5 rounded-full bg-primary text-white text-xs font-semibold hover:bg-primary-hover transition-colors cursor-pointer"
                       >
                         Show all {searchedAndTypeFiltered.length} captures
                       </button>
@@ -1037,11 +1037,11 @@ export default function CapturesPage() {
                     aria-label={group.heading}
                     className="scroll-mt-6"
                   >
-                    <div className="inline-flex items-baseline gap-2.5 mb-3 rounded-xl bg-[#F7EFE2] px-3.5 py-1.5 border border-[#EDE3D3]/70">
-                      <h3 className="text-[15.5px] sm:text-[16.5px] font-bold text-[#2E1412]">
+                    <div className="inline-flex items-baseline gap-2.5 mb-3 rounded-xl bg-[#E9EEE8] px-3.5 py-1.5 border border-card-border">
+                      <h3 className="text-[15.5px] sm:text-[16.5px] font-bold text-charcoal">
                         {group.heading}
                       </h3>
-                      <span className="text-[12.5px] text-[#7D6660] font-medium">
+                      <span className="text-[12.5px] text-slate font-medium">
                         {group.entries.length}{' '}
                         {group.entries.length === 1 ? 'capture' : 'captures'}
                       </span>

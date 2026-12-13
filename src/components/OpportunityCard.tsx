@@ -97,8 +97,8 @@ export default function OpportunityCard({ opp, isSelected, onClick }: Opportunit
             {categoryLabel[opp.category] ?? opp.category}
           </span>
           {trackedEntry && (
-            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-[#FAF0E4] text-[#B85712] border border-[#E7C6A8] font-semibold">
-              <Target className="w-3 h-3" />
+            <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-cream-fill text-charcoal border border-sage-accent/45 font-semibold">
+              <Target className="w-3 h-3 text-warm-accent" />
               <span>Tracking · {TRACKING_STAGE_LABELS[trackedEntry.stage]}</span>
             </span>
           )}

@@ -178,6 +178,18 @@ export type ClnchTaskMode =
   | 'analyze'
   | 'create';
 
+export type CaptureChecklistStatus = 'not_started' | 'in_progress' | 'complete';
+
+export interface CaptureChecklistItem {
+  id: string;
+  label: string;
+  required: boolean;
+  completed: boolean;
+  completedBy?: 'user' | 'evidence';
+  evidenceNote?: string;
+  completedAt?: string;
+}
+
 export interface AgentInquiryResult {
   status: 'IDLE' | 'UNDERSTANDING' | 'PLANNING' | 'EXECUTING_TOOL' | 'WAITING_FOR_USER' | 'WAITING_FOR_APPROVAL' | 'COMPLETED' | 'FAILED';
   sessionId: string;

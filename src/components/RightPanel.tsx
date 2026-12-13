@@ -404,18 +404,18 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
                   <button
                     type="button"
                     onClick={() => navigate(`/tracking?opp=${encodeURIComponent(opportunity.id)}`)}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-[#FAF0E4] text-[#B85712] border border-[#E7C6A8] hover:bg-[#F5E3CC] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-cream-fill text-charcoal border border-sage-accent/45 hover:bg-soft-green/60 cursor-pointer"
                   >
-                    <Target className="w-3 h-3" />
+                    <Target className="w-3 h-3 text-primary" />
                     <span>Tracking · {TRACKING_STAGE_LABELS[trackedEntry.stage]}</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => startTrackingOpportunity(user?.id, opportunity.id, { stage: 'considering' })}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-[#F2ECE0] text-charcoal border border-[#E2D9C9] hover:bg-[#EAE1D2] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-cream text-charcoal border border-card-border hover:bg-cream-fill/60 cursor-pointer"
                   >
-                    <Target className="w-3 h-3 text-[#B85712]" />
+                    <Target className="w-3 h-3 text-warm-accent" />
                     <span>Start tracking</span>
                   </button>
                 )

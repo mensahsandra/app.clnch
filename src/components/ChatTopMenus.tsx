@@ -20,12 +20,16 @@ import {
   FolderInput,
   MoreHorizontal,
   FolderOpen,
+  Compass,
+  ListChecks,
   Target,
   Check,
   Loader2,
 } from 'lucide-react';
 import type { ApplicationSession } from '../types';
 import type { CanonicalThread } from '../services/unifiedContextService';
+
+export type WorkspaceDrawerTab = 'context' | 'artifacts' | 'checklist';
 
 export interface ChatTopMenusProps {
   sessions: ApplicationSession[];
@@ -54,8 +58,11 @@ export interface ChatTopMenusProps {
   onCreateProjectAndMove: (title: string) => void;
   shareCopied: boolean;
   showArtifacts: boolean;
+  activeDrawerTab?: WorkspaceDrawerTab;
   artifactsCount: number;
+  checklistProgressLabel?: string;
   onToggleArtifacts: () => void;
+  onOpenDrawerTab?: (tab: WorkspaceDrawerTab) => void;
   isOpportunityContext?: boolean;
   assessing?: boolean;
   hasAssessment?: boolean;
@@ -172,8 +179,11 @@ export default function ChatTopMenus({
   onCreateProjectAndMove,
   shareCopied,
   showArtifacts,
+  activeDrawerTab = 'context',
   artifactsCount,
+  checklistProgressLabel,
   onToggleArtifacts,
+  onOpenDrawerTab,
   isOpportunityContext,
   assessing,
   hasAssessment,
@@ -695,8 +705,8 @@ export default function ChatTopMenus({
               setSandwichOpen(false);
               setTitleMenuOpen(false);
             }}
-            title="More workspace options"
-            aria-label="More workspace options"
+            title="Workspace Context"
+            aria-label="Workspace Context options"
             aria-expanded={moreMenuOpen}
             className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
               moreMenuOpen || showArtifacts
@@ -708,18 +718,56 @@ export default function ChatTopMenus({
           </button>
 
           {moreMenuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-52 rounded-2xl bg-card-white border border-card-border shadow-[0_14px_40px_rgba(25,18,12,0.14)] py-1.5 px-1.5 z-50 animate-fade-in">
+            <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl bg-card-white border border-card-border shadow-[0_14px_40px_rgba(25,18,12,0.14)] py-1.5 px-1.5 z-50 animate-fade-in">
+              <div className="px-3 pt-1.5 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate/75">
+                Workspace Context
+              </div>
+              <div className="my-1 mx-2 border-t border-card-border/70" />
+
               <button
                 type="button"
                 onClick={() => {
-                  onToggleArtifacts();
+                  if (onOpenDrawerTab) {
+                    onOpenDrawerTab('context');
+                  } else {
+                    onToggleArtifacts();
+                  }
                   setMoreMenuOpen(false);
                 }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-charcoal hover:bg-cream-fill transition-colors cursor-pointer"
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-colors cursor-pointer ${
+                  showArtifacts && activeDrawerTab === 'context'
+                    ? 'bg-cream-fill text-charcoal font-semibold'
+                    : 'text-charcoal hover:bg-cream-fill'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Compass className="w-4 h-4 text-burnt-orange" />
+                  <span>Workspace Context</span>
+                </span>
+                {showArtifacts && activeDrawerTab === 'context' && (
+                  <Check className="w-3.5 h-3.5 text-[#164A33]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenDrawerTab) {
+                    onOpenDrawerTab('artifacts');
+                  } else {
+                    onToggleArtifacts();
+                  }
+                  setMoreMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-colors cursor-pointer ${
+                  showArtifacts && activeDrawerTab === 'artifacts'
+                    ? 'bg-cream-fill text-charcoal font-semibold'
+                    : 'text-charcoal hover:bg-cream-fill'
+                }`}
               >
                 <span className="flex items-center gap-2.5">
                   <FolderOpen className="w-4 h-4 text-charcoal/75" />
-                  <span>{showArtifacts ? 'Hide artifacts' : 'Artifacts & Context'}</span>
+                  <span>Artifacts</span>
                 </span>
                 {artifactsCount > 0 && (
                   <span className="text-[11px] font-semibold text-burnt-orange tabular-nums">
@@ -728,19 +776,55 @@ export default function ChatTopMenus({
                 )}
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenDrawerTab) {
+                    onOpenDrawerTab('checklist');
+                  } else {
+                    onToggleArtifacts();
+                  }
+                  setMoreMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-colors cursor-pointer ${
+                  showArtifacts && activeDrawerTab === 'checklist'
+                    ? 'bg-cream-fill text-charcoal font-semibold'
+                    : 'text-charcoal hover:bg-cream-fill'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <ListChecks className="w-4 h-4 text-[#164A33]" />
+                  <span>Checklist</span>
+                </span>
+                {checklistProgressLabel && (
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      checklistProgressLabel === 'Complete'
+                        ? 'text-[#164A33]'
+                        : 'text-burnt-orange'
+                    }`}
+                  >
+                    {checklistProgressLabel}
+                  </span>
+                )}
+              </button>
+
               {isOpportunityContext && onAssessFit && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onAssessFit();
-                    setMoreMenuOpen(false);
-                  }}
-                  disabled={assessing}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-charcoal hover:bg-cream-fill transition-colors cursor-pointer sm:hidden"
-                >
-                  <Target className="w-4 h-4 text-burnt-orange" />
-                  <span>{fitRatingLabel || 'Assess Fit'}</span>
-                </button>
+                <>
+                  <div className="my-1 mx-2 border-t border-card-border/70 sm:hidden" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAssessFit();
+                      setMoreMenuOpen(false);
+                    }}
+                    disabled={assessing}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-charcoal hover:bg-cream-fill transition-colors cursor-pointer sm:hidden"
+                  >
+                    <Target className="w-4 h-4 text-burnt-orange" />
+                    <span>{fitRatingLabel || 'Assess Fit'}</span>
+                  </button>
+                </>
               )}
             </div>
           )}

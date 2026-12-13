@@ -352,11 +352,11 @@ export default function CaptureTimelineCard({
         onClick={() => onToggleBookmark(item.id)}
         aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark capture'}
         title={isBookmarked ? 'Remove bookmark' : 'Bookmark capture'}
-        className="w-8 h-8 rounded-lg flex items-center justify-center text-[#5C4641] hover:bg-[#F4EDE2] transition-colors cursor-pointer"
+        className="w-8 h-8 rounded-lg flex items-center justify-center text-body hover:bg-cream-fill transition-colors cursor-pointer"
       >
         <Bookmark
           className={`w-4 h-4 transition-colors ${
-            isBookmarked ? 'fill-[#EB6E2D] text-[#EB6E2D]' : 'text-[#5C4641]'
+            isBookmarked ? 'fill-warm-accent text-warm-accent' : 'text-body'
           }`}
           strokeWidth={1.75}
         />
@@ -368,7 +368,7 @@ export default function CaptureTimelineCard({
           onClick={() => setMenuOpen((prev) => !prev)}
           aria-label="More capture actions"
           aria-expanded={menuOpen}
-          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#5C4641] hover:bg-[#F4EDE2] transition-colors cursor-pointer"
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-body hover:bg-cream-fill transition-colors cursor-pointer"
         >
           <MoreHorizontal className="w-4 h-4" strokeWidth={1.8} />
         </button>
@@ -376,7 +376,7 @@ export default function CaptureTimelineCard({
         {menuOpen && (
           <div
             role="menu"
-            className="absolute right-0 top-full mt-1 w-52 rounded-xl bg-[#FFFCF7] border border-[#E6DDD0] shadow-lg py-1.5 z-40 animate-fade-in"
+            className="absolute right-0 top-full mt-1 w-52 rounded-xl bg-card-white border border-card-border shadow-lg py-1.5 z-40 animate-fade-in"
           >
             <button
               type="button"
@@ -385,9 +385,9 @@ export default function CaptureTimelineCard({
                 setMenuOpen(false);
                 onOpen(item);
               }}
-              className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2 cursor-pointer"
+              className="w-full px-3 py-2 text-left text-xs font-medium text-charcoal hover:bg-cream-fill/70 flex items-center gap-2 cursor-pointer"
             >
-              <GitBranch className="w-3.5 h-3.5 text-[#D25F21]" />
+              <GitBranch className="w-3.5 h-3.5 text-primary" />
               <span>Inspect & connect threads</span>
             </button>
 
@@ -399,9 +399,9 @@ export default function CaptureTimelineCard({
                   setMenuOpen(false);
                   onOpenConversation(item);
                 }}
-                className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-2 text-left text-xs font-medium text-charcoal hover:bg-cream-fill/70 flex items-center gap-2 cursor-pointer"
               >
-                <ArrowUpRight className="w-3.5 h-3.5 text-[#5C4641]" />
+                <ArrowUpRight className="w-3.5 h-3.5 text-body" />
                 <span>Open conversation</span>
               </button>
             )}
@@ -413,9 +413,9 @@ export default function CaptureTimelineCard({
                 rel="noopener noreferrer"
                 role="menuitem"
                 onClick={() => setMenuOpen(false)}
-                className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2"
+                className="w-full px-3 py-2 text-left text-xs font-medium text-charcoal hover:bg-cream-fill/70 flex items-center gap-2"
               >
-                <ExternalLink className="w-3.5 h-3.5 text-[#5C4641]" />
+                <ExternalLink className="w-3.5 h-3.5 text-body" />
                 <span>Open original link</span>
               </a>
             )}
@@ -427,13 +427,13 @@ export default function CaptureTimelineCard({
                 setMenuOpen(false);
                 onToggleBookmark(item.id);
               }}
-              className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2 cursor-pointer"
+              className="w-full px-3 py-2 text-left text-xs font-medium text-charcoal hover:bg-cream-fill/70 flex items-center gap-2 cursor-pointer"
             >
-              <Bookmark className="w-3.5 h-3.5 text-[#5C4641]" />
+              <Bookmark className="w-3.5 h-3.5 text-body" />
               <span>{isBookmarked ? 'Remove bookmark' : 'Bookmark capture'}</span>
             </button>
 
-            <div className="my-1 border-t border-[#EFE7DA]" />
+            <div className="my-1 border-t border-card-border" />
 
             <button
               type="button"
@@ -442,7 +442,7 @@ export default function CaptureTimelineCard({
                 setMenuOpen(false);
                 onArchive(item);
               }}
-              className="w-full px-3 py-2 text-left text-xs font-medium text-[#9A3224] hover:bg-[#FCEEEA] flex items-center gap-2 cursor-pointer"
+              className="w-full px-3 py-2 text-left text-xs font-medium text-[#B42318] hover:bg-[#FEF3F2] flex items-center gap-2 cursor-pointer"
             >
               <Archive className="w-3.5 h-3.5" />
               <span>Archive capture</span>
@@ -457,12 +457,12 @@ export default function CaptureTimelineCard({
     <article
       data-trail-node
       onClick={() => onOpen(item)}
-      className="group rounded-[18px] bg-[#FFFCF7] border border-[#EAE1D3] shadow-[0_2px_10px_rgba(46,20,18,0.035)] hover:shadow-[0_6px_18px_rgba(46,20,18,0.075)] hover:border-[#DFC8B0] transition-all px-4 sm:px-5 py-3.5 cursor-pointer"
+      className="group rounded-[18px] bg-card-white border border-card-border shadow-[0_2px_10px_rgba(23,59,53,0.035)] hover:shadow-[0_6px_18px_rgba(23,59,53,0.08)] hover:border-sage-accent transition-all px-4 sm:px-5 py-3.5 cursor-pointer"
     >
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 min-w-0">
         {/* Mobile top time & actions row */}
         <div className="flex sm:hidden items-center justify-between gap-2">
-          <span className="px-2.5 py-0.5 rounded-full bg-[#F5EFE5] text-xs font-semibold text-[#2E1412] tabular-nums">
+          <span className="px-2.5 py-0.5 rounded-full bg-cream-fill text-xs font-semibold text-charcoal tabular-nums">
             {item.timeLabel}
           </span>
           {renderActions(true)}
@@ -470,7 +470,7 @@ export default function CaptureTimelineCard({
 
         {/* Desktop Time Badge Column */}
         <div className="hidden sm:flex items-center justify-center w-[76px] flex-shrink-0">
-          <span className="px-2.5 py-1 rounded-full bg-[#F7F2EA] text-[12px] font-semibold text-[#2E1412] tabular-nums whitespace-nowrap">
+          <span className="px-2.5 py-1 rounded-full bg-[#E9EEE8] text-[12px] font-semibold text-charcoal tabular-nums whitespace-nowrap">
             {item.timeLabel}
           </span>
         </div>
@@ -480,15 +480,15 @@ export default function CaptureTimelineCard({
 
         {/* Capture Details Column */}
         <div className="flex-1 min-w-0">
-          <h3 className="text-[15.5px] font-bold text-[#2E1412] leading-snug truncate group-hover:text-[#B84A14] transition-colors">
+          <h3 className="text-[15.5px] font-bold text-charcoal leading-snug truncate group-hover:text-primary transition-colors">
             {item.title}
           </h3>
-          <div className="flex items-center gap-1.5 text-[12px] text-[#7D6660] mt-0.5 truncate">
+          <div className="flex items-center gap-1.5 text-[12px] text-slate mt-0.5 truncate">
             <TypeMetaIcon captureType={item.captureType} />
             <span className="truncate">{getTypeSubtitle(item)}</span>
           </div>
           {subtitleText && (
-            <p className="text-[13px] text-[#6B5650] line-clamp-1 leading-relaxed mt-1">
+            <p className="text-[13px] text-body line-clamp-1 leading-relaxed mt-1">
               {subtitleText}
             </p>
           )}
@@ -510,7 +510,7 @@ export default function CaptureTimelineCard({
                 )}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[#F2EDE4] text-[#5B4944]">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[#E9EEE8] text-body">
                 <Link2 className="w-3.5 h-3.5 flex-shrink-0" strokeWidth={1.75} />
                 <span>Not linked yet</span>
               </span>

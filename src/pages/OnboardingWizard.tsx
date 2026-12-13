@@ -1,496 +1,2443 @@
-import { useState, useCallback, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useOnboarding, ONBOARDING_STEPS, ROLE_TYPES, OPPORTUNITY_TYPES } from '../context/OnboardingContext';
-import { useTheme } from '../context/ThemeContext';
-import { analytics } from '../services/analytics';
 import {
-  Rocket,
-  User,
-  Target,
-  Download,
-  Palette,
-  Sparkles,
+  useState,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type DragEvent,
+  type ChangeEvent,
+} from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Upload,
   Check,
-  ArrowRight,
-  ArrowLeft,
-  SkipForward,
-  Monitor,
+  ChevronRight,
+  ChevronDown,
+  Briefcase,
+  GraduationCap,
+  Pencil,
+  Lock,
+  Search,
+  X,
+  Plus,
+  Loader2,
+  Trash2,
+  Clock,
+  FileText,
+  UserCheck,
+  Lightbulb,
+  Mic,
+  Award,
+  Rocket,
   Globe,
-  Calendar,
-  CheckCircle2,
+  Compass,
+  BookOpen,
+  Sparkles,
+  ArrowLeft,
+  AlertCircle,
+  ExternalLink,
+  Camera,
 } from 'lucide-react';
+import {
+  useOnboarding,
+  ONBOARDING_STEPS,
+  type ProfileExperience,
+  type ProfileEducation,
+  type SocialProfiles,
+} from '../context/OnboardingContext';
+import OrgLogoBadge from '../components/OrgLogoBadge';
+import ClnchMemberCard from '../components/ClnchMemberCard';
+import { resizeImageToDataUrl } from '../utils/imageResize';
+import { resolvePublicHandle, sanitizePublicHandle } from '../utils/publicProfile';
+import { useAuth } from '../context/AuthContext';
+import { analytics } from '../services/analytics';
 
-const STEP_ICONS = [Rocket, User, Target, Download, Palette, Sparkles];
+interface CountryOption {
+  code: string;
+  name: string;
+  dial: string;
+  flag: string;
+}
 
-const THEMES = [
-  { id: 'warm' as const, label: 'Warm Cream', description: 'Soft, warm tones.', swatches: ['#FDFBF7', '#F5F2ED', '#EBE8E2'] },
-  { id: 'forest' as const, label: 'Forest', description: 'Deep greens and sage.', swatches: ['#d3d6d1', '#bcd1ca', '#0a1611'] },
-  { id: 'clay' as const, label: 'Clay', description: 'Warm terracotta & earth.', swatches: ['#c3b6a9', '#655b4d', '#d4b096'] },
-  { id: 'system' as const, label: 'System', description: 'Follows your OS setting.', swatches: ['#f0f0f0', '#888888', '#1a1a1a'] },
+const COUNTRIES: CountryOption[] = [
+  { code: 'GH', name: 'Ghana', dial: '+233', flag: '🇬🇭' },
+  { code: 'NG', name: 'Nigeria', dial: '+234', flag: '🇳🇬' },
+  { code: 'KE', name: 'Kenya', dial: '+254', flag: '🇰🇪' },
+  { code: 'ZA', name: 'South Africa', dial: '+27', flag: '🇿🇦' },
+  { code: 'EG', name: 'Egypt', dial: '+20', flag: '🇪🇬' },
+  { code: 'RW', name: 'Rwanda', dial: '+250', flag: '🇷🇼' },
+  { code: 'ET', name: 'Ethiopia', dial: '+251', flag: '🇪🇹' },
+  { code: 'TZ', name: 'Tanzania', dial: '+255', flag: '🇹🇿' },
+  { code: 'UG', name: 'Uganda', dial: '+256', flag: '🇺🇬' },
+  { code: 'SN', name: 'Senegal', dial: '+221', flag: '🇸🇳' },
+  { code: 'MA', name: 'Morocco', dial: '+212', flag: '🇲🇦' },
+  { code: 'CI', name: "Côte d'Ivoire", dial: '+225', flag: '🇨🇮' },
+  { code: 'GB', name: 'United Kingdom', dial: '+44', flag: '🇬🇧' },
+  { code: 'US', name: 'United States', dial: '+1', flag: '🇺🇸' },
+  { code: 'CA', name: 'Canada', dial: '+1', flag: '🇨🇦' },
+  { code: 'DE', name: 'Germany', dial: '+49', flag: '🇩🇪' },
+  { code: 'FR', name: 'France', dial: '+33', flag: '🇫🇷' },
+  { code: 'NL', name: 'Netherlands', dial: '+31', flag: '🇳🇱' },
+  { code: 'ES', name: 'Spain', dial: '+34', flag: '🇪🇸' },
+  { code: 'IT', name: 'Italy', dial: '+39', flag: '🇮🇹' },
+  { code: 'CH', name: 'Switzerland', dial: '+41', flag: '🇨🇭' },
+  { code: 'SE', name: 'Sweden', dial: '+46', flag: '🇸🇪' },
+  { code: 'BE', name: 'Belgium', dial: '+32', flag: '🇧🇪' },
+  { code: 'PT', name: 'Portugal', dial: '+351', flag: '🇵🇹' },
+  { code: 'IE', name: 'Ireland', dial: '+353', flag: '🇮🇪' },
+  { code: 'IN', name: 'India', dial: '+91', flag: '🇮🇳' },
+  { code: 'SG', name: 'Singapore', dial: '+65', flag: '🇸🇬' },
+  { code: 'AE', name: 'United Arab Emirates', dial: '+971', flag: '🇦🇪' },
+  { code: 'AU', name: 'Australia', dial: '+61', flag: '🇦🇺' },
+  { code: 'BR', name: 'Brazil', dial: '+55', flag: '🇧🇷' },
+  { code: 'JP', name: 'Japan', dial: '+81', flag: '🇯🇵' },
+  { code: 'KR', name: 'South Korea', dial: '+82', flag: '🇰🇷' },
 ];
+
+const SOCIAL_PLATFORMS: Array<{
+  key: keyof SocialProfiles;
+  label: string;
+  prefix: string;
+  placeholder: string;
+}> = [
+  { key: 'x', label: 'X', prefix: 'x.com/', placeholder: 'username' },
+  { key: 'instagram', label: 'Instagram', prefix: 'instagram.com/', placeholder: 'username' },
+  { key: 'youtube', label: 'YouTube', prefix: 'youtube.com/@', placeholder: 'channel' },
+  { key: 'tiktok', label: 'TikTok', prefix: 'tiktok.com/@', placeholder: 'username' },
+  { key: 'github', label: 'GitHub', prefix: 'github.com/', placeholder: 'username' },
+  { key: 'scholar', label: 'Google Scholar', prefix: 'scholar.google.com/', placeholder: 'username or user ID' },
+  { key: 'website', label: 'Website', prefix: 'https://', placeholder: 'yoursite.com' },
+];
+
+function normalizeSocialHandle(key: keyof SocialProfiles, raw: string): string {
+  let val = raw.trim();
+  if (!val) return '';
+  if (key === 'website') {
+    return val.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  }
+  if (key === 'scholar') {
+    const userMatch = val.match(/[?&]user=([^&]+)/i);
+    if (userMatch?.[1]) return userMatch[1];
+    return val.replace(/^https?:\/\/(www\.)?scholar\.google\.[^/]+\/?/i, '').replace(/\/+$/, '');
+  }
+  if (key === 'x') {
+    val = val.replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//i, '');
+  } else if (key === 'instagram') {
+    val = val.replace(/^https?:\/\/(www\.)?instagram\.com\//i, '');
+  } else if (key === 'youtube') {
+    val = val.replace(/^https?:\/\/(www\.)?(youtube\.com\/(c\/|channel\/|user\/|@)?|youtu\.be\/)/i, '');
+  } else if (key === 'tiktok') {
+    val = val.replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, '');
+  } else if (key === 'github') {
+    val = val.replace(/^https?:\/\/(www\.)?github\.com\//i, '');
+  }
+  return val.replace(/^@+/, '').split(/[?#]/)[0].replace(/\/+$/, '');
+}
+
+interface GoalCategoryDef {
+  id: string;
+  label: string;
+  description: string;
+  icon: typeof Briefcase;
+  nestedHeading: string;
+  options: Array<{
+    id: string;
+    label: string;
+    description: string;
+    icon: typeof Briefcase;
+  }>;
+}
+
+const GOAL_CATEGORIES: GoalCategoryDef[] = [
+  {
+    id: 'career',
+    label: 'Career & Work',
+    description: 'Full-time roles, contracts, freelance, and advisory opportunities',
+    icon: Briefcase,
+    nestedHeading: 'Career-wise opportunities',
+    options: [
+      { id: 'Part-Time', label: 'Part-Time', description: 'Flexible roles in your field', icon: Clock },
+      { id: 'Full-Time', label: 'Full-Time', description: 'High-value permanent positions', icon: Briefcase },
+      { id: 'Contracts', label: 'Contracts', description: 'Fixed-term project work', icon: FileText },
+      { id: 'Freelance', label: 'Freelance', description: 'Independent consulting work', icon: UserCheck },
+      { id: 'Advisory', label: 'Advisory', description: 'Advise companies in your field', icon: Lightbulb },
+      { id: 'Internships', label: 'Internships', description: 'Industry placements & graduate roles', icon: Compass },
+    ],
+  },
+  {
+    id: 'school',
+    label: 'School & Academic',
+    description: 'Scholarships, fellowships, graduate programmes, and research',
+    icon: GraduationCap,
+    nestedHeading: 'School & academic opportunities',
+    options: [
+      { id: 'Scholarships', label: 'Scholarships', description: 'Funded undergraduate & graduate awards', icon: Award },
+      { id: 'Fellowships', label: 'Fellowships', description: 'Policy, leadership & research fellowships', icon: Sparkles },
+      { id: "Master's & PhD Programmes", label: "Master's & PhD Programmes", description: 'Degree & doctoral admissions', icon: GraduationCap },
+      { id: 'Summer Schools', label: 'Summer Schools', description: 'Short intensive academic programmes', icon: BookOpen },
+      { id: 'Research Grants', label: 'Research Grants', description: 'Thesis, lab & academic funding', icon: Globe },
+    ],
+  },
+  {
+    id: 'ventures',
+    label: 'Ventures & Funding',
+    description: 'Accelerators, startup grants, competitions, and founder support',
+    icon: Rocket,
+    nestedHeading: 'Ventures & funding opportunities',
+    options: [
+      { id: 'Accelerators', label: 'Accelerators', description: 'Cohort-based startup programmes', icon: Rocket },
+      { id: 'Grants', label: 'Grants', description: 'Non-dilutive innovation & impact funding', icon: Award },
+      { id: 'Competitions', label: 'Competitions & Prizes', description: 'Pitch challenges & innovation awards', icon: Sparkles },
+    ],
+  },
+  {
+    id: 'events',
+    label: 'Events & Speaking',
+    description: 'Conferences, industry summits, residencies, and community',
+    icon: Mic,
+    nestedHeading: 'Events & community opportunities',
+    options: [
+      { id: 'Speaking Events', label: 'Speaking Events', description: 'Conferences and industry events', icon: Mic },
+      { id: 'Conferences & Summits', label: 'Conferences & Summits', description: 'Curated fellowships & peer gatherings', icon: Globe },
+      { id: 'Residencies', label: 'Residencies', description: 'Focused creative & technical cohorts', icon: Compass },
+    ],
+  },
+  {
+    id: 'other',
+    label: 'Other Goals',
+    description: 'Custom milestones or other opportunities you are pursuing',
+    icon: Plus,
+    nestedHeading: 'Describe your custom goal',
+    options: [],
+  },
+];
+
+interface CityResult {
+  name: string;
+  region: string;
+  country: string;
+  countryCode: string;
+  displayLabel: string;
+}
+
+function makeLocalId(prefix: string) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+const CONFETTI_PIECES = Array.from({ length: 34 }, (_, idx) => {
+  const colors = ['#014870', '#00b4d8', '#14e8c4', '#0066eb', '#ffffff'];
+  return {
+    id: idx,
+    left: `${(idx * 29) % 100}%`,
+    delay: `${((idx * 17) % 30) / 10}s`,
+    duration: `${3.6 + ((idx * 13) % 24) / 10}s`,
+    rotate: `${(idx * 47) % 360}deg`,
+    color: colors[idx % colors.length],
+    width: idx % 3 === 0 ? 9 : 7,
+    height: idx % 2 === 0 ? 4 : 6,
+  };
+});
 
 export default function OnboardingWizard() {
   const { profile, step, setStep, setCompleted, updateProfile, saveProfile } = useOnboarding();
-  const { setTheme: setAppTheme } = useTheme();
+  const { user } = useAuth();
   const navigate = useNavigate();
-  const [animating, setAnimating] = useState(false);
-  const [extensionStep, setExtensionStep] = useState(0);
-  const [language, setLanguage] = useState('English');
-  const [calendarSync, setCalendarSync] = useState(false);
 
-  const totalSteps = ONBOARDING_STEPS.length;
-  const safeStepIndex = Math.max(0, Math.min(step || 0, totalSteps - 1));
-  const Icon = STEP_ICONS[safeStepIndex] || Rocket;
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [parsingCv, setParsingCv] = useState(false);
+  const [cvError, setCvError] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [savingStep, setSavingStep] = useState(false);
 
-  const handleStep = useCallback(
-    async (nextStep: number) => {
-      if (animating) return;
-      setAnimating(true);
-      setStep(nextStep);
-      await saveProfile({ step: nextStep });
-      setTimeout(() => setAnimating(false), 400);
-    },
-    [animating, setStep, saveProfile]
-  );
-
-  const handleNext = useCallback(() => {
-    if (step < totalSteps - 1) {
-      handleStep(step + 1);
+  // Step 2: active social platform inputs
+  const [openSocialKeys, setOpenSocialKeys] = useState<Array<keyof SocialProfiles>>(() => {
+    const keys: Array<keyof SocialProfiles> = [];
+    for (const p of SOCIAL_PLATFORMS) {
+      if (profile.socialProfiles?.[p.key]) keys.push(p.key);
     }
-  }, [step, totalSteps, handleStep]);
+    return keys;
+  });
+  const [countryDialOpen, setCountryDialOpen] = useState(false);
 
-  const handleBack = useCallback(() => {
-    if (step > 0) {
-      handleStep(step - 1);
-    }
-  }, [step, handleStep]);
+  // Step 3: Experience / Education modal editor
+  const [editingExp, setEditingExp] = useState<ProfileExperience | null>(null);
+  const [isNewExp, setIsNewExp] = useState(false);
+  const [editingEdu, setEditingEdu] = useState<ProfileEducation | null>(null);
+  const [isNewEdu, setIsNewEdu] = useState(false);
 
-  const handleSkip = useCallback(async () => {
-    analytics.trackOnboardingEvent('skipped', { step: safeStepIndex + 1 });
-    setCompleted(true);
-    await saveProfile({ completed: true });
-    navigate('/');
-  }, [safeStepIndex, setCompleted, saveProfile, navigate]);
-
-  const handleFinish = useCallback(async () => {
-    analytics.trackOnboardingEvent('completed', {
-      steps_total: totalSteps,
-      opportunity_types_count: profile.opportunityTypes.length,
-      theme: profile.theme,
-      extension_installed: profile.extensionInstalled,
-      has_role_type: Boolean(profile.roleType),
-    });
-    setCompleted(true);
-    await saveProfile({ completed: true });
-    navigate('/');
-  }, [totalSteps, profile.opportunityTypes.length, profile.theme, profile.extensionInstalled, profile.roleType, setCompleted, saveProfile, navigate]);
-
-  const handleThemeSelect = useCallback(
-    (themeId: string) => {
-      updateProfile({ theme: themeId });
-      setAppTheme(themeId as 'warm' | 'forest' | 'clay' | 'system');
-    },
-    [updateProfile, setAppTheme]
+  // Step 4: Member card headline edit + policy viewer modal
+  const [editingMemberHeadline, setEditingMemberHeadline] = useState(false);
+  const [memberRoleDraft, setMemberRoleDraft] = useState(
+    profile.roleType || profile.experiences[0]?.title || ''
   );
-
-  const handleRoleToggle = useCallback(
-    (role: string) => {
-      const current = profile.roleType;
-      updateProfile({ roleType: current === role ? '' : role });
-    },
-    [profile.roleType, updateProfile]
+  const [memberOrgDraft, setMemberOrgDraft] = useState(
+    profile.experiences[0]?.organization || ''
   );
+  const [policyModal, setPolicyModal] = useState<'privacy' | 'terms' | null>(null);
 
-  const handleOppTypeToggle = useCallback(
-    (type: string) => {
-      const current = profile.opportunityTypes;
-      if (current.includes(type)) {
-        updateProfile({ opportunityTypes: current.filter((t) => t !== type) });
-      } else {
-        updateProfile({ opportunityTypes: [...current, type] });
-      }
-    },
-    [profile.opportunityTypes, updateProfile]
-  );
+  // Step 5: Country & Town/City modals
+  const [countryModalOpen, setCountryModalOpen] = useState(false);
+  const [countryQuery, setCountryQuery] = useState('');
+  const [cityModalOpen, setCityModalOpen] = useState(false);
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState<CityResult[]>([]);
+  const [citySearching, setCitySearching] = useState(false);
+  const [cityError, setCityError] = useState<string | null>(null);
 
-  const handleExtensionInstalled = useCallback(() => {
-    updateProfile({ extensionInstalled: true });
-    setExtensionStep(1);
-  }, [updateProfile]);
-
-  useEffect(() => {
-    if (profile.theme) {
-      setAppTheme(profile.theme as 'warm' | 'forest' | 'clay' | 'system');
-    }
-  }, [profile.theme, setAppTheme]);
+  const totalSteps = ONBOARDING_STEPS.length; // 7
+  const safeStep = Math.max(0, Math.min(step || 0, totalSteps - 1));
 
   useEffect(() => {
     analytics.trackOnboardingEvent('step_viewed', {
-      step_number: safeStepIndex + 1,
-      step_name: ONBOARDING_STEPS[safeStepIndex],
+      step_number: safeStep + 1,
+      step_name: ONBOARDING_STEPS[safeStep],
     });
-  }, [safeStepIndex]);
+  }, [safeStep]);
 
-  return (
-    <div className="min-h-screen bg-cream flex flex-col items-center justify-center p-4 overflow-hidden">
-      {/* Progress bar */}
-      <div className="fixed top-0 left-0 right-0 h-1 bg-card-border z-50">
-        <div
-          className="h-full bg-burnt-orange transition-all duration-300 ease-out"
-          style={{ width: `${((step + 1) / totalSteps) * 100}%` }}
-        />
-      </div>
+  // Keep member card drafts synced when CV parses
+  useEffect(() => {
+    if (!memberRoleDraft && (profile.roleType || profile.experiences[0]?.title)) {
+      setMemberRoleDraft(profile.roleType || profile.experiences[0]?.title || '');
+    }
+    if (!memberOrgDraft && profile.experiences[0]?.organization) {
+      setMemberOrgDraft(profile.experiences[0]?.organization || '');
+    }
+  }, [profile.roleType, profile.experiences, memberRoleDraft, memberOrgDraft]);
 
-      {/* Step counter */}
-      <div className="fixed top-4 right-6 z-50 text-xs text-slate font-medium">
-        Step {step + 1} of {totalSteps}
-      </div>
+  // Open social inputs if CV extracted them
+  useEffect(() => {
+    const detected: Array<keyof SocialProfiles> = [];
+    for (const p of SOCIAL_PLATFORMS) {
+      if (profile.socialProfiles?.[p.key]) detected.push(p.key);
+    }
+    if (detected.length > 0) {
+      setOpenSocialKeys((prev) => Array.from(new Set([...prev, ...detected])));
+    }
+  }, [profile.socialProfiles]);
 
-      {/* Skip button */}
-      {step < totalSteps - 1 && (
-        <button
-          onClick={handleSkip}
-          className="fixed top-4 left-6 z-50 flex items-center gap-1.5 text-xs text-slate hover:text-burnt-orange transition-colors"
-        >
-          <SkipForward className="w-3.5 h-3.5" />
-          Skip for now
-        </button>
-      )}
+  const firstName =
+    profile.firstName ||
+    profile.preferredName ||
+    profile.fullName.trim().split(/\s+/)[0] ||
+    user?.email?.split('@')[0] ||
+    '';
 
-      {/* Main card */}
-      <div className="w-full max-w-lg">
-        {/* Step header */}
-        <div className="text-center mb-6">
-          <div className="w-14 h-14 bg-burnt-orange/10 rounded-2xl flex items-center justify-center mx-auto mb-3 animate-fade-in">
-            <Icon className="w-7 h-7 text-burnt-orange" />
-          </div>
-          <h1 className="text-xl font-bold text-charcoal animate-fade-in">
-            {ONBOARDING_STEPS[safeStepIndex]}
-          </h1>
+  const fullName =
+    profile.fullName ||
+    [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim() ||
+    firstName;
+
+  const initials = useMemo(() => {
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return 'CL';
+  }, [fullName]);
+
+  const activeDialCountry = useMemo(() => {
+    return (
+      COUNTRIES.find((c) => c.dial === profile.phoneCountryCode) ||
+      COUNTRIES.find((c) => c.code === profile.countryCode) ||
+      COUNTRIES[0]
+    );
+  }, [profile.phoneCountryCode, profile.countryCode]);
+
+  const resolvedCountry = useMemo(() => {
+    if (!profile.country && !profile.countryCode) return COUNTRIES[0];
+    return (
+      COUNTRIES.find(
+        (c) =>
+          (profile.countryCode && c.code.toLowerCase() === profile.countryCode.toLowerCase()) ||
+          (profile.country && c.name.toLowerCase() === profile.country.toLowerCase())
+      ) || {
+        code: (profile.countryCode || profile.country.slice(0, 2) || 'GH').toUpperCase(),
+        name: profile.country || 'Ghana',
+        dial: profile.phoneCountryCode || '+233',
+        flag: '🌍',
+      }
+    );
+  }, [profile.country, profile.countryCode, profile.phoneCountryCode]);
+
+  const goToStep = useCallback(
+    async (nextStep: number) => {
+      setSavingStep(true);
+      setStep(nextStep);
+      await saveProfile({ step: nextStep });
+      setSavingStep(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [setStep, saveProfile]
+  );
+
+  // ── Step 1: CV Upload & Parsing ─────────────────────────
+  const handleCvFile = async (file: File) => {
+    setCvError(null);
+    if (file.size > 10 * 1024 * 1024) {
+      setCvError('File exceeds 10 MB limit. Please upload a smaller PDF.');
+      return;
+    }
+
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const isText =
+      file.type.startsWith('text/') ||
+      file.name.toLowerCase().endsWith('.txt') ||
+      file.name.toLowerCase().endsWith('.md');
+
+    if (!isPdf && !isText) {
+      setCvError('Please upload a PDF resume (up to 10 MB).');
+      return;
+    }
+
+    setParsingCv(true);
+    try {
+      let body: Record<string, string> = {
+        fileName: file.name,
+        mimeType: isPdf ? 'application/pdf' : 'text/plain',
+      };
+
+      if (isPdf) {
+        body.dataBase64 = await fileToBase64(file);
+      } else {
+        body.textContent = await file.text();
+      }
+
+      const res = await fetch('/api/profile/parse-cv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Could not parse your resume. Please try again.');
+      }
+
+      const parsed = payload.data || payload.parsed || {};
+      const parsedFirst = parsed.firstName || '';
+      const parsedLast = parsed.lastName || '';
+      const parsedFull =
+        parsed.fullName || [parsedFirst, parsedLast].filter(Boolean).join(' ').trim();
+
+      const mappedExperiences: ProfileExperience[] = Array.isArray(parsed.experiences)
+        ? parsed.experiences.map((exp: any, i: number) => ({
+            id: makeLocalId(`exp-${i}`),
+            title: String(exp.title || ''),
+            organization: String(exp.organization || ''),
+            startDate: String(exp.startDate || ''),
+            endDate: String(exp.endDate || ''),
+            description: String(exp.description || ''),
+          }))
+        : [];
+
+      const mappedEducations: ProfileEducation[] = Array.isArray(parsed.educations)
+        ? parsed.educations.map((edu: any, i: number) => ({
+            id: makeLocalId(`edu-${i}`),
+            degree: String(edu.degree || ''),
+            institution: String(edu.institution || ''),
+            startDate: String(edu.startDate || ''),
+            endDate: String(edu.endDate || ''),
+            description: String(edu.description || ''),
+          }))
+        : [];
+
+      const matchedCountry = COUNTRIES.find(
+        (c) =>
+          (parsed.countryCode && c.code.toLowerCase() === String(parsed.countryCode).toLowerCase()) ||
+          (parsed.country && c.name.toLowerCase() === String(parsed.country).toLowerCase())
+      );
+
+      const normalizedSocials: SocialProfiles = {};
+      if (parsed.socialProfiles && typeof parsed.socialProfiles === 'object') {
+        for (const p of SOCIAL_PLATFORMS) {
+          const rawVal = parsed.socialProfiles[p.key];
+          if (typeof rawVal === 'string' && rawVal.trim()) {
+            normalizedSocials[p.key] = normalizeSocialHandle(p.key, rawVal);
+          }
+        }
+      }
+
+      const patch = {
+        firstName: parsedFirst,
+        lastName: parsedLast,
+        fullName: parsedFull,
+        preferredName: parsedFirst,
+        phoneCountryCode: parsed.phoneCountryCode || matchedCountry?.dial || profile.phoneCountryCode,
+        phoneNumber: parsed.phoneNumber || '',
+        linkedinUrl: parsed.linkedinUrl || '',
+        socialProfiles: normalizedSocials,
+        country: parsed.country || matchedCountry?.name || '',
+        countryCode: parsed.countryCode || matchedCountry?.code || '',
+        city: parsed.city || '',
+        region: parsed.region || '',
+        roleType: parsed.headline || mappedExperiences[0]?.title || '',
+        background: parsed.background || '',
+        experiences: mappedExperiences,
+        educations: mappedEducations,
+        skills: Array.isArray(parsed.skills) ? parsed.skills : [],
+        cvFileName: file.name,
+        cvUploadedAt: new Date().toISOString(),
+      };
+
+      updateProfile(patch);
+      setMemberRoleDraft(patch.roleType || mappedExperiences[0]?.title || '');
+      setMemberOrgDraft(mappedExperiences[0]?.organization || '');
+      await saveProfile({ profilePatch: patch });
+    } catch (err) {
+      setCvError(err instanceof Error ? err.message : 'Failed to parse resume');
+    } finally {
+      setParsingCv(false);
+    }
+  };
+
+  const onFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) void handleCvFile(file);
+    e.target.value = '';
+  };
+
+  const onDropFile = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) void handleCvFile(file);
+  };
+
+  const handlePhotoFile = async (file: File) => {
+    setPhotoError(null);
+    if (file.size > 8 * 1024 * 1024) {
+      setPhotoError('Photo exceeds 8 MB limit. Please pick a smaller image.');
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await resizeImageToDataUrl(file, 640, 0.86);
+      updateProfile({ avatarUrl: dataUrl });
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Could not process image');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const onPhotoInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) void handlePhotoFile(file);
+    e.target.value = '';
+  };
+
+  // ── Step 5: OpenStreetMap / Overture City Search ────────
+  useEffect(() => {
+    if (!cityModalOpen) return;
+    const q = cityQuery.trim();
+    if (q.length < 2) {
+      setCityResults([]);
+      setCityError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCitySearching(true);
+      setCityError(null);
+      try {
+        const params = new URLSearchParams({
+          q,
+          country: resolvedCountry.name,
+          countryCode: resolvedCountry.code,
+        });
+        const res = await fetch(`/api/geocode/cities?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'Could not look up places');
+        }
+        setCityResults(Array.isArray(data.results) ? data.results : []);
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          setCityError('Could not search places right now. Please try again.');
+        }
+      } finally {
+        setCitySearching(false);
+      }
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [cityModalOpen, cityQuery, resolvedCountry.name, resolvedCountry.code]);
+
+  // ── Step 6: Goals & Nested Opportunity Toggles ──────────
+  const synthesizeGoalsText = (
+    categories: string[],
+    oppTypes: string[],
+    customNote: string
+  ) => {
+    const catNames = GOAL_CATEGORIES.filter((c) => categories.includes(c.id)).map((c) => c.label);
+    const parts: string[] = [];
+    if (catNames.length > 0) parts.push(`Focus: ${catNames.join(', ')}`);
+    if (oppTypes.length > 0) parts.push(`Opportunities: ${oppTypes.join(', ')}`);
+    if (customNote.trim()) parts.push(customNote.trim());
+    return parts.join(' · ');
+  };
+
+  const toggleGoalCategory = (catId: string) => {
+    const exists = profile.goalCategories.includes(catId);
+    const nextCats = exists
+      ? profile.goalCategories.filter((c) => c !== catId)
+      : [...profile.goalCategories, catId];
+    const nextGoals = synthesizeGoalsText(nextCats, profile.opportunityTypes, profile.customGoalNote);
+    updateProfile({ goalCategories: nextCats, goals: nextGoals });
+  };
+
+  const toggleOpportunityOption = (optId: string) => {
+    const exists = profile.opportunityTypes.includes(optId);
+    const nextOps = exists
+      ? profile.opportunityTypes.filter((o) => o !== optId)
+      : [...profile.opportunityTypes, optId];
+    const nextGoals = synthesizeGoalsText(profile.goalCategories, nextOps, profile.customGoalNote);
+    updateProfile({ opportunityTypes: nextOps, goals: nextGoals });
+  };
+
+  const handleFinish = async () => {
+    setSavingStep(true);
+    analytics.trackOnboardingEvent('completed', {
+      steps_total: totalSteps,
+      opportunity_types_count: profile.opportunityTypes.length,
+      goal_categories_count: profile.goalCategories.length,
+      has_cv: Boolean(profile.cvFileName),
+    });
+    const finalProfile = {
+      ...profile,
+      acceptedPoliciesAt: profile.acceptedPoliciesAt || new Date().toISOString(),
+      goals:
+        profile.goals ||
+        synthesizeGoalsText(profile.goalCategories, profile.opportunityTypes, profile.customGoalNote),
+    };
+    setCompleted(true);
+    await saveProfile({ completed: true, step: totalSteps - 1, profile: finalProfile });
+    setSavingStep(false);
+    navigate('/');
+  };
+
+  // ── Step 7: Confetti Completion Screen ──────────────────
+  if (safeStep === 6) {
+    return (
+      <div
+        className="min-h-[100dvh] w-full flex flex-col items-center justify-center px-6 py-12 relative overflow-hidden select-none"
+        style={{
+          background: 'linear-gradient(155deg, #ecfafe 0%, #c6f4fb 48%, #9ae9f7 100%)',
+        }}
+      >
+        <style>{`
+          @keyframes clnch-confetti-fall {
+            0% { transform: translateY(-10vh) rotate(0deg); opacity: 0; }
+            15% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { transform: translateY(105vh) rotate(540deg); opacity: 0; }
+          }
+        `}</style>
+
+        {/* Confetti Particles */}
+        <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+          {CONFETTI_PIECES.map((piece) => (
+            <span
+              key={piece.id}
+              style={{
+                position: 'absolute',
+                left: piece.left,
+                top: '-12px',
+                width: `${piece.width}px`,
+                height: `${piece.height}px`,
+                backgroundColor: piece.color,
+                borderRadius: '2px',
+                transform: `rotate(${piece.rotate})`,
+                animation: `clnch-confetti-fall ${piece.duration} linear ${piece.delay} infinite`,
+              }}
+            />
+          ))}
         </div>
 
-        {/* Step content */}
-        <div className="bg-card-white border border-card-border rounded-2xl p-6 shadow-sm min-h-[320px] overflow-hidden">
-          <div className={`transition-all duration-300 ${animating ? 'opacity-0 translate-x-4' : 'opacity-100 translate-x-0'}`}>
-            {/* Step 1: Welcome */}
-            {step === 0 && (
-              <div className="text-center py-4">
-                <p className="text-sm text-slate leading-relaxed mb-6">
-                  CLNCH helps you discover, track, and apply to opportunities that matter.
-                  From fellowships to grants, accelerators to jobs — we keep your pipeline
-                  organized and your deadlines in check.
-                </p>
-                <div className="grid grid-cols-2 gap-3 mb-6">
-                  {[
-                    { icon: Target, label: 'Track Opportunities', desc: 'Never miss a deadline' },
-                    { icon: Monitor, label: 'Monitor Changes', desc: 'Watch for updates' },
-                    { icon: Globe, label: 'Fast Capture', desc: 'Clip any link instantly' },
-                    { icon: Calendar, label: 'AI Coaching', desc: 'Write better applications' },
-                  ].map(({ icon: I, label, desc }) => (
-                    <div key={label} className="bg-cream-fill rounded-xl p-3 text-left">
-                      <I className="w-4 h-4 text-burnt-orange mb-1.5" />
-                      <p className="text-xs font-semibold text-charcoal">{label}</p>
-                      <p className="text-[10px] text-slate">{desc}</p>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-slate/70">
-                  Let's get your profile set up. This takes about 2 minutes.
-                </p>
-              </div>
-            )}
+        <div className="relative z-10 max-w-md w-full text-center flex flex-col items-center">
+          {/* Party Popper Icon */}
+          <div className="mb-6 flex items-center justify-center">
+            <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path
+                d="M14 50L25 22L42 39L14 50Z"
+                fill="#00b4d8"
+                stroke="#014870"
+                strokeWidth="3"
+                strokeLinejoin="round"
+              />
+              <path d="M21 32L32 43" stroke="#014870" strokeWidth="2.5" strokeLinecap="round" />
+              <path d="M18 40L24 46" stroke="#014870" strokeWidth="2.5" strokeLinecap="round" />
+              <path
+                d="M36 16C39 12 43 13 44 17C45 21 49 20 51 17"
+                stroke="#014870"
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+              <path
+                d="M42 29C47 26 51 28 53 31"
+                stroke="#0066eb"
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+              <path
+                d="M29 14C28 10 30 7 33 6"
+                stroke="#0095e8"
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+              <circle cx="48" cy="11" r="2.5" fill="#014870" />
+              <circle cx="53" cy="24" r="2.5" fill="#0066eb" />
+              <circle cx="37" cy="24" r="2" fill="#00b4d8" />
+            </svg>
+          </div>
 
-            {/* Step 2: Profile Basics */}
-            {step === 1 && (
-              <div className="space-y-4">
-                <div>
-                  <label className="text-xs font-medium text-slate mb-1 block">Full Name</label>
-                  <input
-                    value={profile.fullName}
-                    onChange={(e) => updateProfile({ fullName: e.target.value })}
-                    className="input-field"
-                    placeholder="e.g. Sandra Mensah"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-slate mb-1 block">Preferred Name</label>
-                  <input
-                    value={profile.preferredName}
-                    onChange={(e) => updateProfile({ preferredName: e.target.value })}
-                    className="input-field"
-                    placeholder="What should we call you?"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-slate mb-1 block">Background Summary</label>
-                  <textarea
-                    value={profile.background}
-                    onChange={(e) => updateProfile({ background: e.target.value })}
-                    className="input-field resize-none"
-                    rows={3}
-                    placeholder="Describe your professional background, current role, and areas of focus..."
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-slate mb-2 block">Your Role</label>
-                  <div className="flex flex-wrap gap-2">
-                    {ROLE_TYPES.map((role) => (
-                      <button
-                        key={role}
-                        onClick={() => handleRoleToggle(role)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all border ${
-                          profile.roleType === role
-                            ? 'bg-burnt-orange text-white border-burnt-orange'
-                            : 'bg-card-white text-slate border-card-border hover:bg-cream-fill'
-                        }`}
-                      >
-                        {role}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
+          <h1 className="font-editorial text-[42px] sm:text-[48px] leading-[1.08] tracking-[-0.02em] text-[#05283d] mb-4">
+            You&apos;re in, {firstName || 'friend'}.
+          </h1>
 
-            {/* Step 3: What You Want */}
-            {step === 2 && (
-              <div className="space-y-4">
-                <div>
-                  <label className="text-xs font-medium text-slate mb-2 block">
-                    What types of opportunities are you looking for?
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {OPPORTUNITY_TYPES.map((type) => (
-                      <button
-                        key={type}
-                        onClick={() => handleOppTypeToggle(type)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all border flex items-center gap-1.5 ${
-                          profile.opportunityTypes.includes(type)
-                            ? 'bg-burnt-orange text-white border-burnt-orange'
-                            : 'bg-card-white text-slate border-card-border hover:bg-cream-fill'
-                        }`}
-                      >
-                        {profile.opportunityTypes.includes(type) && (
-                          <CheckCircle2 className="w-3 h-3" />
-                        )}
-                        {type}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-slate mb-1 block">Goals & Aspirations</label>
-                  <textarea
-                    value={profile.goals}
-                    onChange={(e) => updateProfile({ goals: e.target.value })}
-                    className="input-field resize-none"
-                    rows={3}
-                    placeholder="e.g. Apply to 3 fellowships, secure funding for my startup, land a senior role..."
-                  />
-                </div>
-              </div>
-            )}
+          <p className="text-[15px] text-[#174861] leading-relaxed max-w-sm mb-8">
+            One profile, built around your experience. CLNCH now organizes opportunities, scholarships,
+            and work that fit your goals and your life.
+          </p>
 
-            {/* Step 4: Extension Setup */}
-            {step === 3 && (
-              <div className="space-y-4">
-                {extensionStep === 0 ? (
-                  <>
-                    <p className="text-sm text-slate leading-relaxed">
-                      The CLNCH Chrome extension lets you capture any opportunity link directly from
-                      your browser with one click. No more copy-pasting URLs.
-                    </p>
-                    <div className="bg-cream-fill rounded-xl p-4 space-y-3">
-                      <p className="text-xs font-semibold text-charcoal">How to install:</p>
-                      <ol className="space-y-2 text-xs text-slate">
-                        <li className="flex items-start gap-2">
-                          <span className="w-5 h-5 rounded-full bg-burnt-orange/10 text-burnt-orange text-[10px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">1</span>
-                          Download the CLNCH extension ZIP from your account.
-                        </li>
-                        <li className="flex items-start gap-2">
-                          <span className="w-5 h-5 rounded-full bg-burnt-orange/10 text-burnt-orange text-[10px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">2</span>
-                          Unzip the file and open chrome://extensions in your browser.
-                        </li>
-                        <li className="flex items-start gap-2">
-                          <span className="w-5 h-5 rounded-full bg-burnt-orange/10 text-burnt-orange text-[10px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">3</span>
-                          Enable "Developer mode" and click "Load unpacked".
-                        </li>
-                        <li className="flex items-start gap-2">
-                          <span className="w-5 h-5 rounded-full bg-burnt-orange/10 text-burnt-orange text-[10px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">4</span>
-                          Select the unzipped CLNCH extension folder.
-                        </li>
-                      </ol>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={handleExtensionInstalled}
-                        className="btn-primary flex-1 text-sm py-2.5"
-                      >
-                        <Check className="w-4 h-4 inline mr-1" />
-                        I've installed it
-                      </button>
-                      <button
-                        onClick={() => setExtensionStep(2)}
-                        className="flex-1 py-2.5 px-4 border border-card-border rounded-lg text-sm font-medium text-slate hover:bg-cream-fill transition-colors"
-                      >
-                        Skip for now
-                      </button>
-                    </div>
-                  </>
-                ) : extensionStep === 1 ? (
-                  <div className="text-center py-6">
-                    <div className="w-16 h-16 bg-green-50 rounded-full flex items-center justify-center mx-auto mb-4">
-                      <CheckCircle2 className="w-8 h-8 text-green-600" />
-                    </div>
-                    <p className="text-sm font-semibold text-charcoal mb-1">Extension installed!</p>
-                    <p className="text-xs text-slate">
-                      You can always install it later from Settings if you skipped it.
-                    </p>
-                  </div>
+          <button
+            type="button"
+            onClick={handleFinish}
+            disabled={savingStep}
+            className="w-full max-w-[320px] py-3.5 px-8 rounded-full bg-[#014870] hover:bg-[#013654] text-white font-semibold text-sm transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
+          >
+            {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const canContinueStep0 = Boolean(profile.cvFileName) && !parsingCv;
+  const canContinueStep1 = Boolean(profile.firstName.trim()) && Boolean(profile.lastName.trim());
+  const canContinueStep2 = profile.experiences.length > 0 || profile.educations.length > 0;
+  const canContinueStep3 = profile.acceptedPrivacy && profile.acceptedTerms;
+  const canContinueStep4 = Boolean(resolvedCountry.name) && Boolean(profile.city.trim());
+  const canContinueStep5 =
+    profile.goalCategories.length > 0 ||
+    profile.opportunityTypes.length > 0 ||
+    profile.customGoalNote.trim().length > 0;
+
+  const liveCardHeadline =
+    profile.roleType ||
+    memberRoleDraft ||
+    profile.experiences[0]?.title ||
+    profile.educations[0]?.degree ||
+    '';
+
+  const liveCardOrganization =
+    memberOrgDraft ||
+    profile.experiences[0]?.organization ||
+    profile.educations[0]?.institution ||
+    (profile.opportunityTypes[0] ? `Exploring ${profile.opportunityTypes[0]}` : '');
+
+  const liveCardLocation = [profile.city, profile.country].filter(Boolean).join(', ');
+  const suggestedPublicHandle = resolvePublicHandle(
+    profile.publicHandle,
+    fullName,
+    user?.email
+  );
+
+  return (
+    <div className="min-h-[100dvh] bg-[#f4f9fc] text-[#062438] flex flex-col items-center px-4 sm:px-6 py-8 sm:py-10 overflow-y-auto">
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/*"
+        onChange={onPhotoInputChange}
+        className="hidden"
+      />
+
+      {/* 7-Step Progress Segments */}
+      <div className="w-full max-w-[520px] flex items-center gap-2 mb-10 sm:mb-12" aria-label="Onboarding progress">
+        {ONBOARDING_STEPS.map((label, idx) => {
+          const filled = idx <= safeStep;
+          return (
+            <div
+              key={label}
+              title={label}
+              className={`h-[3px] flex-1 rounded-full transition-colors duration-300 ${
+                filled ? 'bg-[#027ea6]' : 'bg-[#d8e8f0]'
+              }`}
+            />
+          );
+        })}
+      </div>
+
+      {/* Main Centered Container (expands cleanly on Step 2 to host live two-sided CLNCH card preview) */}
+      <div
+        className={`w-full flex-1 flex flex-col pb-12 transition-[max-width] duration-200 ${
+          safeStep === 1
+            ? 'max-w-[960px]'
+            : safeStep === 3
+            ? 'max-w-[520px]'
+            : 'max-w-[490px]'
+        }`}
+      >
+        {/* ── STEP 1: UPLOAD RESUME ───────────────────────────── */}
+        {safeStep === 0 && (
+          <div className="space-y-6 animate-fade-in">
+            <div>
+              <h1 className="font-editorial text-[34px] sm:text-[38px] leading-[1.12] tracking-[-0.02em] text-[#062438]">
+                Let&apos;s build your profile
+              </h1>
+              <p className="text-[14px] text-[#4a6475] mt-2">
+                Upload your resume and we&apos;ll fill in the rest.
+              </p>
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.txt,.md,application/pdf,text/plain"
+              onChange={onFileInputChange}
+              className="hidden"
+            />
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDropFile}
+              onClick={() => !parsingCv && fileInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && !parsingCv) {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              className={`bg-white rounded-2xl border-2 border-dashed p-10 sm:p-12 text-center transition-all cursor-pointer select-none ${
+                dragging
+                  ? 'border-[#027ea6] bg-[#e6f6fb]'
+                  : profile.cvFileName
+                  ? 'border-[#027ea6]/45 hover:border-[#027ea6]'
+                  : 'border-[#c8dce7] hover:border-[#7eb9d1]'
+              }`}
+            >
+              <div className="w-11 h-11 rounded-xl bg-[#e6f5fa] text-[#015b85] flex items-center justify-center mx-auto mb-4">
+                {parsingCv ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : profile.cvFileName ? (
+                  <Check className="w-5 h-5 text-[#015b85]" />
                 ) : (
-                  <div className="text-center py-6">
-                    <div className="w-16 h-16 bg-cream-fill rounded-full flex items-center justify-center mx-auto mb-4">
-                      <Download className="w-8 h-8 text-slate" />
-                    </div>
-                    <p className="text-sm font-semibold text-charcoal mb-1">You can install it later</p>
-                    <p className="text-xs text-slate">
-                      Go to Settings → Connectors to install the extension anytime.
-                    </p>
-                  </div>
+                  <Upload className="w-5 h-5" />
                 )}
               </div>
-            )}
 
-            {/* Step 5: Theme & Preferences */}
-            {step === 4 && (
-              <div className="space-y-5">
-                <div>
-                  <label className="text-xs font-medium text-slate mb-2 block">Choose a theme</label>
-                  <div className="grid grid-cols-2 gap-3">
-                    {THEMES.map((t) => (
-                      <button
-                        key={t.id}
-                        onClick={() => handleThemeSelect(t.id)}
-                        className={`relative p-3 rounded-xl border-2 text-left transition-all duration-200 ${
-                          profile.theme === t.id
-                            ? 'border-burnt-orange shadow-sm shadow-burnt-orange/20'
-                            : 'border-card-border hover:border-card-border/80 hover:shadow-sm'
-                        }`}
-                      >
-                        <div className="flex gap-1 mb-2">
-                          {t.swatches.map((color, i) => (
-                            <div
-                              key={i}
-                              className="h-5 rounded-md flex-1 border border-black/5"
-                              style={{ backgroundColor: color }}
-                            />
-                          ))}
-                        </div>
-                        <p className="text-xs font-semibold text-charcoal">{t.label}</p>
-                        <p className="text-[10px] text-slate mt-0.5">{t.description}</p>
-                        {profile.theme === t.id && (
-                          <div className="absolute top-2 right-2 w-4 h-4 rounded-full bg-burnt-orange flex items-center justify-center">
-                            <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />
-                          </div>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {parsingCv ? (
+                <>
+                  <p className="text-[15px] font-semibold text-[#062438]">Reading your resume...</p>
+                  <p className="text-xs text-[#4a6475] mt-1">
+                    Extracting your experience, education, and contact details
+                  </p>
+                </>
+              ) : profile.cvFileName ? (
+                <>
+                  <p className="text-[15px] font-semibold text-[#062438] break-all">
+                    {profile.cvFileName}
+                  </p>
+                  <p className="text-xs text-[#015b85] font-medium mt-1">
+                    Resume parsed — click to replace file
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-[15px] font-semibold text-[#062438]">Upload your resume</p>
+                  <p className="text-xs text-[#4a6475] mt-1">PDF, up to 10 MB</p>
+                </>
+              )}
+            </div>
 
-                <div>
-                  <label className="text-xs font-medium text-slate mb-1.5 block">Language</label>
-                  <select
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
-                    className="input-field"
-                  >
-                    {['English', 'French', 'Spanish', 'Portuguese', 'Arabic', 'Swahili', 'Hausa', 'Yoruba'].map((l) => (
-                      <option key={l}>{l}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-between py-2">
-                  <div>
-                    <p className="text-sm font-medium text-charcoal">Sync Deadline Reminders</p>
-                    <p className="text-xs text-slate">Add application deadlines to your calendar</p>
-                  </div>
+            {cvError && (
+              <div className="rounded-xl bg-[#fef2f2] border border-[#fecaca] p-3.5 text-xs text-[#991b1b] flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="flex-1 space-y-1.5">
+                  <p className="leading-relaxed">{cvError}</p>
                   <button
-                    onClick={() => setCalendarSync(!calendarSync)}
-                    className={`relative w-10 h-5 rounded-full transition-colors flex-shrink-0 ${
-                      calendarSync ? 'bg-burnt-orange' : 'bg-card-border'
-                    }`}
+                    type="button"
+                    onClick={() => void goToStep(1)}
+                    className="font-semibold underline hover:no-underline cursor-pointer"
                   >
-                    <span
-                      className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${
-                        calendarSync ? 'translate-x-5' : ''
-                      }`}
-                    />
+                    Enter my details manually instead
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Step 6: You're Ready */}
-            {step === 5 && (
-              <div className="text-center py-4">
-                <div className="w-20 h-20 bg-burnt-orange/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <Sparkles className="w-10 h-10 text-burnt-orange" />
-                </div>
-                <p className="text-lg font-bold text-charcoal mb-2">You're all set, {profile.preferredName || 'there'}!</p>
-                <p className="text-sm text-slate leading-relaxed mb-6">
-                  Here's what you can do with CLNCH:
-                </p>
-                <div className="space-y-2 mb-6">
-                  {[
-                    'Capture any opportunity with a link or Ctrl+Shift+V',
-                    'Track your pipeline and never miss a deadline',
-                    'Monitor opportunity pages for changes',
-                    'Get AI coaching for your applications',
-                  ].map((item, i) => (
-                    <div key={i} className="flex items-center gap-3 text-sm text-charcoal text-left">
-                      <div className="w-5 h-5 rounded-full bg-green-50 flex items-center justify-center flex-shrink-0">
-                        <Check className="w-3 h-3 text-green-600" />
-                      </div>
-                      {item}
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-slate/70 mb-4">
-                  A quick tour will guide you through the app. You can skip it anytime.
+            <button
+              type="button"
+              disabled={!canContinueStep0 || savingStep}
+              onClick={() => void goToStep(1)}
+              className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                canContinueStep0
+                  ? 'bg-[#014870] hover:bg-[#013654] text-white shadow-xs'
+                  : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+              }`}
+            >
+              {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
+            </button>
+          </div>
+        )}
+
+        {/* ── STEP 2: YOUR DETAILS + LIVE TWO-SIDED CLNCH CARD ── */}
+        {safeStep === 1 && (
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-8 lg:gap-10 items-start animate-fade-in">
+            <div className="space-y-6">
+              <div>
+                <h1 className="font-editorial text-[34px] sm:text-[38px] leading-[1.12] tracking-[-0.02em] text-[#062438]">
+                  Your details
+                </h1>
+                <p className="text-[14px] text-[#4a6475] mt-1.5">
+                  Nice to meet you, {(profile.firstName || 'FRIEND').toUpperCase()}.
                 </p>
               </div>
+
+              <div className="space-y-4">
+                {/* Profile Photo Picker */}
+                <div className="rounded-xl bg-white border border-[#d8e7ef] p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {profile.avatarUrl ? (
+                      <img
+                        src={profile.avatarUrl}
+                        alt={fullName || 'Profile photo'}
+                        className="w-12 h-12 rounded-full object-cover object-top border border-[#b5dce9] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-full bg-[#e6f5fa] border border-[#bfe6f0] text-[#014870] flex items-center justify-center font-semibold text-base shrink-0">
+                        {initials}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-[#062438]">Profile photo</p>
+                      <p className="text-[11.5px] text-[#4a6475] truncate">
+                        JPG, PNG or WebP · Appears on your CLNCH card
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {profile.avatarUrl && (
+                      <button
+                        type="button"
+                        onClick={() => updateProfile({ avatarUrl: '' })}
+                        className="px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-[#4a6475] hover:bg-[#eef6fa] transition-colors cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={uploadingPhoto}
+                      onClick={() => photoInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#e6f5fa] hover:bg-[#d6eef7] text-[#014870] text-[12px] font-semibold transition-colors cursor-pointer"
+                    >
+                      {uploadingPhoto ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5" />
+                      )}
+                      <span>{profile.avatarUrl ? 'Change' : 'Upload'}</span>
+                    </button>
+                  </div>
+                </div>
+                {photoError && (
+                  <p className="text-xs text-[#991b1b]">{photoError}</p>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-[13px] font-medium text-[#1b3b50] mb-1.5">
+                      First name
+                    </label>
+                    <input
+                      type="text"
+                      value={profile.firstName}
+                      onChange={(e) => {
+                        const nextFirst = e.target.value;
+                        updateProfile({
+                          firstName: nextFirst,
+                          preferredName: nextFirst,
+                          fullName: [nextFirst, profile.lastName].filter(Boolean).join(' ').trim(),
+                        });
+                      }}
+                      placeholder="First name"
+                      className="w-full rounded-xl bg-white border border-[#d8e7ef] px-4 py-3 text-[14px] text-[#062438] placeholder:text-[#8ea6b5] focus:outline-none focus:border-[#027ea6]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[13px] font-medium text-[#1b3b50] mb-1.5">
+                      Last name
+                    </label>
+                    <input
+                      type="text"
+                      value={profile.lastName}
+                      onChange={(e) => {
+                        const nextLast = e.target.value;
+                        updateProfile({
+                          lastName: nextLast,
+                          fullName: [profile.firstName, nextLast].filter(Boolean).join(' ').trim(),
+                        });
+                      }}
+                      placeholder="Last name"
+                      className="w-full rounded-xl bg-white border border-[#d8e7ef] px-4 py-3 text-[14px] text-[#062438] placeholder:text-[#8ea6b5] focus:outline-none focus:border-[#027ea6]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[13px] font-medium text-[#1b3b50] mb-1.5">
+                    Headline or current role
+                  </label>
+                  <input
+                    type="text"
+                    value={profile.roleType}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMemberRoleDraft(val);
+                      updateProfile({ roleType: val });
+                    }}
+                    placeholder="e.g. Energy Systems Researcher, Product Builder"
+                    className="w-full rounded-xl bg-white border border-[#d8e7ef] px-4 py-3 text-[14px] text-[#062438] placeholder:text-[#8ea6b5] focus:outline-none focus:border-[#027ea6]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[13px] font-medium text-[#1b3b50] mb-1.5">
+                    Phone number
+                  </label>
+                  <div className="relative flex rounded-xl bg-white border border-[#d8e7ef] focus-within:border-[#027ea6]">
+                    <button
+                      type="button"
+                      onClick={() => setCountryDialOpen((o) => !o)}
+                      className="flex items-center gap-1.5 px-3.5 py-3 border-r border-[#e4eff5] text-sm cursor-pointer hover:bg-[#f4f9fc] rounded-l-xl shrink-0"
+                    >
+                      <span className="text-base leading-none">{activeDialCountry.flag}</span>
+                      <ChevronDown className="w-3.5 h-3.5 text-[#4a6475]" />
+                    </button>
+
+                    <div className="flex items-center flex-1 px-3.5 gap-1.5">
+                      <span className="text-[14px] font-medium text-[#062438] shrink-0">
+                        {profile.phoneCountryCode || activeDialCountry.dial}
+                      </span>
+                      <input
+                        type="tel"
+                        value={profile.phoneNumber}
+                        onChange={(e) => updateProfile({ phoneNumber: e.target.value })}
+                        placeholder="547303736"
+                        className="w-full py-3 text-[14px] text-[#062438] placeholder:text-[#8ea6b5] focus:outline-none bg-transparent"
+                      />
+                    </div>
+
+                    {countryDialOpen && (
+                      <div className="absolute left-0 top-full mt-1.5 w-64 max-h-60 overflow-y-auto rounded-xl bg-white border border-[#d8e7ef] shadow-xl z-40 py-1">
+                        {COUNTRIES.map((c) => (
+                          <button
+                            key={`${c.code}-${c.dial}`}
+                            type="button"
+                            onClick={() => {
+                              updateProfile({ phoneCountryCode: c.dial });
+                              setCountryDialOpen(false);
+                            }}
+                            className="w-full flex items-center justify-between px-3 py-2 text-left text-xs hover:bg-[#eef6fa] cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2 text-[#062438]">
+                              <span>{c.flag}</span>
+                              <span>{c.name}</span>
+                            </span>
+                            <span className="text-[#4a6475] font-medium">{c.dial}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[13px] font-medium text-[#1b3b50] mb-1.5">
+                    LinkedIn URL (optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={profile.linkedinUrl}
+                    onChange={(e) => updateProfile({ linkedinUrl: e.target.value })}
+                    placeholder="https://www.linkedin.com/in/..."
+                    className="w-full rounded-xl bg-white border border-[#d8e7ef] px-4 py-3 text-[14px] text-[#062438] placeholder:text-[#8ea6b5] focus:outline-none focus:border-[#027ea6]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[13px] font-medium text-[#1b3b50] mb-2">
+                    Other profiles
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {SOCIAL_PLATFORMS.map((platform) => {
+                      const isOpen = openSocialKeys.includes(platform.key);
+                      const hasVal = Boolean(profile.socialProfiles?.[platform.key]);
+                      return (
+                        <button
+                          key={platform.key}
+                          type="button"
+                          onClick={() =>
+                            setOpenSocialKeys((prev) =>
+                              prev.includes(platform.key)
+                                ? prev.filter((k) => k !== platform.key)
+                                : [...prev, platform.key]
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium border transition-colors cursor-pointer ${
+                            isOpen || hasVal
+                              ? 'bg-[#014870] text-white border-[#014870]'
+                              : 'bg-white text-[#1b3b50] border-[#d8e7ef] hover:border-[#7eb9d1]'
+                          }`}
+                        >
+                          {hasVal ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                          <span>{platform.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {openSocialKeys.length > 0 && (
+                    <div className="mt-3 space-y-2.5">
+                      {openSocialKeys.map((key) => {
+                        const def = SOCIAL_PLATFORMS.find((p) => p.key === key);
+                        if (!def) return null;
+                        const currentUsername = normalizeSocialHandle(
+                          key,
+                          profile.socialProfiles?.[key] || ''
+                        );
+                        return (
+                          <div key={key}>
+                            <label className="block text-[11px] font-semibold text-[#4a6475] uppercase tracking-wider mb-1">
+                              {def.label}
+                            </label>
+                            <div className="flex items-center rounded-xl bg-white border border-[#d8e7ef] focus-within:border-[#027ea6] overflow-hidden">
+                              <span className="pl-3.5 pr-1 py-2.5 text-[13px] text-[#5e7c8f] select-none shrink-0">
+                                {def.prefix}
+                              </span>
+                              <input
+                                type="text"
+                                value={currentUsername}
+                                onChange={(e) =>
+                                  updateProfile({
+                                    socialProfiles: {
+                                      ...profile.socialProfiles,
+                                      [key]: normalizeSocialHandle(key, e.target.value),
+                                    },
+                                  })
+                                }
+                                placeholder={def.placeholder}
+                                className="w-full pr-3.5 py-2.5 text-[13px] text-[#062438] placeholder:text-[#8ea6b5] focus:outline-none bg-transparent"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Card Reverse Privacy & Handle Preferences */}
+                <div className="rounded-xl bg-white border border-[#d8e7ef] p-4 space-y-3">
+                  <div>
+                    <label className="block text-[12px] font-semibold text-[#062438] mb-1">
+                      Public CLNCH profile link
+                    </label>
+                    <div className="flex items-center rounded-xl bg-[#f4f9fc] border border-[#d8e7ef] focus-within:border-[#027ea6] overflow-hidden">
+                      <span className="pl-3 pr-0.5 py-2 text-[12.5px] text-[#4a6475] select-none shrink-0">
+                        clnch.tech/u/
+                      </span>
+                      <input
+                        type="text"
+                        value={profile.publicHandle}
+                        onChange={(e) =>
+                          updateProfile({ publicHandle: sanitizePublicHandle(e.target.value) })
+                        }
+                        placeholder={suggestedPublicHandle}
+                        className="w-full pr-3 py-2 text-[12.5px] text-[#062438] placeholder:text-[#7c9ab0] focus:outline-none bg-transparent"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    {user?.email && (
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={profile.showEmailOnCard}
+                          onChange={(e) => updateProfile({ showEmailOnCard: e.target.checked })}
+                          className="mt-0.5 w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                        />
+                        <span className="text-[12.5px] text-[#1b3b50] leading-snug">
+                          Display verified email on card back ({user.email})
+                        </span>
+                      </label>
+                    )}
+
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={profile.showLocationOnCard}
+                        onChange={(e) => updateProfile({ showLocationOnCard: e.target.checked })}
+                        className="mt-0.5 w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                      />
+                      <span className="text-[12.5px] text-[#1b3b50] leading-snug">
+                        Display my location on card back
+                        {liveCardLocation ? ` (${liveCardLocation})` : ''}
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={!canContinueStep1 || savingStep}
+                  onClick={() => void goToStep(2)}
+                  className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
+                    canContinueStep1
+                      ? 'bg-[#014870] hover:bg-[#013654] text-white'
+                      : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                  }`}
+                >
+                  {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void goToStep(0)}
+                  className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
+            </div>
+
+            {/* Right Column: Live Two-Sided CLNCH Membership Card Preview */}
+            <div className="lg:sticky lg:top-8 flex flex-col items-center">
+              <div className="text-center mb-3">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#4a6475]">
+                  Live identity preview
+                </p>
+                <p className="text-[11.5px] text-[#5e7c8f] mt-0.5">
+                  Hover or click card to preview both sides
+                </p>
+              </div>
+              <ClnchMemberCard
+                fullName={fullName}
+                headline={liveCardHeadline}
+                organization={liveCardOrganization}
+                location={liveCardLocation}
+                showLocation={profile.showLocationOnCard}
+                verifiedEmail={user?.email || ''}
+                showEmail={profile.showEmailOnCard}
+                publicHandle={profile.publicHandle}
+                avatarUrl={profile.avatarUrl}
+                memberSince={profile.memberSince}
+                onOpenPublicProfile={(handle) => navigate(`/u/${handle}`)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* ── STEP 3: YOUR EXPERIENCE ─────────────────────────── */}
+        {safeStep === 2 && (
+          <div className="space-y-6 animate-fade-in">
+            <div>
+              <h1 className="font-editorial text-[34px] sm:text-[38px] leading-[1.12] tracking-[-0.02em] text-[#062438]">
+                Your experience
+              </h1>
+              <p className="text-[14px] text-[#4a6475] mt-1.5">
+                Check what we read from your resume.
+              </p>
+            </div>
+
+            {/* Experience Card */}
+            <div className="space-y-2.5">
+              <h2 className="font-editorial text-[20px] text-[#062438]">Experience</h2>
+              <div className="bg-white border border-[#d8e7ef] rounded-2xl p-4 sm:p-5 space-y-4">
+                {profile.experiences.length === 0 ? (
+                  <p className="text-xs text-[#4a6475] py-2 text-center">
+                    No experience entries detected yet. Add your roles below.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#eaf3f8]">
+                    {profile.experiences.map((exp) => (
+                      <button
+                        key={exp.id}
+                        type="button"
+                        onClick={() => {
+                          setEditingExp({ ...exp });
+                          setIsNewExp(false);
+                        }}
+                        className="w-full py-3.5 first:pt-1 last:pb-1 flex items-center gap-3.5 text-left group cursor-pointer"
+                      >
+                        <OrgLogoBadge name={exp.organization} kind="experience" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[14px] font-semibold text-[#062438] truncate group-hover:text-[#014870]">
+                            {exp.title}
+                          </p>
+                          <p className="text-[13px] text-[#35566b] truncate">{exp.organization}</p>
+                          {(exp.startDate || exp.endDate) && (
+                            <p className="text-[12px] text-[#5e7c8f] mt-0.5">
+                              {[exp.startDate, exp.endDate].filter(Boolean).join(' to ')}
+                            </p>
+                          )}
+                          {exp.description && (
+                            <p className="text-[12.5px] text-[#4a6475] line-clamp-2 mt-1 leading-relaxed">
+                              {exp.description}
+                            </p>
+                          )}
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#7d99ab] group-hover:text-[#014870] shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingExp({
+                      id: makeLocalId('exp'),
+                      title: '',
+                      organization: '',
+                      startDate: '',
+                      endDate: '',
+                      description: '',
+                    });
+                    setIsNewExp(true);
+                  }}
+                  className="w-full py-3 rounded-full bg-[#e6f5fa] hover:bg-[#d6eef7] text-[#014870] text-[13.5px] font-semibold transition-colors cursor-pointer"
+                >
+                  Add experience
+                </button>
+              </div>
+            </div>
+
+            {/* Education Card */}
+            <div className="space-y-2.5">
+              <h2 className="font-editorial text-[20px] text-[#062438]">Education</h2>
+              <div className="bg-white border border-[#d8e7ef] rounded-2xl p-4 sm:p-5 space-y-4">
+                {profile.educations.length === 0 ? (
+                  <p className="text-xs text-[#4a6475] py-2 text-center">
+                    No education entries detected yet. Add your school or university below.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#eaf3f8]">
+                    {profile.educations.map((edu) => (
+                      <button
+                        key={edu.id}
+                        type="button"
+                        onClick={() => {
+                          setEditingEdu({ ...edu });
+                          setIsNewEdu(false);
+                        }}
+                        className="w-full py-3.5 first:pt-1 last:pb-1 flex items-center gap-3.5 text-left group cursor-pointer"
+                      >
+                        <OrgLogoBadge name={edu.institution} kind="education" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[14px] font-semibold text-[#062438] truncate group-hover:text-[#014870]">
+                            {edu.degree}
+                          </p>
+                          <p className="text-[13px] text-[#35566b] truncate">{edu.institution}</p>
+                          {(edu.startDate || edu.endDate) && (
+                            <p className="text-[12px] text-[#5e7c8f] mt-0.5">
+                              {[edu.startDate, edu.endDate].filter(Boolean).join(' to ')}
+                            </p>
+                          )}
+                          {edu.description && (
+                            <p className="text-[12.5px] text-[#4a6475] line-clamp-2 mt-1 leading-relaxed">
+                              {edu.description}
+                            </p>
+                          )}
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#7d99ab] group-hover:text-[#014870] shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingEdu({
+                      id: makeLocalId('edu'),
+                      degree: '',
+                      institution: '',
+                      startDate: '',
+                      endDate: '',
+                      description: '',
+                    });
+                    setIsNewEdu(true);
+                  }}
+                  className="w-full py-3 rounded-full bg-[#e6f5fa] hover:bg-[#d6eef7] text-[#014870] text-[13.5px] font-semibold transition-colors cursor-pointer"
+                >
+                  Add education
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 pt-2">
+              <button
+                type="button"
+                disabled={savingStep}
+                onClick={() => void goToStep(3)}
+                className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
+                  canContinueStep2
+                    ? 'bg-[#014870] hover:bg-[#013654] text-white'
+                    : 'bg-[#014870] hover:bg-[#013654] text-white'
+                }`}
+              >
+                {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void goToStep(1)}
+                className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── STEP 4: WELCOME & POLICIES ──────────────────────── */}
+        {safeStep === 3 && (
+          <div className="space-y-6 animate-fade-in">
+            <div className="text-center sm:text-left">
+              <h1 className="font-editorial text-[34px] sm:text-[38px] leading-[1.12] tracking-[-0.02em] text-[#062438]">
+                Welcome to CLNCH, {firstName || 'Friend'}
+              </h1>
+              <p className="text-[14px] text-[#4a6475] mt-1.5">
+                Hover or tap your two-sided CLNCH membership card to inspect both faces.
+              </p>
+            </div>
+
+            {/* Interactive Two-Sided Horizontal CLNCH Membership Card */}
+            <div className="flex flex-col items-center">
+              <ClnchMemberCard
+                fullName={fullName}
+                headline={liveCardHeadline}
+                organization={liveCardOrganization}
+                location={liveCardLocation}
+                showLocation={profile.showLocationOnCard}
+                verifiedEmail={user?.email || ''}
+                showEmail={profile.showEmailOnCard}
+                publicHandle={profile.publicHandle}
+                avatarUrl={profile.avatarUrl}
+                memberSince={profile.memberSince}
+                onOpenPublicProfile={(handle) => navigate(`/u/${handle}`)}
+              />
+
+              {/* Quick Live Card Controls */}
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#d8e7ef] hover:border-[#027ea6] text-[12.5px] font-medium text-[#062438] transition-colors cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5 text-[#02789e]" />
+                  <span>{profile.avatarUrl ? 'Change photo' : 'Upload photo'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingMemberHeadline((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#d8e7ef] hover:border-[#014870] text-[12.5px] font-medium text-[#062438] transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[#4a6475]" />
+                  <span>{editingMemberHeadline ? 'Done editing' : 'Edit card details'}</span>
+                </button>
+              </div>
+
+              {photoError && (
+                <p className="text-xs text-[#991b1b] mt-2 text-center">{photoError}</p>
+              )}
+
+              {editingMemberHeadline && (
+                <div className="mt-4 w-full bg-white border border-[#d8e7ef] rounded-2xl p-4 space-y-3 shadow-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4a6475] mb-1">
+                        First name
+                      </label>
+                      <input
+                        type="text"
+                        value={profile.firstName}
+                        onChange={(e) => {
+                          const nextFirst = e.target.value;
+                          updateProfile({
+                            firstName: nextFirst,
+                            preferredName: nextFirst,
+                            fullName: [nextFirst, profile.lastName].filter(Boolean).join(' ').trim(),
+                          });
+                        }}
+                        placeholder="First name"
+                        className="w-full rounded-xl bg-[#f4f9fc] border border-[#d8e7ef] px-3 py-2 text-[13px] text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4a6475] mb-1">
+                        Last name
+                      </label>
+                      <input
+                        type="text"
+                        value={profile.lastName}
+                        onChange={(e) => {
+                          const nextLast = e.target.value;
+                          updateProfile({
+                            lastName: nextLast,
+                            fullName: [profile.firstName, nextLast].filter(Boolean).join(' ').trim(),
+                          });
+                        }}
+                        placeholder="Last name"
+                        className="w-full rounded-xl bg-[#f4f9fc] border border-[#d8e7ef] px-3 py-2 text-[13px] text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4a6475] mb-1">
+                      Headline or current role
+                    </label>
+                    <input
+                      type="text"
+                      value={profile.roleType}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setMemberRoleDraft(val);
+                        updateProfile({ roleType: val });
+                      }}
+                      placeholder="e.g. Energy Systems Researcher"
+                      className="w-full rounded-xl bg-[#f4f9fc] border border-[#d8e7ef] px-3 py-2 text-[13px] text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4a6475] mb-1">
+                      Organisation, institution or focus (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={memberOrgDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setMemberOrgDraft(val);
+                        if (profile.experiences.length > 0) {
+                          const updatedExps = [...profile.experiences];
+                          updatedExps[0] = { ...updatedExps[0], organization: val };
+                          updateProfile({ experiences: updatedExps });
+                        }
+                      }}
+                      placeholder="e.g. University, company, or research area"
+                      className="w-full rounded-xl bg-[#f4f9fc] border border-[#d8e7ef] px-3 py-2 text-[13px] text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4a6475] mb-1">
+                      Public profile handle
+                    </label>
+                    <div className="flex items-center rounded-xl bg-[#f4f9fc] border border-[#d8e7ef] focus-within:border-[#027ea6] overflow-hidden">
+                      <span className="pl-3 pr-0.5 py-2 text-[12.5px] text-[#4a6475] select-none shrink-0">
+                        clnch.tech/u/
+                      </span>
+                      <input
+                        type="text"
+                        value={profile.publicHandle}
+                        onChange={(e) =>
+                          updateProfile({ publicHandle: sanitizePublicHandle(e.target.value) })
+                        }
+                        placeholder={suggestedPublicHandle}
+                        className="w-full pr-3 py-2 text-[12.5px] text-[#062438] focus:outline-none bg-transparent"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    {user?.email && (
+                      <label className="flex items-center gap-2.5 cursor-pointer text-[12.5px] text-[#1b3b50]">
+                        <input
+                          type="checkbox"
+                          checked={profile.showEmailOnCard}
+                          onChange={(e) => updateProfile({ showEmailOnCard: e.target.checked })}
+                          className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                        />
+                        <span>Display verified email on card back ({user.email})</span>
+                      </label>
+                    )}
+
+                    <label className="flex items-center gap-2.5 cursor-pointer text-[12.5px] text-[#1b3b50]">
+                      <input
+                        type="checkbox"
+                        checked={profile.showLocationOnCard}
+                        onChange={(e) => updateProfile({ showLocationOnCard: e.target.checked })}
+                        className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                      />
+                      <span>
+                        Display location on card back
+                        {liveCardLocation ? ` (${liveCardLocation})` : ''}
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Policy Checkboxes */}
+            <div className="bg-white border border-[#d8e7ef] rounded-2xl divide-y divide-[#eaf3f8] overflow-hidden">
+              <label className="flex items-center gap-3.5 px-4 py-3.5 cursor-pointer hover:bg-[#f4f9fc] transition-colors">
+                <input
+                  type="checkbox"
+                  checked={profile.acceptedPrivacy}
+                  onChange={(e) => updateProfile({ acceptedPrivacy: e.target.checked })}
+                  className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                />
+                <span className="text-[13.5px] text-[#062438]">
+                  I agree to the{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setPolicyModal('privacy');
+                    }}
+                    className="underline font-medium hover:text-[#014870] cursor-pointer"
+                  >
+                    Privacy Policy
+                  </button>
+                </span>
+              </label>
+
+              <label className="flex items-center gap-3.5 px-4 py-3.5 cursor-pointer hover:bg-[#f4f9fc] transition-colors">
+                <input
+                  type="checkbox"
+                  checked={profile.acceptedTerms}
+                  onChange={(e) => updateProfile({ acceptedTerms: e.target.checked })}
+                  className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                />
+                <span className="text-[13.5px] text-[#062438]">
+                  I agree to the{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setPolicyModal('terms');
+                    }}
+                    className="underline font-medium hover:text-[#014870] cursor-pointer"
+                  >
+                    Terms and Conditions
+                  </button>
+                </span>
+              </label>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={!canContinueStep3 || savingStep}
+                onClick={async () => {
+                  updateProfile({ acceptedPoliciesAt: new Date().toISOString() });
+                  await goToStep(4);
+                }}
+                className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
+                  canContinueStep3
+                    ? 'bg-[#014870] hover:bg-[#013654] text-white'
+                    : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                }`}
+              >
+                {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void goToStep(2)}
+                className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── STEP 5: LOCATION ────────────────────────────────── */}
+        {safeStep === 4 && (
+          <div className="space-y-5 animate-fade-in">
+            <div>
+              <h1 className="font-editorial text-[34px] sm:text-[38px] leading-[1.12] tracking-[-0.02em] text-[#062438]">
+                Where are you based?
+              </h1>
+              <p className="text-[14px] text-[#4a6475] mt-2 leading-relaxed">
+                Where you stay helps CLNCH personalize your goals, local events, and global opportunities.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[13px] font-medium text-[#1b3b50] mb-1.5">
+                  Country
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCountryQuery('');
+                    setCountryModalOpen(true);
+                  }}
+                  className="w-full rounded-xl bg-white border border-[#d8e7ef] hover:border-[#b9d3e1] px-4 py-3.5 flex items-center justify-between text-left transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-3">
+                    <span className="text-xs font-bold tracking-wider text-[#062438]">
+                      {resolvedCountry.code}
+                    </span>
+                    <span className="text-[14px] text-[#062438]">{resolvedCountry.name}</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-[#648294]" />
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-[13px] font-medium text-[#1b3b50] mb-1.5">
+                  City
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCityQuery(profile.city || '');
+                    setCityModalOpen(true);
+                  }}
+                  className="w-full rounded-xl bg-white border border-[#d8e7ef] hover:border-[#b9d3e1] px-4 py-3.5 flex items-center justify-between text-left transition-colors cursor-pointer"
+                >
+                  <span
+                    className={`text-[14px] ${
+                      profile.city ? 'text-[#062438]' : 'text-[#5a7688]'
+                    }`}
+                  >
+                    {profile.city || 'Select your town or city'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-[#648294]" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2.5 text-[12px] text-[#4a6475] leading-relaxed">
+              <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#5a7688]" />
+              <p>
+                We use your location to tailor opportunities, fellowships, and events that match your
+                goals. Other users will not see your location unless you choose to display it on your
+                CLNCH card. You can update it anytime in your profile.
+              </p>
+            </div>
+
+            {profile.city && (
+              <div className="bg-white border border-[#d8e7ef] rounded-2xl p-4 space-y-3">
+                <p className="text-[13.5px] text-[#062438]">
+                  You&apos;re based in{' '}
+                  <strong className="font-semibold">
+                    {[profile.city, profile.region, resolvedCountry.name].filter(Boolean).join(', ')}
+                  </strong>
+                </p>
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={profile.primaryLocationConfirmed}
+                    onChange={(e) =>
+                      updateProfile({ primaryLocationConfirmed: e.target.checked })
+                    }
+                    className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                  />
+                  <span className="text-[13.5px] text-[#062438]">
+                    This is where I primarily live / work from
+                  </span>
+                </label>
+              </div>
             )}
+
+            <div className="space-y-2.5 pt-2">
+              <button
+                type="button"
+                disabled={!canContinueStep4 || savingStep}
+                onClick={() => void goToStep(5)}
+                className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
+                  canContinueStep4
+                    ? 'bg-[#014870] hover:bg-[#013654] text-white'
+                    : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                }`}
+              >
+                {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void goToStep(3)}
+                className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── STEP 6: GOALS + NESTED OPPORTUNITY INTERESTS ─────── */}
+        {safeStep === 5 && (
+          <div className="space-y-5 animate-fade-in">
+            <div>
+              <h1 className="font-editorial text-[34px] sm:text-[38px] leading-[1.12] tracking-[-0.02em] text-[#062438]">
+                What are your goals?
+              </h1>
+              <p className="text-[14px] text-[#4a6475] mt-1.5">
+                Select all areas you&apos;re pursuing to unlock relevant opportunities.
+              </p>
+            </div>
+
+            {/* Primary Goal Categories */}
+            <div className="space-y-2.5">
+              {GOAL_CATEGORIES.map((cat) => {
+                const Icon = cat.icon;
+                const selected = profile.goalCategories.includes(cat.id);
+                return (
+                  <div
+                    key={cat.id}
+                    className={`rounded-2xl border transition-all overflow-hidden ${
+                      selected
+                        ? 'bg-white border-[#014870] shadow-xs'
+                        : 'bg-white border-[#d8e7ef] hover:border-[#b9d3e1]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleGoalCategory(cat.id)}
+                      className="w-full p-4 flex items-center gap-3.5 text-left cursor-pointer"
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          selected ? 'bg-[#014870] text-white' : 'bg-[#e6f5fa] text-[#014870]'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[14.5px] font-semibold text-[#062438]">{cat.label}</p>
+                        <p className="text-[12.5px] text-[#4a6475] leading-snug">{cat.description}</p>
+                      </div>
+                      <div
+                        className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
+                          selected
+                            ? 'bg-[#014870] border-[#014870] text-white'
+                            : 'border-[#b9d3e1] bg-white'
+                        }`}
+                      >
+                        {selected && <Check className="w-3 h-3" strokeWidth={3} />}
+                      </div>
+                    </button>
+
+                    {/* Nested Opportunities Inside Selected Category */}
+                    {selected && cat.options.length > 0 && (
+                      <div className="px-4 pb-4 pt-2 border-t border-[#e8f2f7] bg-[#f4f9fc]/70 space-y-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#4a6475]">
+                          What {cat.nestedHeading} interest you?
+                        </p>
+                        <div className="space-y-2">
+                          {cat.options.map((opt) => {
+                            const OptIcon = opt.icon;
+                            const optSelected = profile.opportunityTypes.includes(opt.id);
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => toggleOpportunityOption(opt.id)}
+                                className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                                  optSelected
+                                    ? 'bg-[#e6f6fb] border-[#027ea6]/50'
+                                    : 'bg-white border-[#dceaf1] hover:border-[#b9d3e1]'
+                                }`}
+                              >
+                                <div className="w-8 h-8 rounded-lg bg-[#e6f5fa] text-[#014870] flex items-center justify-center shrink-0">
+                                  <OptIcon className="w-3.5 h-3.5" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-[13.5px] font-semibold text-[#062438]">
+                                    {opt.label}
+                                  </p>
+                                  <p className="text-[11.5px] text-[#4a6475]">{opt.description}</p>
+                                </div>
+                                <div
+                                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border ${
+                                    optSelected
+                                      ? 'bg-[#014870] border-[#014870] text-white'
+                                      : 'border-[#b9d3e1] bg-white'
+                                  }`}
+                                >
+                                  {optSelected && <Check className="w-3 h-3" strokeWidth={3} />}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Custom Goal Note for "Other" */}
+                    {selected && cat.id === 'other' && (
+                      <div className="px-4 pb-4 pt-2 border-t border-[#e8f2f7] bg-[#f4f9fc]/70">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-[#4a6475] mb-1.5">
+                          Tell CLNCH what you are pursuing
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={profile.customGoalNote}
+                          onChange={(e) => {
+                            const customNote = e.target.value;
+                            updateProfile({
+                              customGoalNote: customNote,
+                              goals: synthesizeGoalsText(
+                                profile.goalCategories,
+                                profile.opportunityTypes,
+                                customNote
+                              ),
+                            });
+                          }}
+                          placeholder="e.g. Launch an AI energy monitoring tool, win a European clean-tech grant..."
+                          className="w-full rounded-xl bg-white border border-[#d8e7ef] p-3 text-[13px] text-[#062438] placeholder:text-[#7a97a8] focus:outline-none focus:border-[#027ea6] resize-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2.5 pt-2">
+              <button
+                type="button"
+                disabled={!canContinueStep5 || savingStep}
+                onClick={() => void goToStep(6)}
+                className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
+                  canContinueStep5
+                    ? 'bg-[#014870] hover:bg-[#013654] text-white'
+                    : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                }`}
+              >
+                {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void goToStep(4)}
+                className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ── MODAL: EDIT / ADD EXPERIENCE ─────────────────────── */}
+      {editingExp && (
+        <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#062438]">
+                {isNewExp ? 'Add experience' : 'Edit experience'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingExp(null)}
+                className="p-1.5 rounded-lg hover:bg-[#edf6fa] text-[#4a6475] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[#4a6475] mb-1">Role / Title</label>
+                <input
+                  value={editingExp.title}
+                  onChange={(e) => setEditingExp({ ...editingExp, title: e.target.value })}
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                  placeholder="e.g. IT Support Specialist"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#4a6475] mb-1">Organization</label>
+                <input
+                  value={editingExp.organization}
+                  onChange={(e) => setEditingExp({ ...editingExp, organization: e.target.value })}
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                  placeholder="e.g. Beacon Power Services"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-[#4a6475] mb-1">Start date</label>
+                  <input
+                    value={editingExp.startDate}
+                    onChange={(e) => setEditingExp({ ...editingExp, startDate: e.target.value })}
+                    className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                    placeholder="Oct 2023"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#4a6475] mb-1">End date</label>
+                  <input
+                    value={editingExp.endDate}
+                    onChange={(e) => setEditingExp({ ...editingExp, endDate: e.target.value })}
+                    className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                    placeholder="Present"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#4a6475] mb-1">Description</label>
+                <textarea
+                  rows={3}
+                  value={editingExp.description}
+                  onChange={(e) => setEditingExp({ ...editingExp, description: e.target.value })}
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6] resize-none"
+                  placeholder="Key responsibilities and achievements..."
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {!isNewExp ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateProfile({
+                      experiences: profile.experiences.filter((x) => x.id !== editingExp.id),
+                    });
+                    setEditingExp(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 hover:text-red-700 cursor-pointer px-2 py-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
+              ) : (
+                <div />
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingExp(null)}
+                  className="px-4 py-2 rounded-full text-xs font-semibold bg-[#e2eef4] text-[#062b42] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!editingExp.title.trim()}
+                  onClick={() => {
+                    const nextList = isNewExp
+                      ? [...profile.experiences, editingExp]
+                      : profile.experiences.map((x) => (x.id === editingExp.id ? editingExp : x));
+                    updateProfile({ experiences: nextList });
+                    setEditingExp(null);
+                  }}
+                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[#014870] hover:bg-[#013654] text-white disabled:opacity-50 cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* Navigation buttons */}
-        <div className="flex items-center justify-between mt-6">
-          <button
-            onClick={handleBack}
-            disabled={step === 0}
-            className={`flex items-center gap-1.5 text-sm font-medium transition-colors ${
-              step === 0 ? 'text-slate/30 cursor-not-allowed' : 'text-slate hover:text-charcoal'
-            }`}
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back
-          </button>
+      {/* ── MODAL: EDIT / ADD EDUCATION ──────────────────────── */}
+      {editingEdu && (
+        <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#062438]">
+                {isNewEdu ? 'Add education' : 'Edit education'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingEdu(null)}
+                className="p-1.5 rounded-lg hover:bg-[#edf6fa] text-[#4a6475] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-          {step === totalSteps - 1 ? (
-            <button onClick={handleFinish} className="btn-primary flex items-center gap-2 text-sm py-2.5 px-6">
-              Start Building
-              <Rocket className="w-4 h-4" />
-            </button>
-          ) : (
-            <button onClick={handleNext} className="btn-primary flex items-center gap-2 text-sm py-2.5 px-6">
-              Continue
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          )}
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[#4a6475] mb-1">
+                  Degree / Programme
+                </label>
+                <input
+                  value={editingEdu.degree}
+                  onChange={(e) => setEditingEdu({ ...editingEdu, degree: e.target.value })}
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                  placeholder="e.g. BSc Computer Science"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#4a6475] mb-1">
+                  Institution
+                </label>
+                <input
+                  value={editingEdu.institution}
+                  onChange={(e) => setEditingEdu({ ...editingEdu, institution: e.target.value })}
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                  placeholder="e.g. Kwame Nkrumah University of Science and Technology"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-[#4a6475] mb-1">Start date</label>
+                  <input
+                    value={editingEdu.startDate}
+                    onChange={(e) => setEditingEdu({ ...editingEdu, startDate: e.target.value })}
+                    className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                    placeholder="2018"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#4a6475] mb-1">End date</label>
+                  <input
+                    value={editingEdu.endDate}
+                    onChange={(e) => setEditingEdu({ ...editingEdu, endDate: e.target.value })}
+                    className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                    placeholder="2022"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#4a6475] mb-1">Details</label>
+                <textarea
+                  rows={2}
+                  value={editingEdu.description}
+                  onChange={(e) => setEditingEdu({ ...editingEdu, description: e.target.value })}
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6] resize-none"
+                  placeholder="Honors, thesis, or coursework..."
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {!isNewEdu ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateProfile({
+                      educations: profile.educations.filter((x) => x.id !== editingEdu.id),
+                    });
+                    setEditingEdu(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 hover:text-red-700 cursor-pointer px-2 py-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
+              ) : (
+                <div />
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEdu(null)}
+                  className="px-4 py-2 rounded-full text-xs font-semibold bg-[#e2eef4] text-[#062b42] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!editingEdu.degree.trim()}
+                  onClick={() => {
+                    const nextList = isNewEdu
+                      ? [...profile.educations, editingEdu]
+                      : profile.educations.map((x) => (x.id === editingEdu.id ? editingEdu : x));
+                    updateProfile({ educations: nextList });
+                    setEditingEdu(null);
+                  }}
+                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[#014870] hover:bg-[#013654] text-white disabled:opacity-50 cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* ── MODAL: POLICY DETAILS ────────────────────────────── */}
+      {policyModal && (
+        <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#062438]">
+                {policyModal === 'privacy' ? 'CLNCH Privacy Policy' : 'CLNCH Terms and Conditions'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPolicyModal(null)}
+                className="p-1.5 rounded-lg hover:bg-[#edf6fa] text-[#4a6475] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="text-xs text-[#4a6475] leading-relaxed space-y-2 max-h-64 overflow-y-auto">
+              {policyModal === 'privacy' ? (
+                <>
+                  <p>
+                    CLNCH stores your resume, experience, education, location, and goals strictly to
+                    personalize opportunity discovery, eligibility insights, and application preparation.
+                  </p>
+                  <p>
+                    Your personal details and location are never shared publicly with other users
+                    unless you explicitly opt in on your public CLNCH card. You can edit or export
+                    your profile data anytime in Profile &amp; Settings.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    By using CLNCH, you confirm the accuracy of your profile information and agree to
+                    review all generated application materials before submission.
+                  </p>
+                  <p>
+                    CLNCH acts as your workspace assistant to organize, verify, and remember web
+                    opportunities while leaving final decisions and submissions in your hands.
+                  </p>
+                </>
+              )}
+            </div>
+            <div className="flex items-center justify-between pt-2">
+              <a
+                href="https://docs.clnch.tech/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#014870] hover:underline"
+              >
+                Read full docs at docs.clnch.tech
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+              <button
+                type="button"
+                onClick={() => setPolicyModal(null)}
+                className="px-4 py-2 rounded-full bg-[#014870] hover:bg-[#013654] text-white text-xs font-semibold cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: COUNTRY PICKER ────────────────────────────── */}
+      {countryModalOpen && (
+        <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-3.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#062438]">Country</h3>
+              <button
+                type="button"
+                onClick={() => setCountryModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-[#edf6fa] text-[#4a6475] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#5a7688] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                autoFocus
+                value={countryQuery}
+                onChange={(e) => setCountryQuery(e.target.value)}
+                placeholder="Search country..."
+                className="w-full rounded-xl border border-[#027ea6] pl-10 pr-8 py-2.5 text-sm text-[#062438] focus:outline-none"
+              />
+              {countryQuery && (
+                <button
+                  type="button"
+                  onClick={() => setCountryQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5a7688] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-[#eaf3f8]">
+              {COUNTRIES.filter(
+                (c) =>
+                  !countryQuery.trim() ||
+                  c.name.toLowerCase().includes(countryQuery.toLowerCase()) ||
+                  c.code.toLowerCase().includes(countryQuery.toLowerCase())
+              ).map((c) => {
+                const selected = c.code === resolvedCountry.code;
+                return (
+                  <button
+                    key={c.code}
+                    type="button"
+                    onClick={() => {
+                      updateProfile({
+                        country: c.name,
+                        countryCode: c.code,
+                        city: c.code === resolvedCountry.code ? profile.city : '',
+                        region: c.code === resolvedCountry.code ? profile.region : '',
+                      });
+                      setCountryModalOpen(false);
+                    }}
+                    className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-left cursor-pointer ${
+                      selected ? 'bg-[#e6f6fb]' : 'hover:bg-[#f4f9fc]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 text-sm text-[#062438]">
+                      <span>{c.flag}</span>
+                      <span className="font-medium">{c.name}</span>
+                    </span>
+                    <span
+                      className={`w-5 h-5 rounded-full flex items-center justify-center border ${
+                        selected
+                          ? 'bg-[#014870] border-[#014870] text-white'
+                          : 'border-[#b9d3e1]'
+                      }`}
+                    >
+                      {selected && <Check className="w-3 h-3" strokeWidth={3} />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: TOWN OR CITY (OpenStreetMap / Overture) ───── */}
+      {cityModalOpen && (
+        <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-[490px] p-5 shadow-2xl space-y-3.5 min-h-[340px] flex flex-col">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#062438]">Town or city</h3>
+              <button
+                type="button"
+                onClick={() => setCityModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-[#edf6fa] text-[#4a6475] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#014870] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                autoFocus
+                type="text"
+                value={cityQuery}
+                onChange={(e) => setCityQuery(e.target.value)}
+                placeholder="Type your town or city..."
+                className="w-full rounded-xl border-2 border-[#027ea6] pl-10 pr-9 py-2.5 text-sm text-[#062438] focus:outline-none"
+              />
+              {cityQuery && (
+                <button
+                  type="button"
+                  onClick={() => setCityQuery('')}
+                  aria-label="Clear city search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#4a6475] hover:text-[#062438] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-1.5">
+              {citySearching && (
+                <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#4a6475]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Searching places...</span>
+                </div>
+              )}
+
+              {cityError && (
+                <p className="text-xs text-red-600 px-2 py-2">{cityError}</p>
+              )}
+
+              {!citySearching && cityQuery.trim().length >= 2 && cityResults.length === 0 && !cityError && (
+                <p className="text-xs text-[#5a7688] px-2 py-3">
+                  No matching places found in {resolvedCountry.name}. Try another spelling.
+                </p>
+              )}
+
+              {cityResults.map((place, idx) => {
+                const isSelected =
+                  profile.city.toLowerCase() === place.name.toLowerCase() &&
+                  profile.region.toLowerCase() === place.region.toLowerCase();
+                return (
+                  <button
+                    key={`${place.name}-${place.region}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      updateProfile({
+                        city: place.name,
+                        region: place.region,
+                        country: place.country || resolvedCountry.name,
+                        countryCode: place.countryCode || resolvedCountry.code,
+                      });
+                      setCityModalOpen(false);
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between text-left transition-colors cursor-pointer ${
+                      isSelected ? 'bg-[#e6f6fb]' : 'hover:bg-[#f4f9fc]'
+                    }`}
+                  >
+                    <span className="text-[13.5px] text-[#062438]">
+                      <strong className="font-semibold">{place.name}</strong>
+                      {place.region ? (
+                        <span className="text-[#4a6475]">, {place.region}</span>
+                      ) : null}
+                    </span>
+                    <span
+                      className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 ${
+                        isSelected
+                          ? 'bg-[#014870] border-[#014870] text-white'
+                          : 'border-[#b9d3e1] bg-white'
+                      }`}
+                    >
+                      {isSelected && <Check className="w-3 h-3" strokeWidth={3} />}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <p className="text-[11px] text-[#5a7688] pt-2 px-1">
+                Place names © OpenStreetMap contributors, Overture Maps Foundation
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

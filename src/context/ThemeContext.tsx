@@ -12,11 +12,11 @@ export interface AccentOption {
 }
 
 export const ACCENT_OPTIONS: AccentOption[] = [
-  { id: 'orange', label: 'Burnt orange', hex: '#F47316', subtleHex: 'rgba(244, 115, 22, 0.12)' },
-  { id: 'forest', label: 'Forest green', hex: '#46745B', subtleHex: 'rgba(70, 116, 91, 0.12)' },
-  { id: 'teal', label: 'Deep teal', hex: '#16777A', subtleHex: 'rgba(22, 119, 122, 0.12)' },
-  { id: 'blue', label: 'Blue', hex: '#426DB5', subtleHex: 'rgba(66, 109, 181, 0.12)' },
-  { id: 'rose', label: 'Rose', hex: '#B65F6A', subtleHex: 'rgba(182, 95, 106, 0.12)' },
+  { id: 'forest', label: 'Forest green', hex: '#244B3F', subtleHex: 'rgba(36, 75, 63, 0.12)' },
+  { id: 'orange', label: 'Warm amber', hex: '#D18A45', subtleHex: 'rgba(209, 138, 69, 0.14)' },
+  { id: 'teal', label: 'Sage teal', hex: '#78A99A', subtleHex: 'rgba(120, 169, 154, 0.16)' },
+  { id: 'blue', label: 'Slate blue', hex: '#426DB5', subtleHex: 'rgba(66, 109, 181, 0.12)' },
+  { id: 'rose', label: 'Terracotta rose', hex: '#B65F6A', subtleHex: 'rgba(182, 95, 106, 0.12)' },
 ];
 
 interface ThemeContextValue {
@@ -31,10 +31,19 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 const THEME_STORAGE_KEY = 'clnch_theme';
 const ACCENT_STORAGE_KEY = 'clnch_accent';
+const PALETTE_VERSION_KEY = 'clnch_palette_version';
+const CURRENT_PALETTE_VERSION = 'warm-editorial-v1';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<AppTheme>(() => {
     try {
+      const migrated = localStorage.getItem(PALETTE_VERSION_KEY) === CURRENT_PALETTE_VERSION;
+      if (!migrated) {
+        localStorage.setItem(PALETTE_VERSION_KEY, CURRENT_PALETTE_VERSION);
+        localStorage.setItem(THEME_STORAGE_KEY, 'warm');
+        localStorage.setItem(ACCENT_STORAGE_KEY, 'forest');
+        return 'warm';
+      }
       return (localStorage.getItem(THEME_STORAGE_KEY) as AppTheme) ?? 'warm';
     } catch {
       return 'warm';
@@ -44,9 +53,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [accent, setAccentState] = useState<AccentColor>(() => {
     try {
       const stored = localStorage.getItem(ACCENT_STORAGE_KEY) as AccentColor;
-      return ACCENT_OPTIONS.some((o) => o.id === stored) ? stored : 'orange';
+      return ACCENT_OPTIONS.some((o) => o.id === stored) ? stored : 'forest';
     } catch {
-      return 'orange';
+      return 'forest';
     }
   });
 
@@ -64,6 +73,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.setAttribute('data-accent', accent);
     document.documentElement.style.setProperty('--color-accent', selected.hex);
     document.documentElement.style.setProperty('--color-accent-subtle', selected.subtleHex);
+    document.documentElement.style.setProperty('--color-primary', selected.hex);
     try {
       localStorage.setItem(ACCENT_STORAGE_KEY, accent);
     } catch { /* ignore */ }
@@ -71,12 +81,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setTheme = useCallback((t: AppTheme) => {
     setThemeState(t);
-    if (t === 'forest') {
+    if (t === 'forest' || t === 'warm' || t === 'system') {
       setAccentState('forest');
     } else if (t === 'clay') {
       setAccentState('rose');
-    } else if (t === 'warm') {
-      setAccentState('orange');
     }
   }, []);
   const setAccent = useCallback((a: AccentColor) => setAccentState(a), []);

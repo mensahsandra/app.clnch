@@ -30,6 +30,7 @@ import {
   chatWithOpportunityCoach,
   assessOpportunityEligibility,
   prepareActionFromIntent,
+  parseResumeCv,
   isGeminiAvailable,
 } from './server/ai-service.ts';
 import type { UserProfileContext, VoiceProfileContext } from './server/context-builder.ts';
@@ -89,7 +90,7 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
   next();
 });
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '16mb' }));
 
 // Initialize CLNCH Agent Orchestrator with verified tool registry
 const agentRegistry = new ToolRegistry();
@@ -880,6 +881,343 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
     console.error('[CLNCH PrepareAction] Preparation failed:', safeMsg);
     res.status(500).json({ error: safeMsg });
   }
+});
+
+// 5b. CV / Resume parsing endpoint (PDF up to 10MB or text)
+app.post('/api/profile/parse-cv', async (req: Request, res: Response): Promise<void> => {
+  const { fileName, mimeType, dataBase64, textContent, sessionId: bodySessionId } = req.body || {};
+  if (!fileName || typeof fileName !== 'string') {
+    res.status(400).json({ success: false, error: 'fileName is required.' });
+    return;
+  }
+
+  const normalizedMime = typeof mimeType === 'string' && mimeType.trim() ? mimeType.trim() : 'application/pdf';
+  const base64Clean = typeof dataBase64 === 'string' ? dataBase64.replace(/^data:[^;]+;base64,/, '').trim() : '';
+
+  if (!base64Clean && (!textContent || typeof textContent !== 'string' || !textContent.trim())) {
+    res.status(400).json({ success: false, error: 'Please upload a valid PDF or text resume.' });
+    return;
+  }
+
+  if (base64Clean && Buffer.byteLength(base64Clean, 'base64') > 10 * 1024 * 1024) {
+    res.status(413).json({ success: false, error: 'Resume file exceeds the 10 MB limit.' });
+    return;
+  }
+
+  try {
+    const auth = await resolveUserProfile(req.headers.authorization);
+    const sessionId = resolveSessionId(req, bodySessionId);
+    const distinctId = resolveDistinctId(req, auth.userId);
+
+    const result = await parseResumeCv(
+      {
+        fileName: fileName.slice(0, 180),
+        mimeType: normalizedMime,
+        dataBase64: base64Clean || undefined,
+        textContent: typeof textContent === 'string' ? textContent : undefined,
+      },
+      {
+        userId: auth.userId || 'anonymous',
+        accountId: auth.accountId || auth.userId || 'anonymous',
+        sessionId,
+        distinctId,
+        feature: 'ai_extraction',
+      }
+    );
+
+    if (!result.data) {
+      res.status(result.source === 'unavailable' ? 503 : 502).json({
+        success: false,
+        source: result.source,
+        error: result.error || 'Could not extract details from resume.',
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      source: result.source,
+      data: result.data,
+    });
+  } catch (err: unknown) {
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH ParseCV] CV parsing failed:', safeMsg);
+    res.status(500).json({ success: false, error: safeMsg });
+  }
+});
+
+// 5c. City / Town search powered by OpenStreetMap contributors (Photon + Nominatim fallback)
+app.get('/api/geocode/cities', async (req: Request, res: Response): Promise<void> => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const country = typeof req.query.country === 'string' ? req.query.country.trim() : '';
+  const countryCode = typeof req.query.countryCode === 'string' ? req.query.countryCode.trim().toLowerCase() : '';
+
+  if (q.length < 2) {
+    res.json({ results: [] });
+    return;
+  }
+
+  interface CityResult {
+    id: string;
+    name: string;
+    region: string;
+    country: string;
+    countryCode: string;
+    displayName: string;
+  }
+
+  const dedupeResults = (items: CityResult[]): CityResult[] => {
+    const seen = new Set<string>();
+    const out: CityResult[] = [];
+    for (const item of items) {
+      const key = `${item.name.toLowerCase()}|${item.region.toLowerCase()}|${item.country.toLowerCase()}`;
+      if (!seen.has(key) && item.name) {
+        seen.add(key);
+        out.push(item);
+      }
+    }
+    return out.slice(0, 10);
+  };
+
+  try {
+    const searchQuery = country ? `${q}, ${country}` : q;
+    const photonUrl = new URL('https://photon.komoot.io/api/');
+    photonUrl.searchParams.set('q', searchQuery);
+    photonUrl.searchParams.set('limit', '12');
+    photonUrl.searchParams.set('lang', 'en');
+
+    const photonRes = await fetch(photonUrl.toString(), {
+      headers: { Accept: 'application/json', 'User-Agent': 'CLNCH/1.0' },
+      signal: AbortSignal.timeout(4500),
+    });
+
+    if (photonRes.ok) {
+      const json = (await photonRes.json()) as {
+        features?: Array<{
+          properties?: {
+            osm_id?: number;
+            name?: string;
+            city?: string;
+            town?: string;
+            village?: string;
+            state?: string;
+            county?: string;
+            country?: string;
+            countrycode?: string;
+            osm_value?: string;
+          };
+        }>;
+      };
+
+      const parsed: CityResult[] = [];
+      for (const f of json.features || []) {
+        const p = f.properties || {};
+        const name = (p.city || p.town || p.village || p.name || '').trim();
+        const region = (p.state || p.county || '').trim();
+        const resCountry = (p.country || country || '').trim();
+        const resCode = (p.countrycode || countryCode || '').toUpperCase();
+        if (!name) continue;
+        if (countryCode && resCode && resCode.toLowerCase() !== countryCode) continue;
+        parsed.push({
+          id: `osm_${p.osm_id || `${name}_${region}`}`,
+          name,
+          region,
+          country: resCountry,
+          countryCode: resCode,
+          displayName: region ? `${name}, ${region}` : name,
+        });
+      }
+
+      const deduped = dedupeResults(parsed);
+      if (deduped.length > 0) {
+        res.json({ results: deduped, attribution: 'Place names © OpenStreetMap contributors, Overture Maps Foundation' });
+        return;
+      }
+    }
+  } catch {
+    // Fall through to Nominatim
+  }
+
+  try {
+    const nomUrl = new URL('https://nominatim.openstreetmap.org/search');
+    nomUrl.searchParams.set('format', 'jsonv2');
+    nomUrl.searchParams.set('addressdetails', '1');
+    nomUrl.searchParams.set('limit', '10');
+    nomUrl.searchParams.set('q', country ? `${q}, ${country}` : q);
+    if (countryCode && /^[a-z]{2}$/.test(countryCode)) {
+      nomUrl.searchParams.set('countrycodes', countryCode);
+    }
+
+    const nomRes = await fetch(nomUrl.toString(), {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'CLNCH-Workspace/1.0 (https://app.clnch.tech)',
+      },
+      signal: AbortSignal.timeout(4500),
+    });
+
+    if (nomRes.ok) {
+      const rows = (await nomRes.json()) as Array<{
+        place_id?: number;
+        name?: string;
+        display_name?: string;
+        address?: {
+          city?: string;
+          town?: string;
+          village?: string;
+          municipality?: string;
+          state?: string;
+          region?: string;
+          county?: string;
+          country?: string;
+          country_code?: string;
+        };
+      }>;
+
+      const parsed: CityResult[] = rows
+        .map((r) => {
+          const addr = r.address || {};
+          const name = (addr.city || addr.town || addr.village || addr.municipality || r.name || '').trim();
+          const region = (addr.state || addr.region || addr.county || '').trim();
+          const resCountry = (addr.country || country || '').trim();
+          const resCode = (addr.country_code || countryCode || '').toUpperCase();
+          return {
+            id: `nom_${r.place_id || name}`,
+            name,
+            region,
+            country: resCountry,
+            countryCode: resCode,
+            displayName: region ? `${name}, ${region}` : name,
+          };
+        })
+        .filter((r) => Boolean(r.name));
+
+      res.json({
+        results: dedupeResults(parsed),
+        attribution: 'Place names © OpenStreetMap contributors, Overture Maps Foundation',
+      });
+      return;
+    }
+  } catch (err: unknown) {
+    console.warn('[CLNCH Geocode] City search failed:', redactSecrets(err instanceof Error ? err.message : String(err)));
+  }
+
+  res.json({ results: [], attribution: 'Place names © OpenStreetMap contributors, Overture Maps Foundation' });
+});
+
+// 5d. Organization / School logo resolver (Clearbit Autocomplete -> verified Google S2 Favicon)
+const orgLogoCache = new Map<string, { domain: string | null; logoUrl: string | null }>();
+
+async function checkFaviconAvailable(domain: string): Promise<string | null> {
+  const cleanDomain = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!cleanDomain || !cleanDomain.includes('.')) return null;
+  const url = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`;
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!resp.ok) return null;
+    const ctype = resp.headers.get('content-type') || '';
+    if (!ctype.startsWith('image/')) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+app.get('/api/org-logo', async (req: Request, res: Response): Promise<void> => {
+  const rawName = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+  const rawDomain = typeof req.query.domain === 'string' ? req.query.domain.trim() : '';
+
+  if (!rawName && !rawDomain) {
+    res.json({ domain: null, logoUrl: null });
+    return;
+  }
+
+  const cacheKey = `${rawDomain.toLowerCase()}::${rawName.toLowerCase()}`;
+  const cached = orgLogoCache.get(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
+  try {
+    if (rawDomain) {
+      const logoUrl = await checkFaviconAvailable(rawDomain);
+      if (logoUrl) {
+        const hit = { domain: rawDomain.toLowerCase(), logoUrl };
+        orgLogoCache.set(cacheKey, hit);
+        res.json(hit);
+        return;
+      }
+    }
+
+    const strippedName = rawName.replace(/\([^)]*\)/g, '').trim();
+    const withoutLegalSuffix = strippedName
+      .replace(/\b(limited|ltd|inc|incorporated|llc|plc|corp|corporation)\b\.?/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const candidatesToQuery = Array.from(
+      new Set([rawName, strippedName, withoutLegalSuffix].filter((s) => s.length >= 2))
+    );
+
+    for (const q of candidatesToQuery) {
+      const suggestUrl = `https://autocomplete.clearbit.com/v1/companies/suggest?query=${encodeURIComponent(q)}`;
+      const suggestRes = await fetch(suggestUrl, {
+        headers: { Accept: 'application/json', 'User-Agent': 'CLNCH/1.0' },
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!suggestRes.ok) continue;
+
+      const suggestions = (await suggestRes.json()) as Array<{ name?: string; domain?: string }>;
+      if (!Array.isArray(suggestions) || suggestions.length === 0) continue;
+
+      const queryTokens = q
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 3);
+
+      const ordered = suggestions
+        .filter((s) => Boolean(s?.domain))
+        .map((s, idx) => {
+          const nameLower = (s.name || '').toLowerCase();
+          const domainLower = (s.domain || '').toLowerCase();
+          const tokenHits = queryTokens.filter(
+            (t) => nameLower.includes(t) || domainLower.includes(t)
+          ).length;
+          const eduBoost = /\.edu(\.[a-z]{2})?$|\.ac\.[a-z]{2}$/i.test(domainLower) ? 0.5 : 0;
+          return { item: s, score: tokenHits + eduBoost, idx };
+        })
+        .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+        .map((x) => x.item);
+
+      for (const item of ordered.slice(0, 4)) {
+        const candidateDomain = item.domain!.trim().toLowerCase();
+        const itemName = (item.name || '').toLowerCase();
+        if (
+          queryTokens.length > 0 &&
+          !queryTokens.some((t) => itemName.includes(t) || candidateDomain.includes(t))
+        ) {
+          continue;
+        }
+        const logoUrl = await checkFaviconAvailable(candidateDomain);
+        if (logoUrl) {
+          const hit = { domain: candidateDomain, logoUrl };
+          orgLogoCache.set(cacheKey, hit);
+          res.json(hit);
+          return;
+        }
+      }
+    }
+  } catch (err: unknown) {
+    console.warn('[CLNCH OrgLogo] Lookup failed:', redactSecrets(err instanceof Error ? err.message : String(err)));
+  }
+
+  const miss = { domain: null, logoUrl: null };
+  orgLogoCache.set(cacheKey, miss);
+  res.json(miss);
 });
 
 // 6. Unified Core Intelligence Contract endpoint

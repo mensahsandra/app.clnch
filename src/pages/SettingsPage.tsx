@@ -14,10 +14,10 @@ import {
   Check,
   FileText,
   Link as LinkIcon,
-  RotateCcw,
   Target,
   ArchiveRestore,
   Zap,
+  Loader2,
 } from 'lucide-react';
 import { useMonitoring } from '../context/MonitoringContext';
 import { useTheme, ACCENT_OPTIONS } from '../context/ThemeContext';
@@ -109,7 +109,6 @@ const SETTINGS_CATEGORIES: SettingsGroupSpec[] = [
     subTabs: [
       { id: 'account', label: 'Account' },
       { id: 'billing', label: 'Billing' },
-      { id: 'onboarding', label: 'Onboarding' },
     ],
   },
 ];
@@ -140,7 +139,6 @@ const TAB_ROUTE_MAP: Record<string, { group: SettingsGroupId; subTab: string }> 
 
   account: { group: 'account', subTab: 'account' },
   billing: { group: 'account', subTab: 'billing' },
-  onboarding: { group: 'account', subTab: 'onboarding' },
 };
 
 const CONTEXT_FULLSCREEN_TABS = new Set([
@@ -216,7 +214,7 @@ export default function SettingsPage() {
   const navigate = useNavigate();
   const { enabled, setEnabled, monitors, removeMonitor } = useMonitoring();
   const { theme, setTheme, accent, setAccent } = useTheme();
-  const { profile, resetOnboarding } = useOnboarding();
+  const { profile, saveProfile } = useOnboarding();
   const { user, signOut } = useAuth();
 
   const initialTabParam = searchParams.get('tab') || 'general';
@@ -275,8 +273,30 @@ export default function SettingsPage() {
   const [fullName, setFullName] = useState(profile.fullName || '');
   const [preferredName, setPreferredName] = useState(profile.preferredName || '');
   const [background, setBackground] = useState(profile.background || '');
-  const [systemPrompt, setSystemPrompt] = useState('');
+  const [systemPrompt, setSystemPrompt] = useState(profile.systemInstructions || '');
+  const [linkedinUrl, setLinkedinUrl] = useState(profile.linkedinUrl || '');
+  const [githubUrl, setGithubUrl] = useState(profile.socialProfiles?.github || '');
+  const [savingGeneral, setSavingGeneral] = useState(false);
+  const [savedGeneralToast, setSavedGeneralToast] = useState(false);
+  const [cvParsing, setCvParsing] = useState(false);
+  const [cvUploadError, setCvUploadError] = useState<string | null>(null);
   const [language, setLanguage] = useState('English');
+
+  useEffect(() => {
+    setFullName(profile.fullName || '');
+    setPreferredName(profile.preferredName || '');
+    setBackground(profile.background || '');
+    setSystemPrompt(profile.systemInstructions || '');
+    setLinkedinUrl(profile.linkedinUrl || '');
+    setGithubUrl(profile.socialProfiles?.github || '');
+  }, [
+    profile.fullName,
+    profile.preferredName,
+    profile.background,
+    profile.systemInstructions,
+    profile.linkedinUrl,
+    profile.socialProfiles?.github,
+  ]);
 
   // Privacy state
   const [locationTracking, setLocationTracking] = useState(false);
@@ -313,9 +333,9 @@ export default function SettingsPage() {
   }> = [
     {
       id: 'warm',
-      label: 'Warm Cream',
-      description: 'Default. Soft warm tones.',
-      swatches: ['#FDFBF7', '#F5F2ED', '#EBE8E2'],
+      label: 'Warm Editorial',
+      description: 'Default. Warm paper & forest sage.',
+      swatches: ['#F7F6F0', '#E9EEE8', '#244B3F'],
     },
     {
       id: 'forest',
@@ -337,9 +357,104 @@ export default function SettingsPage() {
     },
   ];
 
-  const handleResetOnboarding = async () => {
-    await resetOnboarding();
-    navigate('/onboarding');
+  const handleSaveGeneral = async () => {
+    setSavingGeneral(true);
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    await saveProfile({
+      profilePatch: {
+        fullName: fullName.trim(),
+        firstName: parts[0] || profile.firstName,
+        lastName: parts.slice(1).join(' ') || profile.lastName,
+        preferredName: preferredName.trim(),
+        background: background.trim(),
+        systemInstructions: systemPrompt.trim(),
+        linkedinUrl: linkedinUrl.trim(),
+        socialProfiles: {
+          ...profile.socialProfiles,
+          github: githubUrl.trim(),
+        },
+      },
+    });
+    setSavingGeneral(false);
+    setSavedGeneralToast(true);
+    window.setTimeout(() => setSavedGeneralToast(false), 2200);
+  };
+
+  const handleSettingsCvUpload = async (file: File) => {
+    setCvUploadError(null);
+    if (file.size > 10 * 1024 * 1024) {
+      setCvUploadError('File exceeds 10 MB limit.');
+      return;
+    }
+    setCvParsing(true);
+    try {
+      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+      const body: Record<string, string> = {
+        fileName: file.name,
+        mimeType: isPdf ? 'application/pdf' : 'text/plain',
+      };
+      if (isPdf) {
+        body.dataBase64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const res = String(reader.result || '');
+            const idx = res.indexOf(',');
+            resolve(idx >= 0 ? res.slice(idx + 1) : res);
+          };
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+      } else {
+        body.textContent = await file.text();
+      }
+      const res = await fetch('/api/profile/parse-cv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload?.error || 'Could not parse CV');
+      const parsed = payload.data || payload.parsed || {};
+      await saveProfile({
+        profilePatch: {
+          fullName: parsed.fullName || fullName,
+          firstName: parsed.firstName || profile.firstName,
+          lastName: parsed.lastName || profile.lastName,
+          background: parsed.background || background,
+          linkedinUrl: parsed.linkedinUrl || linkedinUrl,
+          socialProfiles: {
+            ...profile.socialProfiles,
+            ...(parsed.socialProfiles || {}),
+          },
+          experiences: Array.isArray(parsed.experiences)
+            ? parsed.experiences.map((exp: any, i: number) => ({
+                id: `exp-${Date.now()}-${i}`,
+                title: String(exp.title || ''),
+                organization: String(exp.organization || ''),
+                startDate: String(exp.startDate || ''),
+                endDate: String(exp.endDate || ''),
+                description: String(exp.description || ''),
+              }))
+            : profile.experiences,
+          educations: Array.isArray(parsed.educations)
+            ? parsed.educations.map((edu: any, i: number) => ({
+                id: `edu-${Date.now()}-${i}`,
+                degree: String(edu.degree || ''),
+                institution: String(edu.institution || ''),
+                startDate: String(edu.startDate || ''),
+                endDate: String(edu.endDate || ''),
+                description: String(edu.description || ''),
+              }))
+            : profile.educations,
+          cvFileName: file.name,
+          cvUploadedAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      setCvUploadError(err instanceof Error ? err.message : 'Failed to parse resume');
+    } finally {
+      setCvParsing(false);
+    }
   };
 
   const isFullscreenContext = CONTEXT_FULLSCREEN_TABS.has(activeSubTab);
@@ -361,14 +476,16 @@ export default function SettingsPage() {
                   onClick={() => selectGroup(group)}
                   className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors text-left ${
                     isActive
-                      ? 'bg-cream-fill text-burnt-orange font-semibold'
-                      : 'text-slate hover:bg-cream-fill/60 hover:text-charcoal'
+                      ? 'bg-cream-fill text-charcoal font-semibold'
+                      : 'text-body hover:bg-cream-fill/60 hover:text-charcoal'
                   }`}
                 >
-                  <Icon className="w-4 h-4 flex-shrink-0" />
+                  <Icon
+                    className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-primary' : 'text-slate'}`}
+                  />
                   <span className="truncate flex-1">{group.label}</span>
                   {isActive && (
-                    <ChevronRight className="w-3.5 h-3.5 text-burnt-orange/70 flex-shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-primary/80 flex-shrink-0" />
                   )}
                 </button>
               );
@@ -419,7 +536,7 @@ export default function SettingsPage() {
                   onClick={() => selectSubTab(sub.id)}
                   className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
                     isSubActive
-                      ? 'border-burnt-orange text-burnt-orange'
+                      ? 'border-warm-accent text-charcoal'
                       : 'border-transparent text-slate hover:text-charcoal'
                   }`}
                 >
@@ -508,26 +625,74 @@ export default function SettingsPage() {
                           <label className="text-xs font-medium text-slate mb-1 block">LinkedIn Profile</label>
                           <div className="relative">
                             <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate" />
-                            <input className="input-field pl-8" placeholder="linkedin.com/in/..." />
+                            <input
+                              value={linkedinUrl}
+                              onChange={(e) => setLinkedinUrl(e.target.value)}
+                              className="input-field pl-8"
+                              placeholder="linkedin.com/in/..."
+                            />
                           </div>
                         </div>
                         <div>
                           <label className="text-xs font-medium text-slate mb-1 block">GitHub Profile</label>
                           <div className="relative">
                             <LinkIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate" />
-                            <input className="input-field pl-8" placeholder="github.com/..." />
+                            <input
+                              value={githubUrl}
+                              onChange={(e) => setGithubUrl(e.target.value)}
+                              className="input-field pl-8"
+                              placeholder="github.com/..."
+                            />
                           </div>
                         </div>
                       </div>
 
-                      <div className="border-2 border-dashed border-card-border rounded-xl p-5 text-center hover:border-burnt-orange/30 transition-colors cursor-pointer">
-                        <FileText className="w-7 h-7 text-slate/30 mx-auto mb-1.5" />
+                      <label className="block border-2 border-dashed border-card-border rounded-xl p-5 text-center hover:border-burnt-orange/30 transition-colors cursor-pointer">
+                        <input
+                          type="file"
+                          accept=".pdf,.txt,.md,application/pdf,text/plain"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleSettingsCvUpload(file);
+                            e.target.value = '';
+                          }}
+                        />
+                        {cvParsing ? (
+                          <Loader2 className="w-6 h-6 text-burnt-orange mx-auto mb-1.5 animate-spin" />
+                        ) : (
+                          <FileText className="w-7 h-7 text-slate/30 mx-auto mb-1.5" />
+                        )}
                         <p className="text-xs text-slate font-medium">
-                          Drop your CV or resume here (PDF or DOCX, up to 5MB)
+                          {cvParsing
+                            ? 'Reading your resume...'
+                            : profile.cvFileName
+                            ? `Current CV: ${profile.cvFileName} — click to replace`
+                            : 'Drop your CV or resume here (PDF, up to 10 MB)'}
                         </p>
-                      </div>
+                      </label>
+                      {cvUploadError && (
+                        <p className="text-xs text-red-600">{cvUploadError}</p>
+                      )}
                     </div>
                   </SectionCard>
+
+                  <div className="flex items-center justify-end gap-3">
+                    {savedGeneralToast && (
+                      <span className="text-xs font-medium text-emerald-700 flex items-center gap-1">
+                        <Check className="w-3.5 h-3.5" />
+                        Saved
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveGeneral()}
+                      disabled={savingGeneral}
+                      className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {savingGeneral ? 'Saving...' : 'Save profile changes'}
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -549,8 +714,8 @@ export default function SettingsPage() {
                               onClick={() => setTheme(t.id)}
                               className={`relative p-3 rounded-xl border-2 text-left transition-all duration-200 ${
                                 theme === t.id
-                                  ? 'border-burnt-orange shadow-sm shadow-burnt-orange/20'
-                                  : 'border-card-border hover:border-card-border/80'
+                                  ? 'border-primary shadow-sm shadow-primary/15 bg-cream-fill/25'
+                                  : 'border-card-border hover:border-sage-accent/60'
                               }`}
                             >
                               <div className="flex gap-1 mb-2">
@@ -565,7 +730,7 @@ export default function SettingsPage() {
                               <p className="text-xs font-semibold text-charcoal">{t.label}</p>
                               <p className="text-[10px] text-slate mt-0.5">{t.description}</p>
                               {theme === t.id && (
-                                <div className="absolute top-2 right-2 w-4 h-4 rounded-full bg-burnt-orange flex items-center justify-center">
+                                <div className="absolute top-2 right-2 w-4 h-4 rounded-full bg-primary flex items-center justify-center">
                                   <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />
                                 </div>
                               )}
@@ -994,29 +1159,11 @@ export default function SettingsPage() {
 
                   <button
                     type="button"
-                    className="w-full py-3 px-4 bg-burnt-orange text-white font-semibold rounded-xl hover:bg-burnt-orange/90 transition-colors text-sm"
+                    className="w-full py-3 px-4 bg-primary hover:bg-primary-hover text-white font-semibold rounded-xl transition-colors text-sm cursor-pointer"
                   >
                     Upgrade Subscription Tier / Manage Workspace Seats
                   </button>
                 </>
-              )}
-
-              {activeSubTab === 'onboarding' && (
-                <SectionCard title="Reset Onboarding">
-                  <div className="py-3 space-y-3">
-                    <p className="text-sm text-slate leading-relaxed">
-                      This will reset your onboarding progress and clear all dismissed tips. You will be redirected to the onboarding wizard.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleResetOnboarding}
-                      className="w-full flex items-center justify-center gap-2 py-2.5 px-4 border border-red-200 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 transition-colors"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      Restart Onboarding
-                    </button>
-                  </div>
-                </SectionCard>
               )}
             </div>
           </div>

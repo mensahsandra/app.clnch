@@ -44,6 +44,8 @@ import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useOpportunities } from '../context/OpportunitiesContext';
 import { useMemory } from '../context/MemoryContext';
+import { useMonitoring } from '../context/MonitoringContext';
+import NotificationsMenu, { type NotificationEntry } from '../components/NotificationsMenu';
 import { supabase } from '../services/supabase';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
 import {
@@ -160,7 +162,7 @@ function CardColorPalettePicker({
                 borderColor: selected ? opt.accent : 'transparent',
               } as CSSProperties
             }
-            className="w-full px-2 py-1.5 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors hover:bg-[#F5EFE4] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:[outline-color:var(--swatch-accent)] cursor-pointer"
+            className="w-full px-2 py-1.5 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors hover:bg-cream-fill/55 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:[outline-color:var(--swatch-accent)] cursor-pointer"
           >
             <span className="flex items-center gap-2 min-w-0">
               <span
@@ -176,7 +178,7 @@ function CardColorPalettePicker({
               </span>
               <span
                 className={`text-xs truncate ${
-                  selected ? 'font-semibold text-[#252C27]' : 'font-medium text-[#4F5751]'
+                  selected ? 'font-semibold text-charcoal' : 'font-medium text-body'
                 }`}
               >
                 {opt.label}
@@ -666,18 +668,18 @@ function AddGoalIllustration() {
     <svg
       aria-hidden="true"
       viewBox="0 0 190 92"
-      className="w-28 sm:w-40 md:w-44 h-auto pointer-events-none select-none opacity-75 sm:opacity-100"
+      className="w-28 sm:w-40 md:w-44 h-auto pointer-events-none select-none opacity-80 sm:opacity-100"
       fill="none"
     >
       <path
         d="M8 92 C48 48, 108 18, 190 12 V92 Z"
-        fill="#EED3A1"
-        opacity="0.8"
+        fill="#C9D9C9"
+        opacity="0.72"
       />
       <path
         d="M68 92 C98 58, 138 56, 160 68 C172 56, 184 58, 190 66 V92 Z"
-        fill="#768A45"
-        opacity="0.92"
+        fill="#78A99A"
+        opacity="0.88"
       />
     </svg>
   );
@@ -1070,7 +1072,7 @@ function ActiveGoalCard({
           data-goal-action
           role="menu"
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-0 sm:right-1 top-12 z-30 w-60 max-w-[calc(100vw-5.5rem)] rounded-xl bg-[#FDFBF7] border border-[#E5DCCD] shadow-[0_12px_28px_rgba(34,26,18,0.12)] py-2 text-xs text-charcoal"
+          className="absolute right-0 sm:right-1 top-12 z-30 w-60 max-w-[calc(100vw-5.5rem)] rounded-xl bg-card-white border border-card-border shadow-[0_12px_28px_rgba(23,59,53,0.12)] py-2 text-xs text-charcoal"
         >
           {isRenaming ? (
             <form onSubmit={handleSaveRename} className="px-3 py-1 space-y-2">
@@ -1083,7 +1085,7 @@ function ActiveGoalCard({
                   value={draftTitle}
                   onChange={(e) => setDraftTitle(e.target.value)}
                   autoFocus
-                  className="w-full rounded-lg bg-white border border-[#E2D9C9] px-2.5 py-1.5 text-xs text-charcoal focus:outline-none focus:border-burnt-orange/60"
+                  className="w-full rounded-lg bg-card-white border border-card-border px-2.5 py-1.5 text-xs text-charcoal focus:outline-none focus:border-primary"
                   placeholder="Goal title"
                 />
               </div>
@@ -1095,7 +1097,7 @@ function ActiveGoalCard({
                   type="text"
                   value={draftSubtitle}
                   onChange={(e) => setDraftSubtitle(e.target.value)}
-                  className="w-full rounded-lg bg-white border border-[#E2D9C9] px-2.5 py-1.5 text-xs text-charcoal focus:outline-none focus:border-burnt-orange/60"
+                  className="w-full rounded-lg bg-card-white border border-card-border px-2.5 py-1.5 text-xs text-charcoal focus:outline-none focus:border-primary"
                   placeholder="Short focus note"
                 />
               </div>
@@ -1103,13 +1105,13 @@ function ActiveGoalCard({
                 <button
                   type="button"
                   onClick={() => setIsRenaming(false)}
-                  className="px-2.5 py-1 rounded-md text-slate hover:text-charcoal hover:bg-[#F4EDE1] transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded-md text-slate hover:text-charcoal hover:bg-cream-fill/60 transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-2.5 py-1 rounded-md bg-burnt-orange text-white font-medium hover:brightness-95 transition-all cursor-pointer"
+                  className="px-2.5 py-1 rounded-md bg-primary hover:bg-primary-hover text-white font-medium transition-colors cursor-pointer"
                 >
                   Save
                 </button>
@@ -1121,13 +1123,13 @@ function ActiveGoalCard({
                 type="button"
                 role="menuitem"
                 onClick={() => setIsRenaming(true)}
-                className="w-full px-3 py-2 text-left text-charcoal hover:bg-[#F5EFE4] flex items-center gap-2.5 transition-colors cursor-pointer"
+                className="w-full px-3 py-2 text-left text-charcoal hover:bg-cream-fill/55 flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <PenLine className="w-3.5 h-3.5 text-slate" aria-hidden="true" />
                 <span>Rename Goal</span>
               </button>
 
-              <div className="px-3 py-2 border-t border-charcoal/6">
+              <div className="px-3 py-2 border-t border-card-border/70">
                 <p className="text-[11px] text-slate mb-1.5">Change Icon</p>
                 <div className="grid grid-cols-4 gap-1">
                   {GOAL_ICON_OPTIONS.map((opt) => {
@@ -1141,8 +1143,8 @@ function ActiveGoalCard({
                         onClick={() => onCustomize(card.id, { iconKind: opt.kind })}
                         className={`h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
                           selected
-                            ? 'bg-charcoal/10 text-charcoal ring-1 ring-charcoal/20'
-                            : 'text-slate hover:text-charcoal hover:bg-[#F5EFE4]'
+                            ? 'bg-cream-fill text-charcoal ring-1 ring-sage-accent'
+                            : 'text-slate hover:text-charcoal hover:bg-cream-fill/55'
                         }`}
                       >
                         <GoalIcon kind={opt.kind} className="w-3.5 h-3.5" />
@@ -1152,8 +1154,8 @@ function ActiveGoalCard({
                 </div>
               </div>
 
-              <div className="px-3 py-2 border-t border-charcoal/6">
-                <p className="text-[11px] text-[#4F5751] mb-1.5">Change Color</p>
+              <div className="px-3 py-2 border-t border-card-border/70">
+                <p className="text-[11px] text-body mb-1.5">Change Color</p>
                 <CardColorPalettePicker
                   currentTone={card.tone}
                   onSelect={(paletteId) => onCustomize(card.id, { tone: paletteId })}
@@ -1166,7 +1168,7 @@ function ActiveGoalCard({
                 type="button"
                 role="menuitem"
                 onClick={() => onOpen(card.to)}
-                className="w-full px-3 py-1.5 text-left text-charcoal hover:bg-[#F5EFE4] flex items-center gap-2.5 transition-colors cursor-pointer"
+                className="w-full px-3 py-1.5 text-left text-charcoal hover:bg-cream-fill/55 flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <ArrowRight className="w-3.5 h-3.5 text-slate" aria-hidden="true" />
                 <span>Open Goal</span>
@@ -1176,7 +1178,7 @@ function ActiveGoalCard({
                 type="button"
                 role="menuitem"
                 onClick={() => onManageInSettings()}
-                className="w-full px-3 py-1.5 text-left text-charcoal hover:bg-[#F5EFE4] flex items-center gap-2.5 transition-colors cursor-pointer"
+                className="w-full px-3 py-1.5 text-left text-charcoal hover:bg-cream-fill/55 flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <SettingsIcon className="w-3.5 h-3.5 text-slate" aria-hidden="true" />
                 <span>Archived Goals</span>
@@ -1186,7 +1188,7 @@ function ActiveGoalCard({
                 type="button"
                 role="menuitem"
                 onClick={() => onArchive(card)}
-                className="w-full px-3 py-1.5 text-left text-charcoal hover:bg-[#F5EFE4] flex items-center gap-2.5 transition-colors cursor-pointer"
+                className="w-full px-3 py-1.5 text-left text-charcoal hover:bg-cream-fill/55 flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <Archive className="w-3.5 h-3.5 text-slate" aria-hidden="true" />
                 <span>Archive Goal</span>
@@ -1419,7 +1421,7 @@ function AttentionPaperCard({
               maxHeight: `${menuPosition.maxHeight}px`,
               width: 'min(264px, calc(100vw - 16px))',
             }}
-            className="z-50 overflow-y-auto rounded-xl bg-[#FDFBF7] border border-[#E5DCCD] shadow-[0_14px_32px_rgba(34,26,18,0.16)] py-1.5 text-xs text-[#252C27]"
+            className="z-50 overflow-y-auto rounded-xl bg-card-white border border-card-border shadow-[0_14px_32px_rgba(23,59,53,0.14)] py-1.5 text-xs text-charcoal"
           >
             {/* Option 1: Change color */}
             <div>
@@ -1427,10 +1429,10 @@ function AttentionPaperCard({
                 type="button"
                 role="menuitem"
                 onClick={() => setActiveSubmenu((prev) => (prev === 'color' ? null : 'color'))}
-                className="w-full px-3 py-2 text-left text-[#252C27] hover:bg-[#F5EFE4] flex items-center justify-between gap-2.5 transition-colors cursor-pointer"
+                className="w-full px-3 py-2 text-left text-charcoal hover:bg-cream-fill/55 flex items-center justify-between gap-2.5 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2.5">
-                  <Palette className="w-3.5 h-3.5 text-[#4F5751]" aria-hidden="true" />
+                  <Palette className="w-3.5 h-3.5 text-slate" aria-hidden="true" />
                   <span>Change color</span>
                 </span>
                 <span
@@ -1441,7 +1443,7 @@ function AttentionPaperCard({
               </button>
 
               {activeSubmenu === 'color' && (
-                <div className="px-2.5 pb-2.5 pt-1 border-b border-charcoal/6">
+                <div className="px-2.5 pb-2.5 pt-1 border-b border-card-border/70">
                   <CardColorPalettePicker
                     currentTone={tone}
                     onSelect={(paletteId) => {
@@ -1459,21 +1461,21 @@ function AttentionPaperCard({
                 type="button"
                 role="menuitem"
                 onClick={() => setActiveSubmenu((prev) => (prev === 'schedule' ? null : 'schedule'))}
-                className="w-full px-3 py-2 text-left text-charcoal hover:bg-[#F5EFE4] flex items-center justify-between gap-2.5 transition-colors cursor-pointer"
+                className="w-full px-3 py-2 text-left text-charcoal hover:bg-cream-fill/55 flex items-center justify-between gap-2.5 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2.5">
                   <Clock className="w-3.5 h-3.5 text-slate" aria-hidden="true" />
                   <span>Schedule</span>
                 </span>
                 {scheduledLabel && (
-                  <span className="text-[11px] text-burnt-orange font-medium truncate max-w-[96px]">
+                  <span className="text-[11px] text-primary font-semibold truncate max-w-[96px]">
                     {scheduledLabel}
                   </span>
                 )}
               </button>
 
               {activeSubmenu === 'schedule' && (
-                <div className="px-3 pb-2.5 pt-1.5 space-y-2 border-y border-charcoal/6 bg-[#FAF6EE]">
+                <div className="px-3 pb-2.5 pt-1.5 space-y-2 border-y border-card-border/70 bg-cream">
                   <div className="grid grid-cols-2 gap-1.5">
                     {[
                       { hours: 6, label: 'In 6 hours' },
@@ -1485,7 +1487,7 @@ function AttentionPaperCard({
                         key={preset.hours}
                         type="button"
                         onClick={() => handleQuickHoursSchedule(preset.hours, preset.label)}
-                        className="px-2 py-1.5 rounded-lg bg-white border border-[#E6DDD0] hover:bg-[#F3ECE0] text-charcoal font-medium text-[11px] text-left transition-colors cursor-pointer"
+                        className="px-2 py-1.5 rounded-lg bg-card-white border border-card-border hover:bg-cream-fill/60 text-charcoal font-medium text-[11px] text-left transition-colors cursor-pointer"
                       >
                         {preset.label}
                       </button>
@@ -1501,18 +1503,18 @@ function AttentionPaperCard({
                       value={customHours}
                       onChange={(e) => setCustomHours(e.target.value)}
                       aria-label="Hours from now"
-                      className="w-14 rounded-md bg-white border border-[#E2D9C9] px-2 py-1 text-xs text-charcoal focus:outline-none focus:border-burnt-orange/60"
+                      className="w-14 rounded-md bg-card-white border border-card-border px-2 py-1 text-xs text-charcoal focus:outline-none focus:border-primary"
                     />
                     <span className="text-[11px] text-slate">hours</span>
                     <button
                       type="submit"
-                      className="ml-auto px-2.5 py-1 rounded-md bg-burnt-orange text-white text-[11px] font-medium hover:brightness-95 transition-all cursor-pointer"
+                      className="ml-auto px-2.5 py-1 rounded-md bg-primary hover:bg-primary-hover text-white text-[11px] font-medium transition-colors cursor-pointer"
                     >
                       Set
                     </button>
                   </form>
 
-                  <form onSubmit={handleCustomDateTimeSubmit} className="space-y-1.5 pt-1 border-t border-charcoal/6">
+                  <form onSubmit={handleCustomDateTimeSubmit} className="space-y-1.5 pt-1 border-t border-card-border/70">
                     <p className="text-[11px] text-slate">Any other date &amp; time</p>
                     <div className="grid grid-cols-2 gap-1.5">
                       <input
@@ -1520,19 +1522,19 @@ function AttentionPaperCard({
                         value={customDate}
                         onChange={(e) => setCustomDate(e.target.value)}
                         aria-label="Reminder date"
-                        className="rounded-md bg-white border border-[#E2D9C9] px-2 py-1 text-[11px] text-charcoal focus:outline-none focus:border-burnt-orange/60"
+                        className="rounded-md bg-card-white border border-card-border px-2 py-1 text-[11px] text-charcoal focus:outline-none focus:border-primary"
                       />
                       <input
                         type="time"
                         value={customTime}
                         onChange={(e) => setCustomTime(e.target.value)}
                         aria-label="Reminder time"
-                        className="rounded-md bg-white border border-[#E2D9C9] px-2 py-1 text-[11px] text-charcoal focus:outline-none focus:border-burnt-orange/60"
+                        className="rounded-md bg-card-white border border-card-border px-2 py-1 text-[11px] text-charcoal focus:outline-none focus:border-primary"
                       />
                     </div>
                     <button
                       type="submit"
-                      className="w-full py-1.5 rounded-lg bg-[#EAE1D2] hover:bg-[#E1D5C2] text-charcoal text-[11px] font-semibold transition-colors cursor-pointer"
+                      className="w-full py-1.5 rounded-lg bg-cream-fill hover:bg-soft-green text-charcoal text-[11px] font-semibold transition-colors cursor-pointer"
                     >
                       Schedule reminder
                     </button>
@@ -1548,7 +1550,7 @@ function AttentionPaperCard({
               type="button"
               role="menuitem"
               onClick={() => onArchive(item)}
-              className="w-full px-3 py-2 text-left text-charcoal hover:bg-[#F5EFE4] flex items-center gap-2.5 transition-colors cursor-pointer"
+              className="w-full px-3 py-2 text-left text-charcoal hover:bg-cream-fill/55 flex items-center gap-2.5 transition-colors cursor-pointer"
             >
               <Archive className="w-3.5 h-3.5 text-slate" aria-hidden="true" />
               <span>Archive</span>
@@ -1866,7 +1868,7 @@ function AnimatedHandUnderlineHeading({ text }: { text: string }) {
               width: `${w}px`,
               height: '8px',
             }}
-            className="pointer-events-none absolute text-burnt-orange/85 overflow-visible"
+            className="pointer-events-none absolute text-warm-accent/90 overflow-visible"
             fill="none"
           >
             <path
@@ -1892,7 +1894,8 @@ export default function AMAPage() {
   const { user } = useAuth();
   const { profile, loading: onboardingLoading, saveProfile } = useOnboarding();
   const { opportunities } = useOpportunities();
-  const { addReminder, reminders } = useMemory();
+  const { addReminder, reminders, toggleReminderStatus, workflows } = useMemory();
+  const { monitors } = useMonitoring();
 
   const [query, setQuery] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1918,6 +1921,15 @@ export default function AMAPage() {
   const [openMenuCardId, setOpenMenuCardId] = useState<string | null>(null);
   const [liftedAttentionId, setLiftedAttentionId] = useState<string | null>(null);
   const [openAttentionMenuId, setOpenAttentionMenuId] = useState<string | null>(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`clnch_read_notifications_${user?.id || 'anon'}`);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [isAddingGoal, setIsAddingGoal] = useState(false);
   const [newGoalTitle, setNewGoalTitle] = useState('');
   const [newGoalSubtitle, setNewGoalSubtitle] = useState('');
@@ -1930,6 +1942,39 @@ export default function AMAPage() {
     getTrackedMap(user?.id)
   );
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const notificationsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`clnch_read_notifications_${user?.id || 'anon'}`);
+      setReadNotificationIds(raw ? JSON.parse(raw) : []);
+    } catch {
+      setReadNotificationIds([]);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (notificationsRef.current && target && !notificationsRef.current.contains(target)) {
+        setNotificationsOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotificationsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [notificationsOpen]);
 
   useEffect(() => {
     setArchivedGoals(getArchivedGoals(user?.id));
@@ -2724,14 +2769,107 @@ export default function AMAPage() {
     }
   };
 
-  const hasPendingReminders = reminders.some((r) => r.status === 'pending');
+  const persistReadNotifications = (nextIds: string[]) => {
+    setReadNotificationIds(nextIds);
+    try {
+      localStorage.setItem(
+        `clnch_read_notifications_${user?.id || 'anon'}`,
+        JSON.stringify(nextIds)
+      );
+    } catch {
+      /* ignore storage quota issues */
+    }
+  };
+
+  const notificationItems = useMemo<NotificationEntry[]>(() => {
+    const list: NotificationEntry[] = [];
+
+    for (const rem of reminders) {
+      if (rem.status !== 'pending') continue;
+      const duePart = rem.dueDate ? formatSourceDateTime(rem.dueDate, rem.dueTime) : 'Scheduled';
+      list.push({
+        id: `notif-rem-${rem.id}`,
+        title: rem.title,
+        meta: rem.linkedTitle ? `${rem.linkedTitle} · ${duePart}` : `Reminder · ${duePart}`,
+        kind: 'reminder',
+        urgent: rem.priority === 'high',
+        to: '/settings?tab=reminders',
+        reminderId: rem.id,
+      });
+    }
+
+    for (const item of rawAttentionItems) {
+      if (!item.id.startsWith('att-opp-') && !item.id.startsWith('att-chg-')) continue;
+      list.push({
+        id: `notif-${item.id}`,
+        title: item.nextAction ? `${item.title} — ${item.nextAction}` : item.title,
+        meta: [item.reasonLabel, item.dateMetaLines[0]?.text].filter(Boolean).join(' · '),
+        kind: item.id.startsWith('att-chg-') ? 'update' : 'deadline',
+        urgent: item.id.startsWith('att-opp-'),
+        to: item.to,
+      });
+    }
+
+    for (const mon of monitors) {
+      if (mon.status !== 'changed') continue;
+      const alreadyListed = list.some(
+        (n) => n.kind === 'update' && n.title.toLowerCase().includes(mon.name.toLowerCase())
+      );
+      if (alreadyListed) continue;
+      list.push({
+        id: `notif-mon-${mon.id}`,
+        title: mon.changeSummary ? `${mon.name} — ${mon.changeSummary}` : `${mon.name} updated`,
+        meta: `Web monitor · ${mon.lastCheckedAt}`,
+        kind: 'update',
+        urgent: true,
+        to: '/settings?tab=monitoring',
+      });
+    }
+
+    for (const wf of workflows) {
+      if (wf.status !== 'active' || !wf.logs?.length) continue;
+      const alertLog = wf.logs.find((l) => l.type === 'alert' || l.type === 'match');
+      if (!alertLog) continue;
+      list.push({
+        id: `notif-wf-${wf.id}-${alertLog.id}`,
+        title: `${wf.title}: ${alertLog.message}`,
+        meta: `Workflow ${alertLog.type} · ${alertLog.date}`,
+        kind: 'workflow',
+        urgent: alertLog.type === 'alert',
+        to: '/workflows',
+      });
+    }
+
+    return list;
+  }, [reminders, rawAttentionItems, monitors, workflows]);
+
+  const unreadNotificationsCount = useMemo(
+    () => notificationItems.filter((item) => !readNotificationIds.includes(item.id)).length,
+    [notificationItems, readNotificationIds]
+  );
+
+  const handleSelectNotification = (item: NotificationEntry) => {
+    if (!readNotificationIds.includes(item.id)) {
+      persistReadNotifications([...readNotificationIds, item.id]);
+    }
+    setNotificationsOpen(false);
+    navigate(item.to);
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    const allIds = Array.from(
+      new Set([...readNotificationIds, ...notificationItems.map((item) => item.id)])
+    );
+    persistReadNotifications(allIds);
+  };
+
   const canAddGoal = parseGoalLines(profile.goals || '').length < 8;
 
   const renderAttentionSection = () => {
     return (
       <section
         aria-labelledby="attention-heading"
-        className="relative overflow-hidden rounded-2xl bg-[#FCF8F0] border border-[#E5DDD0] p-4 sm:p-5 shadow-[0_2px_10px_rgba(34,26,18,0.04)] mb-6"
+        className="relative overflow-hidden rounded-2xl bg-card-white border border-card-border p-4 sm:p-5 shadow-[0_2px_10px_rgba(23,59,53,0.04)] mb-6"
       >
         {/* Small right-side decorative illustration when room */}
         <div
@@ -2744,7 +2882,7 @@ export default function AMAPage() {
         <div className="relative z-10">
           <div className="flex items-center justify-between gap-3 sm:pr-28 md:pr-32 lg:pr-36">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="w-7 h-7 rounded-lg bg-[#F6E1CA] text-[#B85712] flex items-center justify-center flex-shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-warm-accent/14 text-warm-accent flex items-center justify-center flex-shrink-0">
                 <Bell className="w-3.5 h-3.5" aria-hidden="true" />
               </span>
               <h2
@@ -2754,7 +2892,7 @@ export default function AMAPage() {
                 What needs your attention
               </h2>
               {attentionItems.length > 0 && (
-                <span className="inline-flex items-center justify-center rounded-md bg-[#DCE4CC] text-[#45562E] text-xs font-semibold px-2 py-0.5 tabular-nums">
+                <span className="inline-flex items-center justify-center rounded-md bg-cream-fill text-charcoal text-xs font-semibold px-2 py-0.5 tabular-nums">
                   {attentionItems.length}
                 </span>
               )}
@@ -2796,10 +2934,10 @@ export default function AMAPage() {
               <button
                 type="button"
                 onClick={() => navigate('/settings?tab=goals')}
-                className="group text-left bg-[#FAF0E4] hover:bg-[#F5E7D6] border border-[#EFE0CE] rounded-xl px-3.5 py-3 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                className="group text-left bg-cream-fill/55 hover:bg-cream-fill border border-card-border rounded-xl px-3.5 py-3 transition-colors flex items-center justify-between gap-3 cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-9 h-9 rounded-lg bg-[#EFE2D0] text-charcoal/80 flex items-center justify-center flex-shrink-0">
+                  <span className="w-9 h-9 rounded-lg bg-card-white border border-card-border text-charcoal flex items-center justify-center flex-shrink-0">
                     <Archive className="w-4 h-4" aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
@@ -2811,18 +2949,18 @@ export default function AMAPage() {
                     </p>
                   </div>
                 </div>
-                <ArrowRight className="w-4 h-4 text-[#B85712] flex-shrink-0" aria-hidden="true" />
+                <ArrowRight className="w-4 h-4 text-primary flex-shrink-0" aria-hidden="true" />
               </button>
             </div>
           ) : (
-            <div className="mt-3.5 rounded-xl border border-[#EAE1D2] bg-[#FAF6ED]/80 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <p className="text-xs sm:text-[13px] text-slate leading-relaxed">
+            <div className="mt-3.5 rounded-xl border border-card-border bg-cream/75 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <p className="text-xs sm:text-[13px] text-body leading-relaxed">
                 Nothing urgent right now. Approaching deadlines, blocked steps, and tracked priorities will appear here.
               </p>
               <button
                 type="button"
                 onClick={() => navigate('/discover')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#45562E] hover:underline whitespace-nowrap flex-shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline whitespace-nowrap flex-shrink-0 cursor-pointer"
               >
                 <span>Explore Discover</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2840,7 +2978,7 @@ export default function AMAPage() {
     return (
       <section
         aria-labelledby="found-for-you-heading"
-        className="relative overflow-hidden rounded-2xl bg-[#FCF8F0] border border-[#E5DDD0] p-4 sm:p-5 shadow-[0_2px_10px_rgba(34,26,18,0.04)] mb-6"
+        className="relative overflow-hidden rounded-2xl bg-card-white border border-card-border p-4 sm:p-5 shadow-[0_2px_10px_rgba(23,59,53,0.04)] mb-6"
       >
         {/* Small right-side decorative illustration at top-right corner of the card */}
         <div
@@ -2855,11 +2993,11 @@ export default function AMAPage() {
             <div className="min-w-0">
               <h2
                 id="found-for-you-heading"
-                className="font-editorial font-semibold text-lg sm:text-[20px] text-[#252C27] leading-tight"
+                className="font-editorial font-semibold text-lg sm:text-[20px] text-charcoal leading-tight"
               >
                 Found for you
               </h2>
-              <p className="text-[12px] text-[#4F5751] leading-snug mt-0.5">
+              <p className="text-[12px] text-body leading-snug mt-0.5">
                 Matches CLNCH found based on your goals and profile.
               </p>
             </div>
@@ -2867,7 +3005,7 @@ export default function AMAPage() {
               <button
                 type="button"
                 onClick={() => navigate('/discover')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#43532B] hover:underline whitespace-nowrap flex-shrink-0 cursor-pointer pt-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#43532B] rounded"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline whitespace-nowrap flex-shrink-0 cursor-pointer pt-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
               >
                 <span>Open Discover</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2876,14 +3014,14 @@ export default function AMAPage() {
           </div>
 
         {!discoverSourceAvailable ? (
-          <div className="rounded-2xl border border-[#C8D2B0] bg-[#F0F3E5] px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <p className="text-xs sm:text-[13px] text-[#4F5751]">
+          <div className="rounded-2xl border border-card-border bg-cream-fill/55 px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <p className="text-xs sm:text-[13px] text-body">
               Discover matches are currently unavailable.
             </p>
             <button
               type="button"
               onClick={() => navigate('/discover')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#43532B] hover:underline whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#43532B] rounded"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
             >
               <span>Open Discover</span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2904,7 +3042,7 @@ export default function AMAPage() {
                     '--card-accent': palette.accent,
                   } as CSSProperties
                 }
-                className="group text-left rounded-2xl border border-[color:var(--card-border)] bg-[color:var(--card-surface)] hover:bg-[color:var(--card-hover)] p-4 shadow-[0_2px_10px_rgba(34,26,18,0.04)] hover:shadow-[0_6px_18px_rgba(34,26,18,0.07)] flex flex-col justify-between gap-3 transition-[transform,background-color,box-shadow] duration-[160ms] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:[outline-color:var(--card-accent)] cursor-pointer"
+                className="group text-left rounded-2xl border border-[color:var(--card-border)] bg-[color:var(--card-surface)] hover:bg-[color:var(--card-hover)] p-4 shadow-[0_2px_10px_rgba(23,59,53,0.04)] hover:shadow-[0_6px_18px_rgba(23,59,53,0.07)] flex flex-col justify-between gap-3 transition-[transform,background-color,box-shadow] duration-[160ms] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:[outline-color:var(--card-accent)] cursor-pointer"
               >
                 <div className="space-y-1.5 min-w-0">
                   <p
@@ -2927,7 +3065,7 @@ export default function AMAPage() {
                   </p>
                 </div>
 
-                <div className="pt-2 border-t border-[#252C27]/10 flex items-center justify-between gap-2 text-xs">
+                <div className="pt-2 border-t border-charcoal/10 flex items-center justify-between gap-2 text-xs">
                   <span
                     style={{ color: CARD_TEXT_TOKENS.secondary }}
                     className="text-[11px] truncate tabular-nums"
@@ -2949,14 +3087,14 @@ export default function AMAPage() {
             ))}
           </div>
         ) : (
-          <div className="rounded-2xl border border-[#C8D2B0] bg-[#F0F3E5] px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <p className="text-xs sm:text-[13px] text-[#4F5751]">
+          <div className="rounded-2xl border border-card-border bg-cream-fill/55 px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <p className="text-xs sm:text-[13px] text-body">
               No matches yet.
             </p>
             <button
               type="button"
               onClick={() => navigate('/discover')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#43532B] hover:underline whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#43532B] rounded"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded"
             >
               <span>Open Discover</span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2975,13 +3113,16 @@ export default function AMAPage() {
           <div className="min-h-full flex flex-col justify-between">
             <div className="w-full max-w-[1440px] px-3.5 sm:px-6 lg:px-7 pt-3 sm:pt-3.5">
               {/* Top Hero: Search + Heading on Left, Books Illustration + Bell on Top-Right */}
-              <header className="relative grid grid-cols-[minmax(0,1fr)_auto] sm:grid-rows-[auto_1fr] gap-x-3 sm:gap-x-6 gap-y-2.5 sm:gap-y-3 items-start mb-1.5 sm:mb-1">
+              <header
+                data-tour="workspace"
+                className="relative grid grid-cols-[minmax(0,1fr)_auto] sm:grid-rows-[auto_1fr] gap-x-3 sm:gap-x-6 gap-y-2.5 sm:gap-y-3 items-start mb-1.5 sm:mb-1"
+              >
                 {/* Search / Ask Input positioned top-left */}
                 <form
                   onSubmit={handleSearchSubmit}
                   className="col-start-1 row-start-1 w-full max-w-[440px] min-w-0"
                 >
-                  <div className="flex items-center gap-2 sm:gap-2.5 bg-[#FCF9F4] border border-[#E5DDD0] rounded-xl px-3 sm:px-3.5 py-2 shadow-2xs focus-within:border-burnt-orange/50 focus-within:ring-2 focus-within:ring-burnt-orange/15 transition-all">
+                  <div className="flex items-center gap-2 sm:gap-2.5 bg-card-white border border-card-border rounded-xl px-3 sm:px-3.5 py-2 shadow-2xs focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15 transition-all">
                     <Search className="w-4 h-4 text-slate flex-shrink-0" aria-hidden="true" />
                     <input
                       ref={searchInputRef}
@@ -2990,13 +3131,13 @@ export default function AMAPage() {
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder="Find something, or ask from memory..."
                       aria-label="Find something, or ask from memory"
-                      className="w-full bg-transparent text-sm text-charcoal placeholder:text-slate/65 focus:outline-none min-w-0"
+                      className="w-full bg-transparent text-sm text-charcoal placeholder:text-slate focus:outline-none min-w-0"
                     />
                     {query.trim().length > 0 ? (
                       <button
                         type="submit"
                         disabled={isSubmitting}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-burnt-orange text-white text-xs font-semibold hover:brightness-95 transition-all flex-shrink-0 cursor-pointer disabled:opacity-60"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors flex-shrink-0 cursor-pointer disabled:opacity-60"
                       >
                         {isSubmitting ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -3008,7 +3149,7 @@ export default function AMAPage() {
                         )}
                       </button>
                     ) : (
-                      <kbd className="hidden md:inline-flex items-center rounded-md border border-[#E2D9C9] bg-[#F4EEE2] px-1.5 py-0.5 text-[10px] font-medium text-slate flex-shrink-0 whitespace-nowrap">
+                      <kbd className="hidden md:inline-flex items-center rounded-md border border-card-border bg-cream-fill/60 px-1.5 py-0.5 text-[10px] font-medium text-body flex-shrink-0 whitespace-nowrap">
                         Ctrl K
                       </kbd>
                     )}
@@ -3018,7 +3159,7 @@ export default function AMAPage() {
                 {/* Heading + Subheading pulled cleanly beneath Search */}
                 <div className="col-span-2 sm:col-span-1 sm:col-start-1 row-start-2 min-w-0">
                   <AnimatedHandUnderlineHeading text={headerPhrase.heading} />
-                  <p className="text-sm text-slate mt-0.5">
+                  <p className="text-sm text-body mt-0.5">
                     {headerPhrase.subheading}
                   </p>
                 </div>
@@ -3035,22 +3176,51 @@ export default function AMAPage() {
                   />
                 </div>
 
-                {/* Reminders Bell Icon pinned to the top-right corner of the hero */}
-                <button
-                  type="button"
-                  onClick={() => navigate('/settings?tab=reminders')}
-                  aria-label="Reminders"
-                  title="Reminders"
-                  className="col-start-2 row-start-1 justify-self-end relative z-10 w-10 h-10 rounded-full bg-[#FCF8F0]/90 border border-[#E5DDD0] flex items-center justify-center text-charcoal hover:border-burnt-orange/45 hover:bg-[#F5EFE2] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange/60 flex-shrink-0 cursor-pointer"
+                {/* Notifications Bell + Dropdown Menu pinned to the top-right corner of the hero */}
+                <div
+                  ref={notificationsRef}
+                  className="col-start-2 row-start-1 justify-self-end relative z-30 flex-shrink-0"
                 >
-                  <Bell className="w-4 h-4" aria-hidden="true" />
-                  {hasPendingReminders && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-2 right-2.5 w-2 h-2 rounded-full bg-burnt-orange ring-2 ring-[#FCF8F0]"
+                  <button
+                    type="button"
+                    onClick={() => setNotificationsOpen((prev) => !prev)}
+                    aria-label={
+                      unreadNotificationsCount > 0
+                        ? `Notifications (${unreadNotificationsCount} unread)`
+                        : 'Notifications'
+                    }
+                    title="Notifications"
+                    aria-expanded={notificationsOpen}
+                    aria-haspopup="menu"
+                    className={`relative w-10 h-10 rounded-full border flex items-center justify-center text-charcoal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 cursor-pointer ${
+                      notificationsOpen
+                        ? 'bg-cream-fill border-sage-accent'
+                        : 'bg-card-white border-card-border hover:border-sage-accent hover:bg-cream-fill/60'
+                    }`}
+                  >
+                    <Bell className="w-4 h-4" aria-hidden="true" />
+                    {unreadNotificationsCount > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-2 right-2.5 w-2 h-2 rounded-full bg-warm-accent ring-2 ring-card-white"
+                      />
+                    )}
+                  </button>
+
+                  {notificationsOpen && (
+                    <NotificationsMenu
+                      items={notificationItems}
+                      readIds={readNotificationIds}
+                      onSelectNotification={handleSelectNotification}
+                      onMarkAllRead={handleMarkAllNotificationsRead}
+                      onCompleteReminder={(reminderId) => toggleReminderStatus(reminderId)}
+                      onManageAll={() => {
+                        setNotificationsOpen(false);
+                        navigate('/settings?tab=reminders');
+                      }}
                     />
                   )}
-                </button>
+                </div>
               </header>
 
               {/* Compact Home section filter row at bottom of welcome area, flush above horizontal divider */}
@@ -3091,10 +3261,10 @@ export default function AMAPage() {
                       role="tab"
                       aria-selected={selected}
                       onClick={() => setHomeSectionFilter(tab.id)}
-                      className={`relative pb-2 text-xs sm:text-[13px] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange/60 rounded-t cursor-pointer ${
+                      className={`relative pb-2 text-xs sm:text-[13px] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 rounded-t cursor-pointer ${
                         selected
                           ? 'font-semibold text-charcoal'
-                          : 'font-medium text-charcoal/65 hover:text-charcoal'
+                          : 'font-medium text-body/75 hover:text-charcoal'
                       }`}
                     >
                       <span className="sm:hidden">{tab.shortLabel}</span>
@@ -3102,7 +3272,7 @@ export default function AMAPage() {
                       {selected && (
                         <span
                           aria-hidden="true"
-                          className="absolute left-0 right-0 bottom-0 h-[2px] bg-burnt-orange rounded-full"
+                          className="absolute left-0 right-0 bottom-0 h-[2px] bg-warm-accent rounded-full"
                         />
                       )}
                     </button>
@@ -3114,7 +3284,11 @@ export default function AMAPage() {
 
               {/* Active Goals */}
               {(homeSectionFilter === 'all' || homeSectionFilter === 'goals') && (
-              <section aria-labelledby="active-goals-heading" className="mb-5 sm:mb-6">
+              <section
+                data-tour="goals"
+                aria-labelledby="active-goals-heading"
+                className="mb-5 sm:mb-6"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3">
                   <h2
                     id="active-goals-heading"
@@ -3127,7 +3301,7 @@ export default function AMAPage() {
                     <div
                       role="group"
                       aria-label="Goal layout view"
-                      className="inline-flex items-center rounded-xl bg-[#F2ECE0] border border-[#E4DBCC] p-0.5"
+                      className="inline-flex items-center rounded-xl bg-[#E9EEE8] border border-card-border p-0.5"
                     >
                       <button
                         type="button"
@@ -3136,7 +3310,7 @@ export default function AMAPage() {
                         aria-pressed={goalViewMode === 'grid'}
                         className={`w-8 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                           goalViewMode === 'grid'
-                            ? 'bg-[#FCF8F0] text-charcoal shadow-2xs'
+                            ? 'bg-card-white text-charcoal shadow-2xs'
                             : 'text-slate hover:text-charcoal'
                         }`}
                       >
@@ -3149,7 +3323,7 @@ export default function AMAPage() {
                         aria-pressed={goalViewMode === 'list'}
                         className={`w-8 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                           goalViewMode === 'list'
-                            ? 'bg-[#FCF8F0] text-charcoal shadow-2xs'
+                            ? 'bg-card-white text-charcoal shadow-2xs'
                             : 'text-slate hover:text-charcoal'
                         }`}
                       >
@@ -3161,7 +3335,7 @@ export default function AMAPage() {
                       <button
                         type="button"
                         onClick={() => setIsAddingGoal((prev) => !prev)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-burnt-orange hover:brightness-95 text-white text-xs font-semibold px-3 sm:px-3.5 py-2 shadow-2xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange/60 cursor-pointer whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-primary hover:bg-primary-hover text-white text-xs font-semibold px-3 sm:px-3.5 py-2 shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 cursor-pointer whitespace-nowrap shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>New goal</span>
@@ -3173,7 +3347,7 @@ export default function AMAPage() {
                 {isAddingGoal && (
                   <form
                     onSubmit={handleAddGoalSubmit}
-                    className="mb-4 rounded-2xl bg-[#FCF8F0] border border-[#E5DDD0] p-4 sm:p-5 shadow-[0_3px_12px_rgba(34,26,18,0.05)] space-y-3.5"
+                    className="mb-4 rounded-2xl bg-card-white border border-card-border p-4 sm:p-5 shadow-[0_3px_12px_rgba(23,59,53,0.05)] space-y-3.5"
                   >
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                       {/* Goal Title + Starter Options */}
@@ -3211,7 +3385,7 @@ export default function AMAPage() {
                           onChange={(e) => handleGoalTitleInput(e.target.value)}
                           placeholder="Type any goal, or pick a starting point..."
                           autoFocus
-                          className="w-full rounded-lg bg-white border border-[#E2D9C9] px-3 py-2 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:border-burnt-orange/60"
+                          className="w-full rounded-lg bg-card-white border border-card-border px-3 py-2 text-xs text-charcoal placeholder:text-slate focus:outline-none focus:border-primary"
                         />
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
                           {GOAL_PRESETS.map((preset) => {
@@ -3224,8 +3398,8 @@ export default function AMAPage() {
                                 onClick={() => handleSelectGoalPreset(preset)}
                                 className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                                   selected
-                                    ? 'bg-charcoal text-cream border-charcoal'
-                                    : 'bg-[#FDFBF7] text-charcoal/80 border-[#E3D9C8] hover:bg-[#F3ECE0] hover:text-charcoal'
+                                    ? 'bg-primary text-white border-primary'
+                                    : 'bg-cream text-body border-card-border hover:bg-cream-fill/60 hover:text-charcoal'
                                 }`}
                               >
                                 {preset.title}
@@ -3253,7 +3427,7 @@ export default function AMAPage() {
                               ? `What is the focus for ${newGoalTitle.trim()}?`
                               : 'Type your focus (e.g. Apply to 5 jobs)...'
                           }
-                          className="w-full rounded-lg bg-white border border-[#E2D9C9] px-3 py-2 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:border-burnt-orange/60"
+                          className="w-full rounded-lg bg-card-white border border-card-border px-3 py-2 text-xs text-charcoal placeholder:text-slate focus:outline-none focus:border-primary"
                         />
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
                           {suggestedFocusOptions.map((option) => {
@@ -3266,8 +3440,8 @@ export default function AMAPage() {
                                 onClick={() => setNewGoalSubtitle(option)}
                                 className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                                   selected
-                                    ? 'bg-burnt-orange/14 text-burnt-orange border-burnt-orange/40'
-                                    : 'bg-[#FDFBF7] text-slate border-[#E3D9C8] hover:bg-[#F3ECE0] hover:text-charcoal'
+                                    ? 'bg-cream-fill text-charcoal border-sage-accent'
+                                    : 'bg-cream text-body border-card-border hover:bg-cream-fill/60 hover:text-charcoal'
                                 }`}
                               >
                                 {option}
@@ -3279,7 +3453,7 @@ export default function AMAPage() {
                     </div>
 
                     {/* Optional Timeframe + Save Controls */}
-                    <div className="pt-2.5 border-t border-charcoal/8 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="pt-2.5 border-t border-card-border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="flex items-center flex-wrap gap-1.5">
                         <span className="text-[11px] font-medium text-slate mr-1">Timeframe:</span>
                         {(['', 'This week', 'This month'] as const).map((pace) => {
@@ -3292,8 +3466,8 @@ export default function AMAPage() {
                               onClick={() => setNewGoalPace(pace)}
                               className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                                 selected
-                                  ? 'bg-[#EAE1D2] text-charcoal'
-                                  : 'text-slate hover:text-charcoal hover:bg-[#F2EAE0]'
+                                  ? 'bg-cream-fill text-charcoal'
+                                  : 'text-slate hover:text-charcoal hover:bg-cream-fill/45'
                               }`}
                             >
                               {label}
@@ -3306,14 +3480,14 @@ export default function AMAPage() {
                         <button
                           type="button"
                           onClick={() => setIsAddingGoal(false)}
-                          className="px-3 py-1.5 rounded-lg text-xs text-slate hover:text-charcoal hover:bg-[#EFE7DA] transition-colors cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg text-xs text-slate hover:text-charcoal hover:bg-cream-fill/55 transition-colors cursor-pointer"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
                           disabled={!newGoalTitle.trim()}
-                          className="px-3.5 py-1.5 rounded-lg bg-burnt-orange text-white text-xs font-semibold hover:brightness-95 transition-all disabled:opacity-50 cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                         >
                           Save goal
                         </button>
@@ -3327,7 +3501,7 @@ export default function AMAPage() {
                     {[0, 1].map((idx) => (
                       <div
                         key={idx}
-                        className="w-full h-[210px] rounded-2xl bg-[#FCF8F0] border border-[#E5DDD0] animate-pulse motion-reduce:animate-none"
+                        className="w-full h-[210px] rounded-2xl bg-card-white border border-card-border animate-pulse motion-reduce:animate-none"
                       />
                     ))}
                   </div>
@@ -3365,9 +3539,9 @@ export default function AMAPage() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-4 items-stretch">
-                    <div className="relative rounded-2xl border-[1.5px] border-dashed border-[#D6CEC0] bg-[#FAF6ED]/80 p-5 sm:p-6 overflow-hidden flex flex-col justify-between gap-4 min-h-[176px]">
+                    <div className="relative rounded-2xl border-[1.5px] border-dashed border-card-border bg-card-white/90 p-5 sm:p-6 overflow-hidden flex flex-col justify-between gap-4 min-h-[176px]">
                       <div className="flex items-start gap-3.5 relative z-10 pr-8 sm:pr-24">
-                        <div className="w-11 h-11 rounded-xl bg-burnt-orange/12 text-burnt-orange flex items-center justify-center flex-shrink-0">
+                        <div className="w-11 h-11 rounded-xl bg-cream-fill text-primary flex items-center justify-center flex-shrink-0">
                           {archivedGoals.length > 0 ? (
                             <Archive className="w-5 h-5" aria-hidden="true" />
                           ) : (
@@ -3378,7 +3552,7 @@ export default function AMAPage() {
                           <h3 className="font-editorial font-semibold text-lg sm:text-[20px] text-charcoal leading-tight">
                             {archivedGoals.length > 0 ? 'No active goals right now' : 'No active goals yet'}
                           </h3>
-                          <p className="text-[13px] text-slate leading-relaxed mt-1 max-w-[340px]">
+                          <p className="text-[13px] text-body leading-relaxed mt-1 max-w-[340px]">
                             {archivedGoals.length > 0
                               ? 'Your current goals are archived. Start a new focus or restore one from Settings.'
                               : 'Set a focus, project, or outcome you want to keep in view.'}
@@ -3391,7 +3565,7 @@ export default function AMAPage() {
                           <button
                             type="button"
                             onClick={() => setIsAddingGoal((prev) => !prev)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-burnt-orange hover:brightness-95 text-white text-xs font-semibold px-3.5 py-2 shadow-2xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange/60 cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-primary hover:bg-primary-hover text-white text-xs font-semibold px-3.5 py-2 shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 cursor-pointer whitespace-nowrap"
                           >
                             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>New goal</span>
@@ -3401,7 +3575,7 @@ export default function AMAPage() {
                           <button
                             type="button"
                             onClick={() => navigate('/settings?tab=goals')}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#B85712] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange/60 rounded cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 rounded cursor-pointer whitespace-nowrap"
                           >
                             <span>View archived goals</span>
                             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -3449,7 +3623,7 @@ export default function AMAPage() {
 
                 <div
                   aria-hidden="true"
-                  className="flex items-center flex-1 min-w-[36px] pointer-events-none select-none text-burnt-orange"
+                  className="flex items-center flex-1 min-w-[36px] pointer-events-none select-none text-warm-accent"
                 >
                   <svg
                     viewBox="0 0 360 40"

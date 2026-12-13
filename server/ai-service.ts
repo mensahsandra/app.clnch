@@ -766,3 +766,216 @@ export async function prepareActionFromIntent(
     };
   }
 }
+
+export interface ParsedCvExperience {
+  id: string;
+  title: string;
+  organization: string;
+  startDate: string;
+  endDate: string;
+  description: string;
+}
+
+export interface ParsedCvEducation {
+  id: string;
+  degree: string;
+  institution: string;
+  startDate: string;
+  endDate: string;
+  description: string;
+}
+
+export interface ParsedCvData {
+  firstName: string;
+  lastName: string;
+  phoneCountryCode?: string;
+  phoneNumber?: string;
+  linkedinUrl?: string;
+  socialProfiles?: {
+    x?: string;
+    instagram?: string;
+    youtube?: string;
+    tiktok?: string;
+    github?: string;
+    scholar?: string;
+    website?: string;
+  };
+  country?: string;
+  countryCode?: string;
+  city?: string;
+  region?: string;
+  headline?: string;
+  background?: string;
+  experiences: ParsedCvExperience[];
+  educations: ParsedCvEducation[];
+  skills?: string[];
+}
+
+export async function parseResumeCv(
+  params: {
+    fileName: string;
+    mimeType: string;
+    dataBase64?: string;
+    textContent?: string;
+  },
+  tracking?: AiTrackingContext
+): Promise<{ data?: ParsedCvData; source: string; error?: string }> {
+  if (!isGeminiAvailable()) {
+    return {
+      source: 'unavailable',
+      error: 'Gemini API key is not configured on the server. Please continue and enter your details manually.',
+    };
+  }
+
+  const prompt = `You are a high-precision CV / Resume extraction engine for CLNCH.
+Extract the candidate's real information accurately from the attached resume (${params.fileName}).
+Never invent or hallucinate companies, degrees, phone numbers, URLs, or dates that are not present in the resume. Leave unknown fields as empty strings.
+
+Return ONLY valid JSON conforming exactly to this schema:
+{
+  "firstName": "Given / first name",
+  "lastName": "Family / last name",
+  "phoneCountryCode": "Country calling code e.g. +233, +1, +44 if present, else empty string",
+  "phoneNumber": "Phone number without country code e.g. 547303736 if present, else empty string",
+  "linkedinUrl": "Full LinkedIn profile URL if present",
+  "socialProfiles": {
+    "x": "X/Twitter username only (without URL or @) if present",
+    "instagram": "Instagram username only (without URL or @) if present",
+    "youtube": "YouTube handle/channel name only (without URL or @) if present",
+    "tiktok": "TikTok username only (without URL or @) if present",
+    "github": "GitHub username only (without URL or @) if present",
+    "scholar": "Google Scholar user ID or profile slug if present",
+    "website": "Personal portfolio/website domain or URL if present"
+  },
+  "country": "Country name where candidate is based (e.g. Ghana, United Kingdom, United States)",
+  "countryCode": "ISO 3166-1 alpha-2 country code (e.g. GH, GB, US)",
+  "city": "City or town if listed",
+  "region": "State, province, or region if listed",
+  "headline": "Current or most recent job title / role headline",
+  "background": "Concise 2-3 sentence professional background summary grounded strictly in the CV",
+  "experiences": [
+    {
+      "title": "Job title or role",
+      "organization": "Company or organization name",
+      "startDate": "e.g. Oct 2023",
+      "endDate": "e.g. Jan 2025 or Present",
+      "description": "Concise 1-2 sentence summary of responsibilities and achievements"
+    }
+  ],
+  "educations": [
+    {
+      "degree": "Degree, programme, or certification name",
+      "institution": "University, school, or institution name",
+      "startDate": "e.g. Sep 2018",
+      "endDate": "e.g. Jul 2022 or Present",
+      "description": "Relevant honors, thesis, GPA, or focus if present"
+    }
+  ],
+  "skills": ["Up to 12 key skills extracted from the resume"]
+}`;
+
+  let contents: string | any[] = prompt;
+  if (params.textContent?.trim()) {
+    contents = `${prompt}\n\n=== RESUME TEXT ===\n${params.textContent.slice(0, 40000)}`;
+  } else if (params.dataBase64) {
+    contents = [
+      { text: prompt },
+      {
+        inlineData: {
+          mimeType: params.mimeType || 'application/pdf',
+          data: params.dataBase64,
+        },
+      },
+    ];
+  } else {
+    return {
+      source: 'invalid_input',
+      error: 'No readable resume content or file payload was provided.',
+    };
+  }
+
+  const rawJson = await generateWithFallback(contents, true, {
+    operation: 'parse_resume_cv',
+    thinkingLevel: ThinkingLevel.LOW,
+    tracking: {
+      ...tracking,
+      feature: tracking?.feature || 'ai_extraction',
+    },
+  });
+
+  if (!rawJson) {
+    return {
+      source: 'provider_error',
+      error: 'Could not extract resume details automatically right now. You can continue and enter or edit your details manually.',
+    };
+  }
+
+  try {
+    const jsonMatch = rawJson.match(/\{[\s\S]*\}/);
+    const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : JSON.parse(rawJson);
+
+    const normalizeExp = (Array.isArray(parsed.experiences) ? parsed.experiences : []).map(
+      (exp: Record<string, unknown>, idx: number): ParsedCvExperience => ({
+        id: `exp_${Date.now()}_${idx}`,
+        title: typeof exp?.title === 'string' ? exp.title.trim() : '',
+        organization: typeof exp?.organization === 'string' ? exp.organization.trim() : '',
+        startDate: typeof exp?.startDate === 'string' ? exp.startDate.trim() : '',
+        endDate: typeof exp?.endDate === 'string' ? exp.endDate.trim() : '',
+        description: typeof exp?.description === 'string' ? exp.description.trim() : '',
+      })
+    ).filter((e: ParsedCvExperience) => e.title || e.organization);
+
+    const normalizeEdu = (Array.isArray(parsed.educations) ? parsed.educations : []).map(
+      (edu: Record<string, unknown>, idx: number): ParsedCvEducation => ({
+        id: `edu_${Date.now()}_${idx}`,
+        degree: typeof edu?.degree === 'string' ? edu.degree.trim() : '',
+        institution: typeof edu?.institution === 'string' ? edu.institution.trim() : '',
+        startDate: typeof edu?.startDate === 'string' ? edu.startDate.trim() : '',
+        endDate: typeof edu?.endDate === 'string' ? edu.endDate.trim() : '',
+        description: typeof edu?.description === 'string' ? edu.description.trim() : '',
+      })
+    ).filter((e: ParsedCvEducation) => e.degree || e.institution);
+
+    const sp = (parsed.socialProfiles && typeof parsed.socialProfiles === 'object')
+      ? parsed.socialProfiles as Record<string, unknown>
+      : {};
+
+    return {
+      source: 'gemini',
+      data: {
+        firstName: typeof parsed.firstName === 'string' ? parsed.firstName.trim() : '',
+        lastName: typeof parsed.lastName === 'string' ? parsed.lastName.trim() : '',
+        phoneCountryCode: typeof parsed.phoneCountryCode === 'string' ? parsed.phoneCountryCode.trim() : '',
+        phoneNumber: typeof parsed.phoneNumber === 'string' ? parsed.phoneNumber.trim() : '',
+        linkedinUrl: typeof parsed.linkedinUrl === 'string' ? parsed.linkedinUrl.trim() : '',
+        socialProfiles: {
+          x: typeof sp.x === 'string' ? sp.x.trim() : '',
+          instagram: typeof sp.instagram === 'string' ? sp.instagram.trim() : '',
+          youtube: typeof sp.youtube === 'string' ? sp.youtube.trim() : '',
+          tiktok: typeof sp.tiktok === 'string' ? sp.tiktok.trim() : '',
+          github: typeof sp.github === 'string' ? sp.github.trim() : '',
+          scholar: typeof sp.scholar === 'string' ? sp.scholar.trim() : '',
+          website: typeof sp.website === 'string' ? sp.website.trim() : '',
+        },
+        country: typeof parsed.country === 'string' ? parsed.country.trim() : '',
+        countryCode: typeof parsed.countryCode === 'string' ? parsed.countryCode.trim().toUpperCase() : '',
+        city: typeof parsed.city === 'string' ? parsed.city.trim() : '',
+        region: typeof parsed.region === 'string' ? parsed.region.trim() : '',
+        headline: typeof parsed.headline === 'string' ? parsed.headline.trim() : '',
+        background: typeof parsed.background === 'string' ? parsed.background.trim() : '',
+        experiences: normalizeExp,
+        educations: normalizeEdu,
+        skills: Array.isArray(parsed.skills)
+          ? parsed.skills.filter((s: unknown): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 15)
+          : [],
+      },
+    };
+  } catch (err) {
+    console.warn('[CLNCH AI] Failed to parse CV JSON:', redactSecrets(err instanceof Error ? err.message : String(err)));
+    return {
+      source: 'parse_error',
+      error: 'Unable to parse extracted resume fields cleanly. You can enter or edit your details manually.',
+    };
+  }
+}
+

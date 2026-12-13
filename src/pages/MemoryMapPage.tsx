@@ -262,7 +262,11 @@ export default function MemoryMapPage() {
                       y1={source.y}
                       x2={target.x}
                       y2={target.y}
-                      stroke={isConnectedToSelected ? '#F47316' : '#EBE8E2'}
+                      stroke={
+                        isConnectedToSelected
+                          ? 'var(--color-warm-accent, #D18A45)'
+                          : 'var(--color-card-border, #D8DED6)'
+                      }
                       strokeWidth={isConnectedToSelected ? 2.5 : 1.2}
                       strokeDasharray={edge.label.includes('opportunity') ? '3 3' : 'none'}
                       className="transition-all duration-200"
@@ -287,8 +291,18 @@ export default function MemoryMapPage() {
                       cx={node.x}
                       cy={node.y}
                       r={radius}
-                      fill={isCentral ? '#F47316' : isSelected ? '#F47316' : '#FFFFFF'}
-                      stroke={isSelected ? '#222222' : '#EBE8E2'}
+                      fill={
+                        isCentral
+                          ? 'var(--color-primary, #244B3F)'
+                          : isSelected
+                          ? 'var(--color-warm-accent, #D18A45)'
+                          : 'var(--color-card-white, #FFFFFF)'
+                      }
+                      stroke={
+                        isSelected
+                          ? 'var(--color-charcoal, #173B35)'
+                          : 'var(--color-card-border, #D8DED6)'
+                      }
                       strokeWidth={isSelected ? 2 : 1.5}
                       className="transition-all duration-200 hover:scale-110"
                     />

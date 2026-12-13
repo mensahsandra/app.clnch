@@ -3,6 +3,8 @@ import type { InquiryStage, ApplicationSession, ApplicationAnswer } from '../typ
 import type {
   Artifact,
   AssessmentResultData,
+  CaptureChecklistItem,
+  CaptureChecklistStatus,
   ClnchPreparedAction,
   ContentUnderstanding,
   ContextualSuggestedAction,
@@ -16,6 +18,10 @@ export interface LocalSessionMetadata {
   artifacts?: Artifact[];
   contentUnderstanding?: ContentUnderstanding;
   suggestedActions?: ContextualSuggestedAction[];
+  checklistItems?: CaptureChecklistItem[];
+  checklistStatus?: CaptureChecklistStatus;
+  checklistUpdatedAt?: string;
+  recommendedSteps?: string[];
   notes?: string;
   projectId?: string;
   projectTitle?: string;
@@ -37,14 +43,32 @@ export function getSessionMetadata(sessionId: string): LocalSessionMetadata {
   return map[sessionId] || {};
 }
 
+function persistMetadataToSupabase(sessionId: string, merged: LocalSessionMetadata): void {
+  if (!sessionId || sessionId.startsWith('sess_') || sessionId.startsWith('http_')) return;
+  void supabase
+    .from('application_sessions')
+    .update({
+      metadata: merged,
+      last_active_at: new Date().toISOString(),
+    })
+    .eq('id', sessionId)
+    .then(({ error }) => {
+      if (error) {
+        console.debug('[sessionService] Skipping DB metadata sync:', error.message);
+      }
+    });
+}
+
 export function saveSessionMetadata(sessionId: string, patch: Partial<LocalSessionMetadata>): void {
   try {
     const map = getLocalMetadataMap();
-    map[sessionId] = {
+    const merged: LocalSessionMetadata = {
       ...map[sessionId],
       ...patch,
     };
+    map[sessionId] = merged;
     localStorage.setItem(LOCAL_STORAGE_METADATA_KEY, JSON.stringify(map));
+    persistMetadataToSupabase(sessionId, merged);
   } catch (err) {
     console.error('Failed to save session metadata locally:', err);
   }
@@ -157,13 +181,33 @@ export async function getConversationSession(sessionId: string): Promise<Applica
     return null;
   }
 
-  const session = data as ApplicationSession;
-  const meta = getSessionMetadata(sessionId);
-  if (meta.inquiryQuery && !session.inquiry_query) {
-    session.inquiry_query = meta.inquiryQuery;
+  const session = data as ApplicationSession & { metadata?: LocalSessionMetadata };
+  const dbMeta =
+    session.metadata && typeof session.metadata === 'object' ? session.metadata : undefined;
+  const localMeta = getSessionMetadata(sessionId);
+
+  if (dbMeta) {
+    const dbUpdated = dbMeta.checklistUpdatedAt ? Date.parse(dbMeta.checklistUpdatedAt) : 0;
+    const localUpdated = localMeta.checklistUpdatedAt ? Date.parse(localMeta.checklistUpdatedAt) : 0;
+    const merged: LocalSessionMetadata =
+      localUpdated > dbUpdated
+        ? { ...dbMeta, ...localMeta }
+        : { ...localMeta, ...dbMeta };
+    try {
+      const map = getLocalMetadataMap();
+      map[sessionId] = merged;
+      localStorage.setItem(LOCAL_STORAGE_METADATA_KEY, JSON.stringify(map));
+    } catch {
+      /* ignore local quota errors */
+    }
   }
-  if (meta.stage && !session.current_stage) {
-    session.current_stage = meta.stage;
+
+  const effectiveMeta = getSessionMetadata(sessionId);
+  if (effectiveMeta.inquiryQuery && !session.inquiry_query) {
+    session.inquiry_query = effectiveMeta.inquiryQuery;
+  }
+  if (effectiveMeta.stage && !session.current_stage) {
+    session.current_stage = effectiveMeta.stage;
   }
 
   return session;

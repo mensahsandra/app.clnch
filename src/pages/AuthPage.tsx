@@ -269,7 +269,8 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
         } else if (needsConfirmation) {
           setError('Check your email for a confirmation link, then come back to sign in.');
         } else {
-          setShowOnboardingPrompt(true);
+          setSuccess(true);
+          setTimeout(() => navigate('/onboarding'), 400);
         }
       }
     } catch {

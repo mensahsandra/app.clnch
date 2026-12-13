@@ -776,10 +776,10 @@ function DiscoverCard({
             <button
               type="button"
               onClick={onOpenTracking}
-              className="flex items-center gap-1 text-[10px] font-semibold text-[#B85712] bg-[#FAF0E4] px-2 py-0.5 rounded-md border border-[#E7C6A8] cursor-pointer"
+              className="flex items-center gap-1 text-[10px] font-semibold text-primary bg-cream-fill px-2 py-0.5 rounded-md border border-sage-accent/45 cursor-pointer"
               title="Open in Tracking"
             >
-              <Target className="w-3 h-3" />
+              <Target className="w-3 h-3 text-warm-accent" />
               <span>{TRACKING_STAGE_LABELS[pursuitEntry.stage]}</span>
             </button>
           )}
@@ -910,21 +910,21 @@ function DiscoverCard({
           <button
             type="button"
             onClick={onOpenTracking}
-            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#FAF0E4] border border-[#E7C6A8] text-[#B85712] text-xs font-semibold hover:bg-[#F5E3CC] transition-colors cursor-pointer"
+            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-cream-fill border border-sage-accent/50 text-charcoal text-xs font-semibold hover:bg-soft-green/60 transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-1.5">
-              <Target className="w-3.5 h-3.5" />
+              <Target className="w-3.5 h-3.5 text-primary" />
               <span>Tracking · {TRACKING_STAGE_LABELS[pursuitEntry.stage]}</span>
             </span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-3.5 h-3.5 text-primary" />
           </button>
         ) : (
           <button
             type="button"
             onClick={onStartTracking}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F5F1E8] border border-[#E2D9C9] text-charcoal text-xs font-medium hover:bg-[#EAE1D2] transition-colors cursor-pointer"
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-cream border border-card-border text-charcoal text-xs font-medium hover:bg-cream-fill/60 transition-colors cursor-pointer"
           >
-            <Target className="w-3.5 h-3.5 text-[#B85712]" />
+            <Target className="w-3.5 h-3.5 text-warm-accent" />
             <span>Start tracking</span>
           </button>
         )}

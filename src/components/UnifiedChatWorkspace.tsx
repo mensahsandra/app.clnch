@@ -66,6 +66,7 @@ import {
 } from '../services/sessionService';
 import {
   getStoredCaptureMetaMap,
+  saveStoredCaptureMeta,
   getBookmarkedCaptureIds,
   toggleBookmarkedCaptureId,
   type StoredCaptureMeta,
@@ -73,21 +74,30 @@ import {
 import {
   buildUnifiedContextGraph,
   createThreadRecord,
+  getCaptureReasonOverrides,
   linkCaptureToThread,
+  saveCaptureReasonOverride,
   type CanonicalThread,
 } from '../services/unifiedContextService';
-import ChatTopMenus from './ChatTopMenus';
+import ChatTopMenus, { type WorkspaceDrawerTab } from './ChatTopMenus';
 import HumanApprovalModal from './HumanApprovalModal';
 import RichMessageContent from './RichMessageContent';
-import CaptureCard from './CaptureCard';
+import CaptureCard, { type CaptureCardTabId } from './CaptureCard';
 import ContextualActionsBar from './ContextualActionsBar';
 import ArtifactsPanel from './ArtifactsPanel';
 import LiveVoiceVisualizer, { type VoiceState } from './LiveVoiceVisualizer';
 import IllustratedBackground from './IllustratedBackground';
 import WorkingIndicator from './WorkingIndicator';
 import { getContextualActions, type ContextualAction } from '../utils/contextualActions';
+import {
+  computeChecklistSummary,
+  deriveDefaultChecklistItems,
+  deriveRecommendedSteps,
+  type NormalizedCaptureKind,
+} from '../utils/captureChecklist';
 import type {
   Artifact,
+  CaptureChecklistItem,
   ClnchPreparedAction,
   ClnchTaskMode,
   ContentUnderstanding,
@@ -321,8 +331,13 @@ export default function UnifiedChatWorkspace({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
-  // Right Artifacts & Context Drawer
+  // Right Workspace Context Drawer & Card Tabs
   const [showDetail, setShowDetail] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<WorkspaceDrawerTab>('context');
+  const [captureCardTab, setCaptureCardTab] = useState<CaptureCardTabId>('details');
+  const [captureNoteVersion, setCaptureNoteVersion] = useState(0);
+  const [checklistItems, setChecklistItems] = useState<CaptureChecklistItem[]>([]);
+  const [recommendedSteps, setRecommendedSteps] = useState<string[]>([]);
   const [detailWidth, setDetailWidth] = useState(DEFAULT_PANEL_WIDTH);
   const [isDragging, setIsDragging] = useState(false);
   const dragStartX = useRef(0);
@@ -505,6 +520,9 @@ export default function UnifiedChatWorkspace({
         setContentUnderstanding(null);
         setCustomSuggestedActions(null);
         setCurrentProjectId(undefined);
+        setCaptureCardTab('details');
+        setChecklistItems([]);
+        setRecommendedSteps([]);
         setSessionMissing(false);
         setIsInitialLoading(false);
         return;
@@ -521,6 +539,9 @@ export default function UnifiedChatWorkspace({
         setContentUnderstanding(null);
         setCustomSuggestedActions(null);
         setCurrentProjectId(undefined);
+        setCaptureCardTab('details');
+        setChecklistItems([]);
+        setRecommendedSteps([]);
       }
 
       try {
@@ -554,6 +575,12 @@ export default function UnifiedChatWorkspace({
           }
           if (meta.suggestedActions && meta.suggestedActions.length > 0) {
             setCustomSuggestedActions(meta.suggestedActions);
+          }
+          if (meta.checklistItems && meta.checklistItems.length > 0) {
+            setChecklistItems(meta.checklistItems);
+          }
+          if (meta.recommendedSteps && meta.recommendedSteps.length > 0) {
+            setRecommendedSteps(meta.recommendedSteps);
           }
           if (meta.projectId) {
             setCurrentProjectId(meta.projectId);
@@ -1372,6 +1399,9 @@ export default function UnifiedChatWorkspace({
     setError(null);
     setAttachments([]);
     setShowDetail(false);
+    setCaptureCardTab('details');
+    setChecklistItems([]);
+    setRecommendedSteps([]);
     onNewChat?.();
     setTimeout(() => inputRef.current?.focus(), 0);
   };
@@ -1757,15 +1787,58 @@ export default function UnifiedChatWorkspace({
     (includeProfileContext ? 1 : 0) + (includeMemoryContext ? memories.length : 0);
 
   const captureMeta = useMemo<StoredCaptureMeta | null>(() => {
+    void captureNoteVersion;
     const map = getStoredCaptureMetaMap(user?.id);
-    if (activeSid && map[`sess-${activeSid}`]) return map[`sess-${activeSid}`];
-    if (activeSid && map[activeSid]) return map[activeSid];
-    if (opportunity?.id && map[`opp-${opportunity.id}`]) return map[`opp-${opportunity.id}`];
-    if (activeSession?.opportunity_id && map[`opp-${activeSession.opportunity_id}`]) {
-      return map[`opp-${activeSession.opportunity_id}`];
+    const baseMeta =
+      (activeSid && map[`sess-${activeSid}`]) ||
+      (activeSid && map[activeSid]) ||
+      (opportunity?.id && map[`opp-${opportunity.id}`]) ||
+      (activeSession?.opportunity_id && map[`opp-${activeSession.opportunity_id}`]) ||
+      null;
+
+    const overrides = getCaptureReasonOverrides(user?.id);
+    const candidateKeys = [
+      baseMeta?.id,
+      activeSid ? `sess-${activeSid}` : undefined,
+      opportunity?.id ? `opp-${opportunity.id}` : undefined,
+      activeSession?.opportunity_id ? `opp-${activeSession.opportunity_id}` : undefined,
+    ].filter((k): k is string => Boolean(k));
+
+    let overrideReason: string | undefined;
+    for (const k of candidateKeys) {
+      if (Object.prototype.hasOwnProperty.call(overrides, k)) {
+        overrideReason = overrides[k];
+        break;
+      }
     }
-    return null;
-  }, [user?.id, activeSid, activeSession?.opportunity_id, opportunity?.id]);
+
+    if (!baseMeta && overrideReason === undefined) return null;
+    if (baseMeta) {
+      return overrideReason !== undefined ? { ...baseMeta, reason: overrideReason } : baseMeta;
+    }
+
+    return {
+      id: candidateKeys[0] || `sess-${activeSid || 'chat'}`,
+      sessionId: activeSid || undefined,
+      opportunityId: opportunity?.id || activeSession?.opportunity_id || undefined,
+      captureType: 'link',
+      title: opportunity?.title || activeSession?.opportunity_title,
+      reason: overrideReason,
+      sourceUrl: previewUrl || opportunity?.link || undefined,
+      createdAt: activeSession?.created_at || new Date().toISOString(),
+    };
+  }, [
+    user?.id,
+    activeSid,
+    activeSession?.opportunity_id,
+    activeSession?.opportunity_title,
+    activeSession?.created_at,
+    opportunity?.id,
+    opportunity?.title,
+    opportunity?.link,
+    previewUrl,
+    captureNoteVersion,
+  ]);
 
   const captureBookmarkKey =
     captureMeta?.id ||
@@ -1777,6 +1850,20 @@ export default function UnifiedChatWorkspace({
     if (!captureBookmarkKey) return;
     setBookmarkedCaptureIds(toggleBookmarkedCaptureId(user?.id, captureBookmarkKey));
   };
+  const handleUpdateCaptureNote = (nextNote: string) => {
+    const key =
+      captureMeta?.id ||
+      (activeSid ? `sess-${activeSid}` : opportunity?.id ? `opp-${opportunity.id}` : '');
+    if (!key) return;
+    saveCaptureReasonOverride(user?.id, key, nextNote);
+    if (captureMeta) {
+      saveStoredCaptureMeta(user?.id, {
+        ...captureMeta,
+        reason: nextNote || undefined,
+      });
+    }
+    setCaptureNoteVersion((v) => v + 1);
+  };
 
   const shouldRenderCaptureCard = Boolean(
     previewUrl ||
@@ -1784,6 +1871,176 @@ export default function UnifiedChatWorkspace({
       contentUnderstanding ||
       (opportunity && activeSession?.opportunity_id)
   );
+
+  const hasRealOpportunityRecord = Boolean(
+    activeSession?.opportunity_id ||
+      (opportunity?.requirements && opportunity.requirements.length > 0) ||
+      opportunity?.deadline ||
+      opportunity?.award_value
+  );
+
+  const resolvedCardCategory =
+    contentUnderstanding?.category ||
+    (hasRealOpportunityRecord ? opportunity?.category : undefined);
+
+  const normalizedCardKind = useMemo<NormalizedCaptureKind>(() => {
+    const raw = (resolvedCardCategory || captureMeta?.captureType || '').toLowerCase();
+    const hasExternalUrl = Boolean(
+      previewUrl || contentUnderstanding?.sourceUrl || captureMeta?.sourceUrl
+    );
+    if (captureMeta?.captureType === 'screenshot' && !hasExternalUrl) return 'screenshot';
+    if (captureMeta?.captureType === 'document' && !hasExternalUrl) return 'document';
+    if (
+      (captureMeta?.captureType === 'note' || captureMeta?.captureType === 'conversation') &&
+      !hasExternalUrl &&
+      !contentUnderstanding?.isOpportunity
+    ) {
+      return 'note';
+    }
+    if (raw === 'image') return 'screenshot';
+    if (raw === 'document') return 'document';
+    if (raw === 'research_paper') return 'research_paper';
+    if (raw === 'conference' || raw === 'event' || raw === 'events') return 'event';
+    if (
+      contentUnderstanding?.isOpportunity ||
+      isOpportunityContext ||
+      [
+        'fellowship',
+        'scholarship',
+        'grant',
+        'job',
+        'internship',
+        'accelerator',
+        'university_programme',
+        'research_opportunity',
+      ].includes(raw)
+    ) {
+      return 'opportunity';
+    }
+    if (!hasExternalUrl) {
+      if (captureMeta?.thumbnailDataUrl) return 'screenshot';
+      if (captureMeta?.fileName) return 'document';
+      return 'note';
+    }
+    return 'webpage';
+  }, [
+    resolvedCardCategory,
+    captureMeta?.captureType,
+    captureMeta?.sourceUrl,
+    captureMeta?.thumbnailDataUrl,
+    captureMeta?.fileName,
+    previewUrl,
+    contentUnderstanding?.sourceUrl,
+    contentUnderstanding?.isOpportunity,
+    isOpportunityContext,
+  ]);
+
+  const effectiveChecklistItems = useMemo(() => {
+    if (checklistItems.length > 0) return checklistItems;
+    if (normalizedCardKind === 'opportunity' || normalizedCardKind === 'event') {
+      return deriveDefaultChecklistItems({
+        kind: normalizedCardKind,
+        isOpportunity: isOpportunityContext || Boolean(contentUnderstanding?.isOpportunity),
+        requirements: opportunity?.requirements,
+        deadline: opportunity?.deadline,
+      });
+    }
+    return [];
+  }, [
+    checklistItems,
+    normalizedCardKind,
+    isOpportunityContext,
+    contentUnderstanding?.isOpportunity,
+    opportunity?.requirements,
+    opportunity?.deadline,
+  ]);
+
+  const checklistSummary = useMemo(
+    () => computeChecklistSummary(effectiveChecklistItems),
+    [effectiveChecklistItems]
+  );
+
+  const resolvedRecommendedSteps = useMemo(
+    () =>
+      deriveRecommendedSteps({
+        kind: normalizedCardKind,
+        isOpportunity: isOpportunityContext || Boolean(contentUnderstanding?.isOpportunity),
+        assessment,
+        checklistItems: effectiveChecklistItems,
+        customSteps: recommendedSteps.length > 0 ? recommendedSteps : undefined,
+      }),
+    [
+      normalizedCardKind,
+      isOpportunityContext,
+      contentUnderstanding?.isOpportunity,
+      assessment,
+      effectiveChecklistItems,
+      recommendedSteps,
+    ]
+  );
+
+  const checklistProgressLabel =
+    checklistSummary.status === 'complete'
+      ? 'Complete'
+      : checklistSummary.total > 0
+        ? `${checklistSummary.completedCount}/${checklistSummary.total}`
+        : undefined;
+
+  const handleToggleChecklistItem = (itemId: string) => {
+    const now = new Date().toISOString();
+    const next = effectiveChecklistItems.map((item) => {
+      if (item.id !== itemId) return item;
+      const nextCompleted = !item.completed;
+      return {
+        ...item,
+        completed: nextCompleted,
+        completedBy: nextCompleted ? ('user' as const) : undefined,
+        completedAt: nextCompleted ? now : undefined,
+      };
+    });
+    const summary = computeChecklistSummary(next);
+    setChecklistItems(next);
+    if (activeSid) {
+      saveSessionMetadata(activeSid, {
+        checklistItems: next,
+        checklistStatus: summary.status,
+        checklistUpdatedAt: now,
+      });
+    }
+  };
+
+  const handleAddChecklistItem = (label: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    const now = new Date().toISOString();
+    const next: CaptureChecklistItem[] = [
+      ...effectiveChecklistItems,
+      {
+        id: `chk_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        label: clean,
+        required: false,
+        completed: false,
+      },
+    ];
+    const summary = computeChecklistSummary(next);
+    setChecklistItems(next);
+    if (activeSid) {
+      saveSessionMetadata(activeSid, {
+        checklistItems: next,
+        checklistStatus: summary.status,
+        checklistUpdatedAt: now,
+      });
+    }
+  };
+
+  const handleOpenDrawerTab = (tab: WorkspaceDrawerTab) => {
+    if (showDetail && drawerTab === tab) {
+      setShowDetail(false);
+      return;
+    }
+    setDrawerTab(tab);
+    setShowDetail(true);
+  };
 
   const activeTaskModeOption =
     TASK_MODE_OPTIONS.find((m) => m.id === taskMode) || TASK_MODE_OPTIONS[0];
@@ -1867,8 +2124,11 @@ export default function UnifiedChatWorkspace({
           onCreateProjectAndMove={handleCreateProjectAndMove}
           shareCopied={shareCopied}
           showArtifacts={showDetail}
+          activeDrawerTab={drawerTab}
           artifactsCount={artifacts.length}
-          onToggleArtifacts={() => setShowDetail((v) => !v)}
+          checklistProgressLabel={checklistProgressLabel}
+          onToggleArtifacts={() => handleOpenDrawerTab('context')}
+          onOpenDrawerTab={handleOpenDrawerTab}
           isOpportunityContext={isOpportunityContext}
           assessing={assessing}
           hasAssessment={Boolean(assessment)}
@@ -1915,12 +2175,12 @@ export default function UnifiedChatWorkspace({
           ) : (
             <div className="max-w-3xl mx-auto w-full space-y-6 pb-4">
               {shouldRenderCaptureCard && (
-                <div className="max-w-3xl">
+                <div className="max-w-3xl min-w-0">
                   <CaptureCard
                     url={previewUrl}
                     title={opportunity?.title || activeSession?.opportunity_title}
                     org={opportunity?.org || activeSession?.opportunity_org}
-                    category={opportunity?.category}
+                    category={resolvedCardCategory}
                     description={opportunity?.description}
                     deadline={opportunity?.deadline}
                     deadlineText={
@@ -1937,6 +2197,13 @@ export default function UnifiedChatWorkspace({
                     assessment={assessment}
                     artifacts={artifacts}
                     preparedAction={preparedAction}
+                    checklistItems={effectiveChecklistItems}
+                    checklistStatus={checklistSummary.status}
+                    recommendedSteps={resolvedRecommendedSteps}
+                    onToggleChecklistItem={handleToggleChecklistItem}
+                    onAddChecklistItem={handleAddChecklistItem}
+                    activeTab={captureCardTab}
+                    onTabChange={setCaptureCardTab}
                     isBookmarked={isCaptureBookmarked}
                     onToggleBookmark={
                       captureBookmarkKey ? handleToggleCaptureBookmark : undefined
@@ -1944,7 +2211,15 @@ export default function UnifiedChatWorkspace({
                     onAssessFit={isOpportunityContext ? () => void handleAssess() : undefined}
                     assessingFit={assessing}
                     onAskClnch={(prompt) => void executeDirectQuery(prompt)}
-                    onOpenDocuments={() => setShowDetail(true)}
+                    onOpenDocuments={() => {
+                      setDrawerTab('artifacts');
+                      setShowDetail(true);
+                    }}
+                    onOpenChecklist={() => {
+                      setDrawerTab('checklist');
+                      setShowDetail(true);
+                    }}
+                    onUpdateNote={captureBookmarkKey ? handleUpdateCaptureNote : undefined}
                   />
                 </div>
               )}
@@ -2103,22 +2378,22 @@ export default function UnifiedChatWorkspace({
                     setIsTaskModeOpen(false);
                     setIsContextOpen((v) => !v);
                   }}
-                  className="h-8 flex items-center gap-1.5 px-2.5 rounded-full bg-[#F5EFE0] border border-[#DFD7C4] text-xs font-medium text-[#1D2B22] hover:bg-[#ECE4D1] transition-colors cursor-pointer whitespace-nowrap"
+                  className="h-8 flex items-center gap-1.5 px-2.5 rounded-full bg-cream border border-card-border text-xs font-medium text-charcoal hover:bg-cream-fill/60 transition-colors cursor-pointer whitespace-nowrap"
                   title="Inspect and adjust saved memories and personal profile"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#D85A12]" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-warm-accent" />
                   <span>Context</span>
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      activeContextCount > 0 ? 'bg-emerald-600' : 'bg-slate/40'
+                      activeContextCount > 0 ? 'bg-primary' : 'bg-slate/40'
                     }`}
                   />
                 </button>
 
                 {isContextOpen && (
-                  <div className="absolute left-0 bottom-full mb-2.5 w-72 bg-[#FCF9F1] border border-[#E4DCC9] rounded-2xl shadow-xl z-40 p-3 text-xs animate-fade-in text-left">
-                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#EDE6D6]">
-                      <span className="font-semibold text-[#142019]">Active Context</span>
+                  <div className="absolute left-0 bottom-full mb-2.5 w-72 bg-card-white border border-card-border rounded-2xl shadow-xl z-40 p-3 text-xs animate-fade-in text-left">
+                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-card-border">
+                      <span className="font-semibold text-charcoal">Active Context</span>
                       <button
                         type="button"
                         onClick={() => setIsContextOpen(false)}
@@ -2190,14 +2465,14 @@ export default function UnifiedChatWorkspace({
                   title="Select CLNCH task mode"
                   className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                     taskMode !== 'auto'
-                      ? 'bg-[#E7F1DC] border-[#C6DAB2] text-[#164A33]'
-                      : 'bg-[#F5EFE0] border-[#DFD7C4] text-[#1D2B22] hover:bg-[#ECE4D1]'
+                      ? 'bg-cream-fill border-sage-accent text-charcoal'
+                      : 'bg-cream border-card-border text-charcoal hover:bg-cream-fill/60'
                   }`}
                 >
-                  <ActiveTaskModeIcon className="w-3.5 h-3.5 text-[#164A33] flex-shrink-0" />
+                  <ActiveTaskModeIcon className="w-3.5 h-3.5 text-primary flex-shrink-0" />
                   <span className="max-w-[110px] truncate">{activeTaskModeOption.label}</span>
                   <ChevronDown
-                    className={`w-3.5 h-3.5 text-[#4A554E] transition-transform ${
+                    className={`w-3.5 h-3.5 text-slate transition-transform ${
                       isTaskModeOpen ? 'rotate-180' : ''
                     }`}
                   />
@@ -2207,10 +2482,10 @@ export default function UnifiedChatWorkspace({
                   <div
                     role="menu"
                     aria-label="Task mode selection"
-                    className="absolute right-0 bottom-full mb-2.5 w-72 bg-[#FCF9F1] border border-[#E4DCC9] rounded-2xl shadow-xl z-40 p-2 text-left animate-fade-in"
+                    className="absolute right-0 bottom-full mb-2.5 w-72 bg-card-white border border-card-border rounded-2xl shadow-xl z-40 p-2 text-left animate-fade-in"
                   >
                     <div className="px-2.5 py-1.5 mb-1">
-                      <span className="text-[11px] font-bold italic text-[#4A554E]">
+                      <span className="text-[11px] font-bold italic text-slate">
                         Choose a task focus
                       </span>
                     </div>
@@ -2337,7 +2612,16 @@ export default function UnifiedChatWorkspace({
             contentUnderstanding={contentUnderstanding}
             opportunity={opportunity}
             assessment={assessment}
+            captureMeta={captureMeta}
             activeUrl={previewUrl}
+            activeTab={drawerTab}
+            onTabChange={setDrawerTab}
+            checklistItems={effectiveChecklistItems}
+            checklistStatus={checklistSummary.status}
+            recommendedSteps={resolvedRecommendedSteps}
+            onToggleChecklistItem={handleToggleChecklistItem}
+            onAddChecklistItem={handleAddChecklistItem}
+            onOpenLiveTab={() => setCaptureCardTab('live')}
             onClose={() => setShowDetail(false)}
             panelWidth={detailWidth}
             onWidthChange={setDetailWidth}

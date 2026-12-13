@@ -446,7 +446,7 @@ function JourneyCurveCanvas({
         >
           <path
             d={curvePaths.full}
-            stroke="#EA894E"
+            stroke="var(--color-warm-accent, #D18A45)"
             strokeWidth="1.5"
             strokeDasharray="4 4"
             strokeLinecap="round"
@@ -459,14 +459,14 @@ function JourneyCurveCanvas({
             >
               <path
                 d="M1 8.5L16 2L11 16L8.2 10.6L1 8.5Z"
-                fill="#FFFDF9"
-                stroke="#EB6E2D"
+                fill="var(--color-card-white, #FFFFFF)"
+                stroke="var(--color-warm-accent, #D18A45)"
                 strokeWidth="1.55"
                 strokeLinejoin="round"
               />
               <path
                 d="M8.2 10.6L16 2"
-                stroke="#EB6E2D"
+                stroke="var(--color-warm-accent, #D18A45)"
                 strokeWidth="1.35"
                 strokeLinecap="round"
               />
@@ -483,7 +483,7 @@ function JourneyCurveCanvas({
                 y1="0"
                 x2="10"
                 y2="6"
-                stroke="#EB6E2D"
+                stroke="var(--color-warm-accent, #D18A45)"
                 strokeWidth="1.6"
                 strokeLinecap="round"
               />
@@ -492,7 +492,7 @@ function JourneyCurveCanvas({
                 y1="10"
                 x2="12"
                 y2="11"
-                stroke="#EB6E2D"
+                stroke="var(--color-warm-accent, #D18A45)"
                 strokeWidth="1.6"
                 strokeLinecap="round"
               />
@@ -522,12 +522,12 @@ function JourneyCurveCanvas({
                   aria-hidden="true"
                   className="hidden md:flex items-center -ml-28 mr-1 flex-shrink-0 pointer-events-none"
                 >
-                  <div className="w-11 h-14 rounded-xl bg-[#FFFCF7] border border-[#EAE1D3] shadow-sm -rotate-6 flex flex-col items-center justify-center p-1.5">
-                    <div className="w-6 h-1 rounded bg-[#E6DED0] mb-1" />
-                    <span className="px-1.5 py-0.5 rounded bg-[#D92D20] text-white text-[8px] font-bold tracking-wider">
+                  <div className="w-11 h-14 rounded-xl bg-card-white border border-card-border shadow-sm -rotate-6 flex flex-col items-center justify-center p-1.5">
+                    <div className="w-6 h-1 rounded bg-[#D8DED6] mb-1" />
+                    <span className="px-1.5 py-0.5 rounded bg-primary text-white text-[8px] font-bold tracking-wider">
                       {docCapture?.fileType?.slice(0, 4) || 'PDF'}
                     </span>
-                    <div className="w-6 h-1 rounded bg-[#EFE8DC] mt-1" />
+                    <div className="w-6 h-1 rounded bg-[#E9EEE8] mt-1" />
                   </div>
                   <div className="w-12 h-14 -ml-2 rounded-xl bg-[#FEF7DA] border border-[#EFE1A8] shadow-sm rotate-6 p-2 flex flex-col justify-center gap-1">
                     <div className="w-full h-1 rounded bg-[#DFBE5B]" />
@@ -541,17 +541,17 @@ function JourneyCurveCanvas({
               {idx === 3 && (
                 <div
                   aria-hidden="true"
-                  className="hidden md:flex items-center justify-center w-14 h-14 -ml-20 mr-1 rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] shadow-sm flex-shrink-0 pointer-events-none"
+                  className="hidden md:flex items-center justify-center w-14 h-14 -ml-20 mr-1 rounded-2xl bg-card-white border border-card-border shadow-sm flex-shrink-0 pointer-events-none"
                 >
-                  <Bell className="w-5 h-5 text-[#5C4641]" strokeWidth={1.65} />
+                  <Bell className="w-5 h-5 text-primary" strokeWidth={1.65} />
                 </div>
               )}
 
               <div
-                className={`group flex-1 rounded-2xl border px-4 py-3.5 transition-all bg-[#FFFCF7]/95 backdrop-blur-xs ${
+                className={`group flex-1 rounded-2xl border px-4 py-3.5 transition-all bg-card-white/95 backdrop-blur-xs ${
                   isActive
-                    ? 'border-[#F2C3A3] shadow-[0_6px_18px_rgba(235,110,45,0.08)]'
-                    : 'border-[#EDE4D7] shadow-[0_2px_10px_rgba(46,20,18,0.035)] hover:border-[#DEC9B3]'
+                    ? 'border-sage-accent shadow-[0_6px_18px_rgba(36,75,63,0.08)]'
+                    : 'border-card-border shadow-[0_2px_10px_rgba(23,59,53,0.035)] hover:border-sage-accent'
                 }`}
               >
                 <div className="flex items-start gap-3">
@@ -570,10 +570,10 @@ function JourneyCurveCanvas({
                     data-journey-step-circle
                     className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 transition-transform active:scale-95 cursor-pointer ${
                       isCompleted
-                        ? 'bg-[#3C9A1E] text-white shadow-xs'
+                        ? 'bg-primary text-white shadow-xs'
                         : isActive
-                          ? 'bg-[#FFF7F1] border-[2.5px] border-[#EB6E2D] shadow-xs'
-                          : 'bg-[#FFFCF7] border-[1.75px] border-[#8E7A74]/70 hover:border-[#EB6E2D]'
+                          ? 'bg-cream-fill border-[2.5px] border-warm-accent shadow-xs'
+                          : 'bg-card-white border-[1.75px] border-slate/70 hover:border-primary'
                     }`}
                   >
                     {isCompleted && <Check className="w-3.5 h-3.5" strokeWidth={2.75} />}
@@ -581,8 +581,8 @@ function JourneyCurveCanvas({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-[14px] sm:text-[14.5px] font-bold text-[#2E1412] leading-snug">
-                        <span className="text-[#8E7A74] font-semibold mr-2 tabular-nums">
+                      <h4 className="text-[14px] sm:text-[14.5px] font-bold text-charcoal leading-snug">
+                        <span className="text-slate font-semibold mr-2 tabular-nums">
                           {step.code}
                         </span>
                         {step.title}
@@ -591,14 +591,14 @@ function JourneyCurveCanvas({
                         <button
                           type="button"
                           onClick={onOpenChat}
-                          className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#D25F21] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-primary hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <span>Continue</span>
                           <ArrowUpRight className="w-3 h-3" />
                         </button>
                       )}
                     </div>
-                    <p className="text-[12.5px] text-[#6B5650] mt-0.5 leading-relaxed">
+                    <p className="text-[12.5px] text-body mt-0.5 leading-relaxed">
                       {step.desc}
                     </p>
                   </div>
@@ -610,14 +610,14 @@ function JourneyCurveCanvas({
                   aria-hidden="true"
                   className="hidden md:flex items-center ml-1 flex-shrink-0 pointer-events-none"
                 >
-                  <div className="w-12 h-12 rounded-xl bg-[#181615] text-[#FFFDF9] font-bold text-[11px] flex items-center justify-center -rotate-6 shadow-md z-10">
+                  <div className="w-12 h-12 rounded-xl bg-charcoal text-white font-bold text-[11px] flex items-center justify-center -rotate-6 shadow-md z-10">
                     {shortBadgeText}
                   </div>
-                  <div className="w-14 h-12 -ml-2 rounded-xl bg-[#FFFCF7] border border-[#E4DBCC] shadow-sm rotate-6 p-1.5 flex flex-col justify-between overflow-hidden">
-                    <div className="h-2.5 w-full rounded bg-[#DCE8F2]" />
+                  <div className="w-14 h-12 -ml-2 rounded-xl bg-card-white border border-card-border shadow-sm rotate-6 p-1.5 flex flex-col justify-between overflow-hidden">
+                    <div className="h-2.5 w-full rounded bg-cream-fill" />
                     <div className="space-y-1">
-                      <div className="h-1 w-4/5 rounded bg-[#D7CFC1]" />
-                      <div className="h-1 w-3/5 rounded bg-[#E7E0D4]" />
+                      <div className="h-1 w-4/5 rounded bg-soft-green" />
+                      <div className="h-1 w-3/5 rounded bg-[#E9EEE8]" />
                     </div>
                   </div>
                 </div>
@@ -628,10 +628,10 @@ function JourneyCurveCanvas({
                   aria-hidden="true"
                   className="hidden md:flex flex-col items-center ml-1 flex-shrink-0 pointer-events-none -rotate-6"
                 >
-                  <div className="w-14 h-10 rounded-lg border-2 border-[#6B6661] bg-[#FFFCF7] flex items-center justify-center shadow-xs">
-                    <Check className="w-4 h-4 text-[#4A443F]" strokeWidth={2} />
+                  <div className="w-14 h-10 rounded-lg border-2 border-primary bg-card-white flex items-center justify-center shadow-xs">
+                    <Check className="w-4 h-4 text-primary" strokeWidth={2} />
                   </div>
-                  <div className="w-16 h-1.5 rounded-b bg-[#8A827A] mt-0.5" />
+                  <div className="w-16 h-1.5 rounded-b bg-sage-accent mt-0.5" />
                 </div>
               )}
             </div>
@@ -1027,8 +1027,8 @@ export default function ThreadsWorkspaceView({
   return (
     <div className="space-y-4">
       {/* Editorial Tagline + Dashed Paper Plane Flourish */}
-      <div className="flex items-center justify-between gap-4 pb-3 border-b border-[#EDE4D7]">
-        <p className="font-editorial italic text-[14.5px] sm:text-[15.5px] text-[#3B211E] leading-snug">
+      <div className="flex items-center justify-between gap-4 pb-3 border-b border-card-border">
+        <p className="font-editorial italic text-[14.5px] sm:text-[15.5px] text-charcoal leading-snug">
           The pursuits, goals and questions you&apos;re working on — with the right context to move forward.
         </p>
 
@@ -1037,12 +1037,12 @@ export default function ThreadsWorkspaceView({
           width="110"
           height="26"
           viewBox="0 0 110 26"
-          className="hidden sm:block flex-shrink-0 text-[#EB6E2D]"
+          className="hidden sm:block flex-shrink-0 text-warm-accent"
           fill="none"
         >
           <path
             d="M2 18C26 21 52 10 82 15"
-            stroke="#EA894E"
+            stroke="currentColor"
             strokeWidth="1.4"
             strokeDasharray="3.5 3.5"
             strokeLinecap="round"
@@ -1051,14 +1051,14 @@ export default function ThreadsWorkspaceView({
           <g transform="translate(86, 3) rotate(-6)">
             <path
               d="M1 9L17 2L11.5 17L8.6 11.4L1 9Z"
-              fill="#FFFDF9"
-              stroke="#EB6E2D"
+              fill="var(--color-card-white, #FFFFFF)"
+              stroke="currentColor"
               strokeWidth="1.5"
               strokeLinejoin="round"
             />
             <path
               d="M8.6 11.4L17 2"
-              stroke="#EB6E2D"
+              stroke="currentColor"
               strokeWidth="1.35"
               strokeLinecap="round"
             />
@@ -1070,14 +1070,14 @@ export default function ThreadsWorkspaceView({
       {showCreateThread && (
         <form
           onSubmit={handleCreateSubmit}
-          className="rounded-2xl bg-[#FFFCF7] border border-[#E5D7C3] p-4 shadow-sm space-y-3"
+          className="rounded-2xl bg-card-white border border-card-border p-4 shadow-sm space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[14px] font-bold text-[#2E1412]">Start a new Thread</h3>
+            <h3 className="text-[14px] font-bold text-charcoal">Start a new Thread</h3>
             <button
               type="button"
               onClick={() => setShowCreateThread(false)}
-              className="p-1 rounded-full text-[#7D6660] hover:bg-[#F3ECE0] cursor-pointer"
+              className="p-1 rounded-full text-slate hover:bg-cream-fill cursor-pointer"
               aria-label="Cancel new thread"
             >
               <X className="w-4 h-4" />
@@ -1089,19 +1089,19 @@ export default function ThreadsWorkspaceView({
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="Thread title (e.g. Energy Infrastructure Research)"
-              className="rounded-xl border border-[#DECBB6] bg-[#FBF6EE] px-3 py-2 text-[13px] text-[#2E1412] focus:outline-none focus:border-[#EB6E2D]"
+              className="rounded-xl border border-card-border bg-cream px-3 py-2 text-[13px] text-charcoal focus:outline-none focus:border-primary"
             />
             <input
               type="text"
               value={newPurpose}
               onChange={(e) => setNewPurpose(e.target.value)}
               placeholder="What is the purpose or guiding question?"
-              className="rounded-xl border border-[#DECBB6] bg-[#FBF6EE] px-3 py-2 text-[13px] text-[#2E1412] focus:outline-none focus:border-[#EB6E2D]"
+              className="rounded-xl border border-card-border bg-cream px-3 py-2 text-[13px] text-charcoal focus:outline-none focus:border-primary"
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11.5px] font-medium text-[#7D6660] mr-1">Focus:</span>
+              <span className="text-[11.5px] font-medium text-slate mr-1">Focus:</span>
               {(['application', 'research', 'product', 'exploratory'] as const).map((t) => (
                 <button
                   key={t}
@@ -1109,8 +1109,8 @@ export default function ThreadsWorkspaceView({
                   onClick={() => setNewType(t)}
                   className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
                     newType === t
-                      ? 'bg-[#FCE7D6] text-[#C65214]'
-                      : 'bg-[#F7F1E7] text-[#5C4641] hover:bg-[#EFE5D5]'
+                      ? 'bg-cream-fill text-charcoal border border-sage-accent/55'
+                      : 'bg-[#E9EEE8] text-body hover:bg-cream-fill/80'
                   }`}
                 >
                   {PURPOSE_LABELS[t]}
@@ -1120,7 +1120,7 @@ export default function ThreadsWorkspaceView({
             <button
               type="submit"
               disabled={!newTitle.trim()}
-              className="px-4 py-1.5 rounded-full bg-[#EB6E2D] text-white text-xs font-semibold disabled:opacity-45 hover:bg-[#D55E20] cursor-pointer"
+              className="px-4 py-1.5 rounded-full bg-primary hover:bg-primary-hover text-white text-xs font-semibold disabled:opacity-45 cursor-pointer"
             >
               Create thread
             </button>
@@ -1134,19 +1134,19 @@ export default function ThreadsWorkspaceView({
             {[0, 1, 2, 3].map((i) => (
               <div
                 key={i}
-                className="h-14 rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] animate-pulse"
+                className="h-14 rounded-2xl bg-card-white border border-card-border animate-pulse"
               />
             ))}
           </div>
-          <div className="h-[420px] rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] animate-pulse" />
+          <div className="h-[420px] rounded-2xl bg-card-white border border-card-border animate-pulse" />
         </div>
       ) : threads.length === 0 || !selectedThread || !currentState ? (
-        <div className="rounded-2xl bg-[#FFFCF7] border border-[#E7DEC9] px-6 py-14 text-center shadow-2xs">
-          <MessageSquare className="w-8 h-8 text-[#8E7A74]/60 mx-auto mb-3" strokeWidth={1.6} />
-          <h3 className="text-[16px] font-bold text-[#2E1412]">
+        <div className="rounded-2xl bg-card-white border border-card-border px-6 py-14 text-center shadow-2xs">
+          <MessageSquare className="w-8 h-8 text-sage-accent mx-auto mb-3" strokeWidth={1.6} />
+          <h3 className="text-[16px] font-bold text-charcoal">
             {searchQuery.trim() ? 'No matching threads found' : 'No threads yet'}
           </h3>
-          <p className="text-[13px] text-[#6B5650] mt-1 max-w-md mx-auto">
+          <p className="text-[13px] text-body mt-1 max-w-md mx-auto">
             {searchQuery.trim()
               ? 'Try another keyword or clear your search filter.'
               : 'Create a thread for a project, application, or research question — and connect captures whenever helpful.'}
@@ -1155,14 +1155,14 @@ export default function ThreadsWorkspaceView({
             <button
               type="button"
               onClick={() => setShowCreateThread(true)}
-              className="px-4 py-2 rounded-full bg-[#EB6E2D] text-white text-xs font-semibold hover:bg-[#D55E20] transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-full bg-primary text-white text-xs font-semibold hover:bg-primary-hover transition-colors cursor-pointer"
             >
               Create a thread
             </button>
             <button
               type="button"
               onClick={onSwitchToCaptures}
-              className="px-4 py-2 rounded-full bg-[#FCE7D6] text-[#C65214] text-xs font-semibold hover:bg-[#F8D8BF] transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-full bg-cream-fill text-charcoal text-xs font-semibold hover:bg-pale-teal/65 transition-colors cursor-pointer"
             >
               Browse Captures
             </button>
@@ -1173,20 +1173,20 @@ export default function ThreadsWorkspaceView({
           {/* Left Sidebar Thread Switcher */}
           <aside aria-label="Your threads" className="w-full space-y-2">
             <div className="flex items-center justify-between px-1">
-              <span className="text-[11.5px] font-semibold text-[#7D6660] tabular-nums">
+              <span className="text-[11.5px] font-semibold text-slate tabular-nums">
                 {threads.length} {threads.length === 1 ? 'thread' : 'threads'}
               </span>
               <button
                 type="button"
                 onClick={() => setShowCreateThread((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#C65214] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-primary hover:underline cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>New thread</span>
               </button>
             </div>
 
-            <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0 no-scrollbar lg:divide-y lg:divide-[#EFE6D8]/70">
+            <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0 no-scrollbar lg:divide-y lg:divide-card-border/70">
               {threads.map((thread) => {
                 const isSelected = thread.id === selectedThread.id;
                 return (
@@ -1196,20 +1196,20 @@ export default function ThreadsWorkspaceView({
                     onClick={() => setSelectedThreadId(thread.id)}
                     className={`flex items-center gap-3 text-left px-3 py-2.5 transition-all cursor-pointer flex-shrink-0 min-w-[210px] lg:min-w-0 lg:w-full ${
                       isSelected
-                        ? 'rounded-2xl bg-[#FCE7D6]/85 border border-[#F5D2B4]/75 shadow-[0_1px_6px_rgba(235,110,45,0.08)]'
-                        : 'rounded-xl hover:bg-[#F5EFE4]/80 border border-transparent'
+                        ? 'rounded-2xl bg-cream-fill border border-sage-accent/55 shadow-2xs'
+                        : 'rounded-xl hover:bg-cream-fill/50 border border-transparent'
                     }`}
                   >
                     <ThreadIconBadge thread={thread} size="sm" />
                     <div className="min-w-0 flex-1">
                       <span
                         className={`block text-[13.5px] leading-snug line-clamp-2 ${
-                          isSelected ? 'font-bold text-[#2E1412]' : 'font-semibold text-[#3C2522]'
+                          isSelected ? 'font-bold text-charcoal' : 'font-semibold text-body'
                         }`}
                       >
                         {thread.title}
                       </span>
-                      <span className="text-[11px] text-[#7D6660] tabular-nums">
+                      <span className="text-[11px] text-slate tabular-nums">
                         {PURPOSE_LABELS[thread.threadType]} · {thread.connectedCaptureIds.length}{' '}
                         {thread.connectedCaptureIds.length === 1 ? 'capture' : 'captures'}
                       </span>
@@ -1223,7 +1223,7 @@ export default function ThreadsWorkspaceView({
           {/* Right Thread Detail Workspace */}
           <section
             aria-label={selectedThread.title}
-            className="min-w-0 lg:border-l lg:border-[#EDE4D7] lg:pl-7 space-y-4"
+            className="min-w-0 lg:border-l lg:border-card-border lg:pl-7 space-y-4"
           >
             {/* Thread Detail Header */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -1237,26 +1237,26 @@ export default function ThreadsWorkspaceView({
                         value={draftTitle}
                         onChange={(e) => setDraftTitle(e.target.value)}
                         placeholder="Thread title"
-                        className="w-full rounded-lg border border-[#DECBB6] bg-[#FFFCF7] px-2.5 py-1.5 text-[15px] font-bold text-[#2E1412] focus:outline-none focus:border-[#EB6E2D]"
+                        className="w-full rounded-lg border border-card-border bg-card-white px-2.5 py-1.5 text-[15px] font-bold text-charcoal focus:outline-none focus:border-primary"
                       />
                       <input
                         type="text"
                         value={draftDescription}
                         onChange={(e) => setDraftDescription(e.target.value)}
                         placeholder="Short goal or summary..."
-                        className="w-full rounded-lg border border-[#DECBB6] bg-[#FFFCF7] px-2.5 py-1 text-[13px] text-[#6B5650] focus:outline-none focus:border-[#EB6E2D]"
+                        className="w-full rounded-lg border border-card-border bg-card-white px-2.5 py-1 text-[13px] text-body focus:outline-none focus:border-primary"
                       />
                       <div className="flex items-center gap-2">
                         <button
                           type="submit"
-                          className="px-3 py-1 rounded-lg bg-[#EB6E2D] text-white text-xs font-semibold cursor-pointer"
+                          className="px-3 py-1 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold cursor-pointer"
                         >
                           Save
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingMeta(false)}
-                          className="px-3 py-1 rounded-lg border border-[#E5DDD0] text-xs font-medium text-[#5C4641] cursor-pointer"
+                          className="px-3 py-1 rounded-lg border border-card-border text-xs font-medium text-body hover:bg-cream-fill/60 cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -1265,14 +1265,14 @@ export default function ThreadsWorkspaceView({
                   ) : (
                     <>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="text-[19px] sm:text-[21px] font-bold text-[#2E1412] leading-tight">
+                        <h2 className="text-[19px] sm:text-[21px] font-bold text-charcoal leading-tight">
                           {selectedThread.title}
                         </h2>
-                        <span className="text-[11.5px] font-medium text-[#7D6660]">
+                        <span className="text-[11.5px] font-medium text-slate">
                           · {PURPOSE_LABELS[selectedThread.threadType]}
                         </span>
                       </div>
-                      <p className="text-[13px] sm:text-[13.5px] text-[#6B5650] mt-0.5 line-clamp-2 leading-relaxed">
+                      <p className="text-[13px] sm:text-[13.5px] text-body mt-0.5 line-clamp-2 leading-relaxed">
                         {currentState.customDescription || selectedThread.purpose}
                       </p>
                     </>
@@ -1301,7 +1301,7 @@ export default function ThreadsWorkspaceView({
                   {statusMenuOpen && (
                     <div
                       role="menu"
-                      className="absolute right-0 top-full mt-1.5 w-44 rounded-xl bg-[#FFFCF7] border border-[#E6DDD0] shadow-lg py-1.5 z-40 animate-fade-in"
+                      className="absolute right-0 top-full mt-1.5 w-44 rounded-xl bg-card-white border border-card-border shadow-lg py-1.5 z-40 animate-fade-in"
                     >
                       {STATUS_OPTIONS.map((opt) => (
                         <button
@@ -1312,7 +1312,7 @@ export default function ThreadsWorkspaceView({
                             commitState({ status: opt.id });
                             setStatusMenuOpen(false);
                           }}
-                          className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center justify-between gap-2 cursor-pointer"
+                          className="w-full px-3 py-2 text-left text-xs font-medium text-charcoal hover:bg-cream-fill/70 flex items-center justify-between gap-2 cursor-pointer"
                         >
                           <span className="flex items-center gap-2">
                             <span
@@ -1322,7 +1322,7 @@ export default function ThreadsWorkspaceView({
                             <span>{opt.label}</span>
                           </span>
                           {currentState.status === opt.id && (
-                            <Check className="w-3.5 h-3.5 text-[#EB6E2D]" />
+                            <Check className="w-3.5 h-3.5 text-primary" />
                           )}
                         </button>
                       ))}
@@ -1336,7 +1336,7 @@ export default function ThreadsWorkspaceView({
                     onClick={() => setOverflowOpen((prev) => !prev)}
                     aria-label="More thread actions"
                     aria-expanded={overflowOpen}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#5C4641] hover:bg-[#EFE6D8] transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-body hover:bg-cream-fill transition-colors cursor-pointer"
                   >
                     <MoreHorizontal className="w-4 h-4" />
                   </button>
@@ -1344,7 +1344,7 @@ export default function ThreadsWorkspaceView({
                   {overflowOpen && (
                     <div
                       role="menu"
-                      className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-[#FFFCF7] border border-[#E6DDD0] shadow-lg py-1.5 z-40 animate-fade-in"
+                      className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-card-white border border-card-border shadow-lg py-1.5 z-40 animate-fade-in"
                     >
                       {selectedThread.sessionId && (
                         <button
@@ -1354,9 +1354,9 @@ export default function ThreadsWorkspaceView({
                             setOverflowOpen(false);
                             onOpenChat(selectedThread.to);
                           }}
-                          className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2 cursor-pointer"
+                          className="w-full px-3 py-2 text-left text-xs font-medium text-charcoal hover:bg-cream-fill/70 flex items-center gap-2 cursor-pointer"
                         >
-                          <ArrowUpRight className="w-3.5 h-3.5 text-[#EB6E2D]" />
+                          <ArrowUpRight className="w-3.5 h-3.5 text-primary" />
                           <span>Open conversation</span>
                         </button>
                       )}
@@ -1368,9 +1368,9 @@ export default function ThreadsWorkspaceView({
                           rel="noopener noreferrer"
                           role="menuitem"
                           onClick={() => setOverflowOpen(false)}
-                          className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2"
+                          className="w-full px-3 py-2 text-left text-xs font-medium text-charcoal hover:bg-cream-fill/70 flex items-center gap-2"
                         >
-                          <ExternalLink className="w-3.5 h-3.5 text-[#5C4641]" />
+                          <ExternalLink className="w-3.5 h-3.5 text-body" />
                           <span>Open source link</span>
                         </a>
                       )}
@@ -1386,13 +1386,13 @@ export default function ThreadsWorkspaceView({
                           );
                           setEditingMeta(true);
                         }}
-                        className="w-full px-3 py-2 text-left text-xs font-medium text-[#2E1412] hover:bg-[#F5EFE4] flex items-center gap-2 cursor-pointer"
+                        className="w-full px-3 py-2 text-left text-xs font-medium text-charcoal hover:bg-cream-fill/70 flex items-center gap-2 cursor-pointer"
                       >
-                        <Pencil className="w-3.5 h-3.5 text-[#5C4641]" />
+                        <Pencil className="w-3.5 h-3.5 text-body" />
                         <span>Edit title & purpose</span>
                       </button>
 
-                      <div className="my-1 border-t border-[#EFE7DA]" />
+                      <div className="my-1 border-t border-card-border" />
 
                       <button
                         type="button"
@@ -1401,7 +1401,7 @@ export default function ThreadsWorkspaceView({
                           setOverflowOpen(false);
                           onDeleteThread(selectedThread);
                         }}
-                        className="w-full px-3 py-2 text-left text-xs font-medium text-[#9A3224] hover:bg-[#FCEEEA] flex items-center gap-2 cursor-pointer"
+                        className="w-full px-3 py-2 text-left text-xs font-medium text-[#B42318] hover:bg-[#FEF3F2] flex items-center gap-2 cursor-pointer"
                       >
                         <Archive className="w-3.5 h-3.5" />
                         <span>Delete thread (keeps captures)</span>
@@ -1463,8 +1463,8 @@ export default function ThreadsWorkspaceView({
                     onClick={() => setSubTab(tab.id)}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                       active
-                        ? 'rounded-t-xl rounded-b-xs bg-[#FCE7D6]/85 text-[#D25F21] font-semibold border-b-2 border-[#EB6E2D]'
-                        : 'rounded-xl bg-[#FFFCF7] border border-[#EAE1D3] text-[#2E1412] font-medium hover:bg-[#F5EFE4] shadow-[0_1px_2px_rgba(46,20,18,0.03)]'
+                        ? 'rounded-t-xl rounded-b-xs bg-cream-fill text-charcoal font-semibold border-b-2 border-warm-accent'
+                        : 'rounded-xl bg-card-white border border-card-border text-body font-medium hover:bg-cream-fill/60 shadow-2xs'
                     }`}
                   >
                     {'isJourney' in tab && tab.isJourney ? (
@@ -1506,26 +1506,26 @@ export default function ThreadsWorkspaceView({
             {subTab === 'captures' && retrievalBundle && (
               <div className="space-y-3 pt-1">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs text-[#7D6660]">
+                  <p className="text-xs text-slate">
                     Opening a capture opens the original record; unlinking keeps the capture intact.
                   </p>
                   <button
                     type="button"
                     onClick={() => setShowAttachCapture((prev) => !prev)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FCE7D6] text-[#C65214] text-xs font-semibold hover:bg-[#F7D7BC] cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-cream-fill text-charcoal text-xs font-semibold hover:bg-pale-teal/65 cursor-pointer whitespace-nowrap"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5 text-primary" />
                     <span>Connect capture</span>
                   </button>
                 </div>
 
                 {showAttachCapture && (
-                  <div className="rounded-2xl bg-[#FFFCF7] border border-[#E5DDD0] p-3.5 space-y-2">
-                    <p className="text-xs font-semibold text-[#4A3531]">
+                  <div className="rounded-2xl bg-card-white border border-card-border p-3.5 space-y-2">
+                    <p className="text-xs font-semibold text-body">
                       Attach existing captures to {selectedThread.title}:
                     </p>
                     {unattachedCaptures.length === 0 ? (
-                      <p className="text-xs text-[#7D6660]">
+                      <p className="text-xs text-slate">
                         All your captures are already connected here.
                       </p>
                     ) : (
@@ -1538,12 +1538,12 @@ export default function ThreadsWorkspaceView({
                               onAttachCaptureToThread(cap.id, selectedThread.id);
                               setShowAttachCapture(false);
                             }}
-                            className="w-full px-3 py-2 rounded-xl bg-[#FBF6EE] border border-[#EAE1D3] hover:border-[#EB6E2D] text-left flex items-center justify-between gap-2 text-xs cursor-pointer"
+                            className="w-full px-3 py-2 rounded-xl bg-cream border border-card-border hover:border-primary text-left flex items-center justify-between gap-2 text-xs cursor-pointer"
                           >
-                            <span className="font-semibold text-[#2E1412] truncate">
+                            <span className="font-semibold text-charcoal truncate">
                               {cap.title}
                             </span>
-                            <span className="text-[11px] text-[#7D6660] capitalize flex-shrink-0">
+                            <span className="text-[11px] text-slate capitalize flex-shrink-0">
                               {cap.captureType}
                             </span>
                           </button>
@@ -1554,12 +1554,12 @@ export default function ThreadsWorkspaceView({
                 )}
 
                 {retrievalBundle.captures.length === 0 ? (
-                  <div className="rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] px-5 py-10 text-center">
-                    <Folder className="w-7 h-7 text-[#8E7A74]/70 mx-auto mb-2" />
-                    <p className="text-[14px] font-semibold text-[#2E1412]">
+                  <div className="rounded-2xl bg-card-white border border-card-border px-5 py-10 text-center">
+                    <Folder className="w-7 h-7 text-sage-accent mx-auto mb-2" />
+                    <p className="text-[14px] font-semibold text-charcoal">
                       No captures connected to this thread yet
                     </p>
-                    <p className="text-[12.5px] text-[#6B5650] mt-1">
+                    <p className="text-[12.5px] text-body mt-1">
                       Connect existing captures above or browse your Captures timeline.
                     </p>
                   </div>
@@ -1583,7 +1583,7 @@ export default function ThreadsWorkspaceView({
                             onClick={() =>
                               onDetachCaptureFromThread(cap.id, selectedThread.id)
                             }
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7D6660] hover:text-[#9A3224] cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate hover:text-[#B42318] cursor-pointer"
                           >
                             <Link2 className="w-3 h-3" />
                             <span>Remove from thread</span>
@@ -1600,27 +1600,27 @@ export default function ThreadsWorkspaceView({
               <div className="space-y-4 pt-1">
                 <form
                   onSubmit={handleAddNote}
-                  className="rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] p-4 shadow-[0_1px_6px_rgba(46,20,18,0.03)] space-y-2.5"
+                  className="rounded-2xl bg-card-white border border-card-border p-4 shadow-2xs space-y-2.5"
                 >
                   <input
                     type="text"
                     value={noteTitle}
                     onChange={(e) => setNoteTitle(e.target.value)}
                     placeholder="Note heading (optional)"
-                    className="w-full bg-transparent text-[13.5px] font-semibold text-[#2E1412] placeholder:text-[#9A857E] focus:outline-none"
+                    className="w-full bg-transparent text-[13.5px] font-semibold text-charcoal placeholder:text-slate focus:outline-none"
                   />
                   <textarea
                     rows={3}
                     value={noteBody}
                     onChange={(e) => setNoteBody(e.target.value)}
                     placeholder="Jot down context, findings, or takeaways for this thread..."
-                    className="w-full resize-none bg-transparent text-[13px] text-[#4A3531] placeholder:text-[#9A857E] focus:outline-none leading-relaxed"
+                    className="w-full resize-none bg-transparent text-[13px] text-body placeholder:text-slate focus:outline-none leading-relaxed"
                   />
-                  <div className="flex justify-end pt-1 border-t border-[#F2EAE0]">
+                  <div className="flex justify-end pt-1 border-t border-card-border">
                     <button
                       type="submit"
                       disabled={!noteBody.trim()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#EB6E2D] text-white text-xs font-semibold disabled:opacity-45 hover:bg-[#D85F20] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-primary hover:bg-primary-hover text-white text-xs font-semibold disabled:opacity-45 transition-colors cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Save note</span>
@@ -1629,7 +1629,7 @@ export default function ThreadsWorkspaceView({
                 </form>
 
                 {currentState.notes.length === 0 ? (
-                  <p className="text-[13px] text-[#7D6660] px-1">
+                  <p className="text-[13px] text-slate px-1">
                     No notes saved for this thread yet.
                   </p>
                 ) : (
@@ -1637,11 +1637,11 @@ export default function ThreadsWorkspaceView({
                     {currentState.notes.map((n) => (
                       <article
                         key={n.id}
-                        className="rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] px-4 py-3.5 flex items-start justify-between gap-3"
+                        className="rounded-2xl bg-card-white border border-card-border px-4 py-3.5 flex items-start justify-between gap-3"
                       >
                         <div className="min-w-0 flex-1">
-                          <h4 className="text-[14px] font-bold text-[#2E1412]">{n.title}</h4>
-                          <p className="text-[13px] text-[#5C4641] mt-1 whitespace-pre-wrap leading-relaxed">
+                          <h4 className="text-[14px] font-bold text-charcoal">{n.title}</h4>
+                          <p className="text-[13px] text-body mt-1 whitespace-pre-wrap leading-relaxed">
                             {n.body}
                           </p>
                         </div>
@@ -1649,7 +1649,7 @@ export default function ThreadsWorkspaceView({
                           type="button"
                           onClick={() => handleDeleteNote(n.id)}
                           aria-label="Delete note"
-                          className="p-1.5 rounded-lg text-[#8E7A74] hover:text-[#9A3224] hover:bg-[#FCEEEA] transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate hover:text-[#B42318] hover:bg-[#FEF3F2] transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1664,27 +1664,27 @@ export default function ThreadsWorkspaceView({
               <div className="space-y-4 pt-1">
                 <form
                   onSubmit={handleAddDecision}
-                  className="rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] p-4 shadow-[0_1px_6px_rgba(46,20,18,0.03)] space-y-2"
+                  className="rounded-2xl bg-card-white border border-card-border p-4 shadow-2xs space-y-2"
                 >
                   <input
                     type="text"
                     value={decisionTitle}
                     onChange={(e) => setDecisionTitle(e.target.value)}
                     placeholder="Record a decision (e.g. Focus on Track A grant)"
-                    className="w-full bg-transparent text-[13.5px] font-semibold text-[#2E1412] placeholder:text-[#9A857E] focus:outline-none"
+                    className="w-full bg-transparent text-[13.5px] font-semibold text-charcoal placeholder:text-slate focus:outline-none"
                   />
                   <input
                     type="text"
                     value={decisionRationale}
                     onChange={(e) => setDecisionRationale(e.target.value)}
                     placeholder="Why this makes sense or conditions to revisit..."
-                    className="w-full bg-transparent text-[12.5px] text-[#5C4641] placeholder:text-[#9A857E] focus:outline-none"
+                    className="w-full bg-transparent text-[12.5px] text-body placeholder:text-slate focus:outline-none"
                   />
-                  <div className="flex justify-end pt-1.5 border-t border-[#F2EAE0]">
+                  <div className="flex justify-end pt-1.5 border-t border-card-border">
                     <button
                       type="submit"
                       disabled={!decisionTitle.trim()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#EB6E2D] text-white text-xs font-semibold disabled:opacity-45 hover:bg-[#D85F20] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-primary hover:bg-primary-hover text-white text-xs font-semibold disabled:opacity-45 transition-colors cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Log decision</span>
@@ -1693,7 +1693,7 @@ export default function ThreadsWorkspaceView({
                 </form>
 
                 {currentState.decisions.length === 0 ? (
-                  <p className="text-[13px] text-[#7D6660] px-1">
+                  <p className="text-[13px] text-slate px-1">
                     No decisions recorded yet. Log choices and rationale as you evaluate options.
                   </p>
                 ) : (
@@ -1701,18 +1701,18 @@ export default function ThreadsWorkspaceView({
                     {currentState.decisions.map((d) => {
                       const badge =
                         d.outcome === 'decided'
-                          ? 'bg-[#E8F5EB] text-[#215E31]'
+                          ? 'bg-[#DCECE5] text-[#173B35]'
                           : d.outcome === 'revisit'
-                            ? 'bg-[#FBF0D9] text-[#8B4B12]'
+                            ? 'bg-[#FDF0E2] text-[#9E6122]'
                             : 'bg-[#E9F2FC] text-[#1D548C]';
                       return (
                         <article
                           key={d.id}
-                          className="rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] px-4 py-3 flex items-start justify-between gap-3"
+                          className="rounded-2xl bg-card-white border border-card-border px-4 py-3 flex items-start justify-between gap-3"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <h4 className="text-[14px] font-bold text-[#2E1412]">{d.title}</h4>
+                              <h4 className="text-[14px] font-bold text-charcoal">{d.title}</h4>
                               <button
                                 type="button"
                                 onClick={() => handleCycleDecisionOutcome(d.id)}
@@ -1723,7 +1723,7 @@ export default function ThreadsWorkspaceView({
                               </button>
                             </div>
                             {d.rationale && (
-                              <p className="text-[12.5px] text-[#6B5650] mt-1 leading-relaxed">
+                              <p className="text-[12.5px] text-body mt-1 leading-relaxed">
                                 {d.rationale}
                               </p>
                             )}
@@ -1732,7 +1732,7 @@ export default function ThreadsWorkspaceView({
                             type="button"
                             onClick={() => handleDeleteDecision(d.id)}
                             aria-label="Delete decision"
-                            className="p-1.5 rounded-lg text-[#8E7A74] hover:text-[#9A3224] hover:bg-[#FCEEEA] transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate hover:text-[#B42318] hover:bg-[#FEF3F2] transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1748,37 +1748,37 @@ export default function ThreadsWorkspaceView({
               <div className="space-y-4 pt-1">
                 <form
                   onSubmit={handleAddNextStep}
-                  className="flex items-center gap-2 rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] px-3.5 py-2.5 shadow-[0_1px_6px_rgba(46,20,18,0.03)]"
+                  className="flex items-center gap-2 rounded-2xl bg-card-white border border-card-border px-3.5 py-2.5 shadow-2xs"
                 >
-                  <Plus className="w-4 h-4 text-[#EB6E2D] flex-shrink-0" />
+                  <Plus className="w-4 h-4 text-primary flex-shrink-0" />
                   <input
                     type="text"
                     value={nextStepLabel}
                     onChange={(e) => setNextStepLabel(e.target.value)}
                     placeholder="Add a next step for this thread..."
-                    className="flex-1 min-w-0 bg-transparent text-[13.5px] text-[#2E1412] placeholder:text-[#9A857E] focus:outline-none"
+                    className="flex-1 min-w-0 bg-transparent text-[13.5px] text-charcoal placeholder:text-slate focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={!nextStepLabel.trim()}
-                    className="px-3.5 py-1.5 rounded-full bg-[#FCE7D6] text-[#C65214] text-xs font-semibold disabled:opacity-45 hover:bg-[#F7D7BC] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="px-3.5 py-1.5 rounded-full bg-cream-fill text-charcoal text-xs font-semibold disabled:opacity-45 hover:bg-pale-teal/65 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     Add step
                   </button>
                 </form>
 
                 {currentState.nextSteps.length === 0 ? (
-                  <div className="rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] px-5 py-8 text-center">
-                    <Sparkles className="w-6 h-6 text-[#EB6E2D]/70 mx-auto mb-2" />
-                    <p className="text-[13.5px] font-semibold text-[#2E1412]">
+                  <div className="rounded-2xl bg-card-white border border-card-border px-5 py-8 text-center">
+                    <Sparkles className="w-6 h-6 text-warm-accent mx-auto mb-2" />
+                    <p className="text-[13.5px] font-semibold text-charcoal">
                       No next steps queued yet
                     </p>
-                    <p className="text-[12.5px] text-[#6B5650] mt-1">
+                    <p className="text-[12.5px] text-body mt-1">
                       Add concrete tasks above as you move this thread forward.
                     </p>
                   </div>
                 ) : (
-                  <div className="rounded-2xl bg-[#FFFCF7] border border-[#EAE1D3] divide-y divide-[#F2EAE0]">
+                  <div className="rounded-2xl bg-card-white border border-card-border divide-y divide-card-border">
                     {currentState.nextSteps.map((step) => (
                       <div
                         key={step.id}
@@ -1792,8 +1792,8 @@ export default function ThreadsWorkspaceView({
                           <span
                             className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 border transition-colors ${
                               step.completed
-                                ? 'bg-[#3C9A1E] border-[#3C9A1E] text-white'
-                                : 'bg-[#FFFCF7] border-[#9A857E]'
+                                ? 'bg-primary border-primary text-white'
+                                : 'bg-card-white border-slate'
                             }`}
                           >
                             {step.completed && <Check className="w-3 h-3" strokeWidth={2.75} />}
@@ -1801,8 +1801,8 @@ export default function ThreadsWorkspaceView({
                           <span
                             className={`text-[13.5px] leading-snug ${
                               step.completed
-                                ? 'line-through text-[#9A857E]'
-                                : 'text-[#2E1412] font-medium'
+                                ? 'line-through text-slate'
+                                : 'text-charcoal font-medium'
                             }`}
                           >
                             {step.label}
@@ -1813,7 +1813,7 @@ export default function ThreadsWorkspaceView({
                           type="button"
                           onClick={() => handleDeleteNextStep(step.id)}
                           aria-label="Remove step"
-                          className="p-1.5 rounded-lg text-[#8E7A74] hover:text-[#9A3224] hover:bg-[#FCEEEA] transition-colors cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate hover:text-[#B42318] hover:bg-[#FEF3F2] transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1825,24 +1825,24 @@ export default function ThreadsWorkspaceView({
             )}
 
             {/* Grounded Cross-Record Question Bar (retrieves across Captures, Notes, Decisions, Next Steps & Conversations) */}
-            <div className="pt-2 border-t border-[#EDE4D7] space-y-2.5">
+            <div className="pt-2 border-t border-card-border space-y-2.5">
               <form
                 onSubmit={handleAskAcrossThread}
-                className="flex items-center gap-2 rounded-full bg-[#FFFCF7] border border-[#E5DDD0] px-4 py-2 shadow-2xs focus-within:border-[#EB6E2D]/60"
+                className="flex items-center gap-2 rounded-full bg-card-white border border-card-border px-4 py-2 shadow-2xs focus-within:border-primary/60"
               >
-                <Sparkles className="w-4 h-4 text-[#EB6E2D] flex-shrink-0" />
+                <Sparkles className="w-4 h-4 text-warm-accent flex-shrink-0" />
                 <input
                   type="text"
                   value={askQuestion}
                   onChange={(e) => setAskQuestion(e.target.value)}
                   placeholder={`Ask across ${selectedThread.title} (captures, notes, decisions)...`}
-                  className="flex-1 min-w-0 bg-transparent text-[13px] text-[#2E1412] placeholder:text-[#8E7A74] focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-[13px] text-charcoal placeholder:text-slate focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={askLoading || !askQuestion.trim()}
                   aria-label="Ask across thread context"
-                  className="w-7 h-7 rounded-full bg-[#EB6E2D] text-white flex items-center justify-center disabled:opacity-40 hover:bg-[#D65E20] transition-colors cursor-pointer flex-shrink-0"
+                  className="w-7 h-7 rounded-full bg-primary hover:bg-primary-hover text-white flex items-center justify-center disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
                 >
                   {askLoading ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1853,13 +1853,13 @@ export default function ThreadsWorkspaceView({
               </form>
 
               {askAnswer && (
-                <div className="rounded-2xl bg-[#FFFCF7] border border-[#E6D7C3] p-4 space-y-2.5">
-                  <p className="text-[13px] text-[#2E1412] leading-relaxed whitespace-pre-wrap">
+                <div className="rounded-2xl bg-card-white border border-card-border p-4 space-y-2.5">
+                  <p className="text-[13px] text-charcoal leading-relaxed whitespace-pre-wrap">
                     {askAnswer.text}
                   </p>
                   {askAnswer.sources.length > 0 && (
-                    <div className="pt-2 border-t border-[#F2EAE0] flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-[#7D6660] mr-1">
+                    <div className="pt-2 border-t border-card-border flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate mr-1">
                         Sources checked:
                       </span>
                       {askAnswer.sources.map((src, i) =>
@@ -1868,14 +1868,14 @@ export default function ThreadsWorkspaceView({
                             key={`${src.captureId}-${i}`}
                             type="button"
                             onClick={() => onOpenCaptureDetail(src.captureId!)}
-                            className="px-2 py-0.5 rounded-full bg-[#F7F1E7] border border-[#E6DAC7] text-[11px] font-medium text-[#2E1412] hover:border-[#EB6E2D] cursor-pointer"
+                            className="px-2 py-0.5 rounded-full bg-cream-fill/60 border border-card-border text-[11px] font-medium text-charcoal hover:border-primary cursor-pointer"
                           >
                             {src.label} ({src.kind})
                           </button>
                         ) : (
                           <span
                             key={`src-${i}`}
-                            className="px-2 py-0.5 rounded-full bg-[#F7F1E7] text-[11px] text-[#5C4641]"
+                            className="px-2 py-0.5 rounded-full bg-[#E9EEE8] text-[11px] text-body"
                           >
                             {src.label} ({src.kind})
                           </span>

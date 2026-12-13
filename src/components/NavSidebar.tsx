@@ -14,6 +14,7 @@ import {
   Scan,
   Target,
   BarChart3,
+  User,
 } from 'lucide-react';
 import { useSidebar } from '../context/SidebarContext';
 import { useAuth } from '../context/AuthContext';
@@ -37,7 +38,7 @@ const navGroups: NavGroup[] = [
     groupName: 'MAIN',
     items: [
       { icon: Home, label: 'Home', path: '/' },
-      { icon: Compass, label: 'Discover', path: '/discover' },
+      { icon: Compass, label: 'Discover', path: '/discover', tourId: 'discover' },
       { icon: Target, label: 'Tracking', path: '/tracking', tourId: 'tracking' },
       { icon: MessageSquare, label: 'Chats', path: '/chats', tourId: 'chats' },
       { icon: Scan, label: 'Captures', path: '/captures' },
@@ -51,8 +52,14 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-const footerNavItems = [
-  { icon: HelpCircle, label: 'Help & Docs', path: '/docs' },
+const footerNavItems: Array<{
+  icon: any;
+  label: string;
+  path: string;
+  tourId?: string;
+  externalHref?: string;
+}> = [
+  { icon: HelpCircle, label: 'Help & Docs', path: '/docs', externalHref: 'https://docs.clnch.tech/' },
   { icon: Settings, label: 'Settings', path: '/settings', tourId: 'settings' },
 ];
 
@@ -126,7 +133,7 @@ function LogoutButton({ isOpen }: { isOpen: boolean }) {
   return (
     <button
       onClick={() => signOut()}
-      className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 hover:text-red-300 transition-colors cursor-pointer ${
+      className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm text-[#B42318] hover:bg-[#FEF3F2] hover:text-[#912018] transition-colors cursor-pointer rounded-xl ${
         !isOpen ? 'justify-center' : ''
       }`}
     >
@@ -277,7 +284,6 @@ export default function NavSidebar() {
 
   return (
     <aside
-      data-tour="discover"
       style={{
         width,
         transition: 'width 200ms cubic-bezier(0.4, 0, 0.2, 1)',
@@ -415,17 +421,16 @@ export default function NavSidebar() {
                     aria-haspopup={isChatsNav ? 'menu' : undefined}
                     aria-current={active ? 'page' : undefined}
                     style={{
-                      color: active
-                        ? 'var(--color-accent)'
-                        : highlighted
+                      color: highlighted
                         ? 'var(--sidebar-text-strong)'
                         : 'var(--sidebar-text)',
                       backgroundColor: active
-                        ? 'var(--color-accent-subtle, rgba(244,115,22,0.12))'
+                        ? 'var(--sidebar-active-bg)'
                         : highlighted
                         ? 'var(--sidebar-hover-bg)'
                         : 'transparent',
                       fontWeight: highlighted ? 600 : 500,
+                      boxShadow: active ? 'inset 3px 0 0 var(--color-primary, #244B3F)' : 'none',
                     }}
                     onMouseEnter={(e) => {
                       if (!highlighted) {
@@ -439,11 +444,15 @@ export default function NavSidebar() {
                         e.currentTarget.style.color = 'var(--sidebar-text)';
                       }
                     }}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer ${
                       !expanded ? 'justify-center' : ''
                     }`}
                   >
-                    <Icon className="w-[17px] h-[17px] flex-shrink-0" aria-hidden="true" />
+                    <Icon
+                      className="w-[17px] h-[17px] flex-shrink-0"
+                      style={{ color: active ? 'var(--color-primary, #244B3F)' : undefined }}
+                      aria-hidden="true"
+                    />
                     {expanded && (
                       <span className="whitespace-nowrap overflow-hidden truncate">{label}</span>
                     )}
@@ -468,17 +477,28 @@ export default function NavSidebar() {
                 aria-label="Usage Intelligence"
                 aria-current={isActive('/admin/usage') ? 'page' : undefined}
                 style={{
-                  color: isActive('/admin/usage') ? 'var(--color-accent)' : 'var(--sidebar-text)',
+                  color: isActive('/admin/usage')
+                    ? 'var(--sidebar-text-strong)'
+                    : 'var(--sidebar-text)',
                   backgroundColor: isActive('/admin/usage')
-                    ? 'var(--color-accent-subtle, rgba(244,115,22,0.12))'
+                    ? 'var(--sidebar-active-bg)'
                     : 'transparent',
                   fontWeight: isActive('/admin/usage') ? 600 : 500,
+                  boxShadow: isActive('/admin/usage')
+                    ? 'inset 3px 0 0 var(--color-primary, #244B3F)'
+                    : 'none',
                 }}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange cursor-pointer hover:bg-cream-fill ${
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer hover:bg-cream-fill ${
                   !expanded ? 'justify-center' : ''
                 }`}
               >
-                <BarChart3 className="w-[17px] h-[17px] flex-shrink-0" aria-hidden="true" />
+                <BarChart3
+                  className="w-[17px] h-[17px] flex-shrink-0"
+                  style={{
+                    color: isActive('/admin/usage') ? 'var(--color-primary, #244B3F)' : undefined,
+                  }}
+                  aria-hidden="true"
+                />
                 {expanded && (
                   <span className="whitespace-nowrap overflow-hidden truncate">Usage Intelligence</span>
                 )}
@@ -492,8 +512,42 @@ export default function NavSidebar() {
       <div className="px-2 pb-3 pt-1 flex-shrink-0 space-y-0.5">
         <div className="mx-1 mb-2 h-px bg-gradient-to-r from-charcoal/14 via-charcoal/6 to-transparent" />
 
-        {footerNavItems.map(({ icon: Icon, label, path, tourId }) => {
-          const active = isActive(path);
+        {footerNavItems.map(({ icon: Icon, label, path, tourId, externalHref }) => {
+          const active = !externalHref && isActive(path);
+          if (externalHref) {
+            return (
+              <NavTooltip key={path} label={label} show={!expanded}>
+                <a
+                  href={externalHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={label}
+                  style={{
+                    color: 'var(--sidebar-text)',
+                    backgroundColor: 'transparent',
+                    fontWeight: 500,
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = 'var(--sidebar-hover-bg)';
+                    e.currentTarget.style.color = 'var(--sidebar-text-strong)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = 'transparent';
+                    e.currentTarget.style.color = 'var(--sidebar-text)';
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange cursor-pointer ${
+                    !expanded ? 'justify-center' : ''
+                  }`}
+                >
+                  <Icon className="w-[17px] h-[17px] flex-shrink-0" aria-hidden="true" />
+                  {expanded && (
+                    <span className="whitespace-nowrap overflow-hidden truncate">{label}</span>
+                  )}
+                </a>
+              </NavTooltip>
+            );
+          }
+
           return (
             <NavTooltip key={path} label={label} show={!expanded}>
               <button
@@ -503,11 +557,10 @@ export default function NavSidebar() {
                 aria-label={label}
                 aria-current={active ? 'page' : undefined}
                 style={{
-                  color: active ? 'var(--color-accent)' : 'var(--sidebar-text)',
-                  backgroundColor: active
-                    ? 'var(--color-accent-subtle, rgba(244,115,22,0.12))'
-                    : 'transparent',
+                  color: active ? 'var(--sidebar-text-strong)' : 'var(--sidebar-text)',
+                  backgroundColor: active ? 'var(--sidebar-active-bg)' : 'transparent',
                   fontWeight: active ? 600 : 500,
+                  boxShadow: active ? 'inset 3px 0 0 var(--color-primary, #244B3F)' : 'none',
                 }}
                 onMouseEnter={(e) => {
                   if (!active) {
@@ -521,11 +574,15 @@ export default function NavSidebar() {
                     e.currentTarget.style.color = 'var(--sidebar-text)';
                   }
                 }}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange cursor-pointer ${
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer ${
                   !expanded ? 'justify-center' : ''
                 }`}
               >
-                <Icon className="w-[17px] h-[17px] flex-shrink-0" aria-hidden="true" />
+                <Icon
+                  className="w-[17px] h-[17px] flex-shrink-0"
+                  style={{ color: active ? 'var(--color-primary, #244B3F)' : undefined }}
+                  aria-hidden="true"
+                />
                 {expanded && (
                   <span className="whitespace-nowrap overflow-hidden truncate">{label}</span>
                 )}
@@ -546,7 +603,7 @@ export default function NavSidebar() {
                 !expanded ? 'justify-center' : ''
               }`}
             >
-              <div className="w-7 h-7 rounded-full bg-burnt-orange/15 border border-burnt-orange/30 text-burnt-orange flex items-center justify-center font-bold text-xs flex-shrink-0">
+              <div className="w-7 h-7 rounded-full bg-cream-fill border border-sage-accent/45 text-charcoal flex items-center justify-center font-bold text-xs flex-shrink-0">
                 {(onboardingProfile.fullName?.[0] || user?.email?.[0] || 'U').toUpperCase()}
               </div>
               {expanded && (
@@ -567,7 +624,9 @@ export default function NavSidebar() {
 
           {profileOpen && (
             <div
-              className={`absolute bottom-full mb-2 w-48 rounded-xl shadow-xl z-50 py-1.5 animate-fade-in ${
+              role="menu"
+              aria-label="Profile options"
+              className={`absolute bottom-full mb-2 w-48 rounded-2xl shadow-xl z-50 p-1.5 animate-fade-in ${
                 expanded ? 'left-0' : 'left-full ml-2'
               }`}
               style={{
@@ -575,23 +634,23 @@ export default function NavSidebar() {
                 border: '1px solid var(--sidebar-border)',
               }}
             >
-              <div className="px-3 py-2 border-b border-card-border/60">
-                <p className="text-xs font-bold text-charcoal truncate">
-                  {onboardingProfile.fullName || 'User Profile'}
-                </p>
-                <p className="text-[10px] text-slate/70 truncate">{user?.email}</p>
-              </div>
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => {
                   setProfileOpen(false);
-                  navigate('/settings');
+                  navigate('/profile');
                 }}
-                className="w-full text-left px-3 py-2 text-xs text-charcoal hover:bg-cream-fill transition-colors flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-3 py-2.5 rounded-xl text-[13px] font-medium text-charcoal hover:bg-cream-fill transition-colors flex items-center gap-2.5 cursor-pointer"
               >
-                <Settings className="w-3.5 h-3.5 text-slate" />
-                <span>Account & Preferences</span>
+                <User className="w-4 h-4 text-slate" />
+                <span>View profile</span>
               </button>
+
+              <div className="px-2 my-1" aria-hidden="true">
+                <div className="recents-faded-dashes" />
+              </div>
+
               <LogoutButton isOpen={true} />
             </div>
           )}
@@ -651,7 +710,7 @@ export default function NavSidebar() {
                     setRecentsOpen(false);
                     navigate('/chats?new=1');
                   }}
-                  className="w-full px-3 py-1.5 rounded-xl text-xs font-medium bg-burnt-orange text-white hover:opacity-90 transition-opacity cursor-pointer"
+                  className="w-full px-3 py-1.5 rounded-xl text-xs font-medium bg-primary hover:bg-primary-hover text-white transition-colors cursor-pointer"
                 >
                   Start a new chat
                 </button>

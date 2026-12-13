@@ -12,6 +12,7 @@ import ChatsPage from './pages/ChatsPage';
 import DiscoverPage from './pages/DiscoverPage';
 import TrackingPage from './pages/TrackingPage';
 import SettingsPage from './pages/SettingsPage';
+import ProfilePage from './pages/ProfilePage';
 import DocsPage from './pages/DocsPage';
 import WorkflowsPage from './pages/WorkflowsPage';
 import ExtensionsPage from './pages/ExtensionsPage';
@@ -20,6 +21,7 @@ import CapturesPage from './pages/CapturesPage';
 import AdminUsagePage from './pages/AdminUsagePage';
 import AuthPage from './pages/AuthPage';
 import OnboardingWizard from './pages/OnboardingWizard';
+import PublicProfilePage from './pages/PublicProfilePage';
 import SpotlightTour from './components/SpotlightTour';
 import AnalyticsConsentBanner from './components/AnalyticsConsentBanner';
 import { analytics } from './services/analytics';
@@ -68,6 +70,7 @@ function Layout() {
             <Route path="/recap" element={<WrapPage />} />
             <Route path="/extensions" element={<ExtensionsPage />} />
             <Route path="/docs" element={<DocsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/admin/usage" element={<AdminUsagePage />} />
           </Routes>
@@ -91,12 +94,14 @@ const ROUTE_TITLES: Record<string, string> = {
   '/recap': 'Weekly Recap | Clnch.tech',
   '/extensions': 'Extensions | Clnch.tech',
   '/docs': 'Help & Docs | Clnch.tech',
+  '/profile': 'Profile | Clnch.tech',
   '/settings': 'Settings | Clnch.tech',
   '/admin/usage': 'Usage Intelligence | Clnch.tech',
   '/onboarding': 'Onboarding | Clnch.tech',
 };
 
 function resolveDocumentTitle(pathname: string, isAuthenticated: boolean): string {
+  if (pathname.startsWith('/u/')) return 'Member Profile | Clnch.tech';
   if (!isAuthenticated) {
     if (pathname === '/login') return 'Login | Clnch.tech';
     if (pathname === '/register') return 'Sign Up | Clnch.tech';
@@ -108,7 +113,7 @@ function resolveDocumentTitle(pathname: string, isAuthenticated: boolean): strin
 
 function AppRoutes() {
   const { user, loading } = useAuth();
-  const { completed } = useOnboarding();
+  const { completed, loading: onboardingLoading } = useOnboarding();
   const location = useLocation();
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
 
@@ -133,7 +138,7 @@ function AppRoutes() {
     analytics.trackPageView(location.pathname, title);
   }, [location.pathname, user]);
 
-  if (loading || showLaunchSplash) {
+  if (loading || (user && onboardingLoading) || showLaunchSplash) {
     return (
       <div className="min-h-[100dvh] bg-cream flex flex-col items-center justify-center gap-3 px-6">
         <ClnchLogo
@@ -208,6 +213,7 @@ function AppRoutes() {
             )
           }
         />
+        <Route path="/u/:handle" element={<PublicProfilePage />} />
         <Route
           path="/*"
           element={

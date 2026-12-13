@@ -192,12 +192,12 @@ export default function FastCaptureFAB() {
         aria-expanded={modalOpen}
         aria-label={modalOpen ? 'Close capture pad' : 'Bring to CLNCH'}
         title="Bring to CLNCH"
-        className="fixed bottom-6 right-6 z-[155] w-14 h-14 rounded-full active:scale-95 flex items-center justify-center group text-white shadow-lg transition-all duration-150 hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 cursor-pointer"
+        className="fixed bottom-6 right-6 z-[155] w-14 h-14 rounded-full active:scale-95 flex items-center justify-center group text-white shadow-lg transition-all duration-150 hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 cursor-pointer"
         style={{
-          backgroundColor: modalOpen ? '#215B52' : 'var(--color-accent)',
+          backgroundColor: modalOpen ? '#173B35' : 'var(--color-primary, #244B3F)',
           boxShadow: modalOpen
-            ? '0 6px 22px rgba(33, 91, 82, 0.28)'
-            : '0 4px 20px var(--color-accent-subtle, rgba(0, 0, 0, 0.25))',
+            ? '0 8px 24px rgba(23, 59, 53, 0.28)'
+            : '0 6px 20px rgba(23, 59, 53, 0.22)',
         }}
       >
         <Plus

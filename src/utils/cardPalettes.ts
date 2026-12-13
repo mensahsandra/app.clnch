@@ -14,8 +14,8 @@ export interface CardPaletteTokens {
 }
 
 export const CARD_TEXT_TOKENS = {
-  title: '#252C27',
-  secondary: '#4F5751',
+  title: '#173B35',
+  secondary: '#34443D',
 } as const;
 
 export const CARD_PALETTE_ORDER: readonly CardPaletteId[] = [

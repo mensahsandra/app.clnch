@@ -172,7 +172,7 @@ export default function FoundPage() {
               <button
                 type="button"
                 onClick={() => navigate('/tracking')}
-                className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#B85712] hover:underline whitespace-nowrap flex-shrink-0 cursor-pointer"
+                className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-primary hover:underline whitespace-nowrap flex-shrink-0 cursor-pointer"
               >
                 <Target className="w-3.5 h-3.5" />
                 <span>Tracking view</span>

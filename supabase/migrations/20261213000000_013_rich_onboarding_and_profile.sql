@@ -1,0 +1,22 @@
+-- Rich CV-first onboarding & profile storage extension
+ALTER TABLE user_profiles
+  ADD COLUMN IF NOT EXISTS first_name TEXT,
+  ADD COLUMN IF NOT EXISTS last_name TEXT,
+  ADD COLUMN IF NOT EXISTS phone_country_code TEXT,
+  ADD COLUMN IF NOT EXISTS phone_number TEXT,
+  ADD COLUMN IF NOT EXISTS linkedin_url TEXT,
+  ADD COLUMN IF NOT EXISTS social_profiles JSONB DEFAULT '{}'::jsonb,
+  ADD COLUMN IF NOT EXISTS experiences JSONB DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS educations JSONB DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS country TEXT,
+  ADD COLUMN IF NOT EXISTS country_code TEXT,
+  ADD COLUMN IF NOT EXISTS city TEXT,
+  ADD COLUMN IF NOT EXISTS region TEXT,
+  ADD COLUMN IF NOT EXISTS primary_location_confirmed BOOLEAN DEFAULT false,
+  ADD COLUMN IF NOT EXISTS goal_categories TEXT[] DEFAULT '{}',
+  ADD COLUMN IF NOT EXISTS notes TEXT,
+  ADD COLUMN IF NOT EXISTS cv_file_name TEXT,
+  ADD COLUMN IF NOT EXISTS accepted_privacy BOOLEAN DEFAULT false,
+  ADD COLUMN IF NOT EXISTS accepted_terms BOOLEAN DEFAULT false,
+  ADD COLUMN IF NOT EXISTS accepted_policies_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS profile_data JSONB DEFAULT '{}'::jsonb;
