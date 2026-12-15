@@ -15,6 +15,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import ClnchLogo from './ClnchLogo';
+import PaperAirplaneIcon from './PaperAirplaneIcon';
 import VoiceProfileCapture from './VoiceProfileCapture';
 
 interface SidebarProps {
@@ -193,7 +194,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         <div className="card p-4 space-y-3">
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 bg-gradient-to-br from-burnt-orange to-orange-400 rounded-md flex items-center justify-center">
-              <Sparkles className="w-3.5 h-3.5 text-white" />
+              <PaperAirplaneIcon className="w-3.5 h-3.5 text-white" />
             </div>
             <span className="text-sm font-medium text-charcoal">AI Coach</span>
           </div>

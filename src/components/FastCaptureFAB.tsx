@@ -4,14 +4,24 @@ import { Plus } from 'lucide-react';
 import FastCaptureModal, { type CaptureData } from './FastCaptureModal';
 import { useFastCapture, type InteractiveCaptureProgress } from '../context/FastCaptureContext';
 import { useAuth } from '../context/AuthContext';
+import { useOnboarding } from '../context/OnboardingContext';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
 import { saveStoredCaptureMeta, type CaptureMediaType } from '../services/captureService';
+import {
+  classifyContentDomain,
+  getActiveStoredGoals,
+  linkItemToGoal,
+  matchClassificationToGoal,
+  unlinkItemFromGoal,
+  type StoredGoal,
+} from '../services/goalService';
 import { analytics } from '../services/analytics';
 
 export default function FastCaptureFAB() {
   const [modalOpen, setModalOpen] = useState(false);
   const { captureUrlInteractive } = useFastCapture();
   const { user } = useAuth();
+  const { profile } = useOnboarding();
   const navigate = useNavigate();
 
   const handleSubmit = async (
@@ -54,6 +64,7 @@ export default function FastCaptureFAB() {
           description: data.description,
           categoryHints: data.categoryHints,
           screenshots: data.screenshots,
+          goalChoice: data.goalChoice,
         },
         onProgress
       );
@@ -149,10 +160,53 @@ export default function FastCaptureFAB() {
       createdAt: session.created_at || new Date().toISOString(),
     });
 
+    const activeGoals = getActiveStoredGoals(user?.id, profile);
+    const classification = classifyContentDomain({
+      title: displayTitle,
+      org: sourceLabel,
+      category: data.categoryHints?.[0],
+      description: data.description,
+      url: data.link,
+      whyNote: data.whyNote,
+    });
+    const goalChoice = data.goalChoice || 'auto';
+    let matchedGoal: StoredGoal | null = null;
+    if (goalChoice === 'none') {
+      unlinkItemFromGoal(user?.id, 'session', session.id);
+    } else if (goalChoice !== 'auto') {
+      const chosen = activeGoals.find((g) => g.id === goalChoice) || null;
+      if (chosen) {
+        matchedGoal = chosen;
+        linkItemToGoal(user?.id, {
+          goalId: chosen.id,
+          itemType: 'session',
+          itemId: session.id,
+          title: displayTitle,
+          linkedBy: 'user',
+        });
+      }
+    } else {
+      const domainMatch = matchClassificationToGoal(activeGoals, classification);
+      if (domainMatch) {
+        matchedGoal = domainMatch;
+        linkItemToGoal(user?.id, {
+          goalId: domainMatch.id,
+          itemType: 'session',
+          itemId: session.id,
+          title: displayTitle,
+          linkedBy: 'auto_matched',
+        });
+      } else {
+        unlinkItemFromGoal(user?.id, 'session', session.id);
+      }
+    }
+
     onProgress?.({
       stage: 'complete',
       hostname: sourceLabel,
       sessionId: session.id,
+      matchedGoal,
+      classification,
       preview: {
         title: displayTitle,
         siteName: sourceLabel,

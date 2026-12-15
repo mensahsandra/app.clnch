@@ -98,6 +98,19 @@ export function resolveTimeWindow(filter?: UsageAnalyticsFilter): {
   return { preset: '30d', startDate: start, endDate: now };
 }
 
+function isMissingUsageTableError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code || '').toUpperCase();
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    msg.includes('could not find the table') ||
+    msg.includes('schema cache') ||
+    (msg.includes('relation') && msg.includes('does not exist'))
+  );
+}
+
 export class UsageLedgerStore {
   private readonly storeFilePath: string;
   private readonly legacyGovernanceFilePath: string;
@@ -105,6 +118,9 @@ export class UsageLedgerStore {
   private readonly enforceProdDatabase: boolean;
   private readonly allowLocalFileFallback: boolean;
   private readonly lockQueues = new Map<string, Promise<unknown>>();
+  private supabaseSchemaMissingUntil = 0;
+  private hasLoggedMissingSchemaWarning = false;
+  private ephemeralFallbackState: PersistedUsageState | null = null;
 
   constructor(options?: {
     storeFilePath?: string;
@@ -121,8 +137,37 @@ export class UsageLedgerStore {
       options?.allowLocalFileFallback ?? process.env.ALLOW_LOCAL_USAGE_FILE_FALLBACK === 'true';
   }
 
+  private canUseLocalFileFallback(): boolean {
+    return !this.enforceProdDatabase || this.allowLocalFileFallback;
+  }
+
+  private handleMissingSupabaseTable(
+    error: { code?: string; message?: string } | null | undefined,
+    tableName: string
+  ): boolean {
+    if (!isMissingUsageTableError(error)) return false;
+    this.supabaseSchemaMissingUntil = Date.now() + 5 * 60_000;
+    if (!this.hasLoggedMissingSchemaWarning) {
+      this.hasLoggedMissingSchemaWarning = true;
+      console.warn(
+        `[CLNCH Usage Ledger] Supabase table public.${tableName} is not in the schema cache; using fallback usage store until migration 010_usage_intelligence_ledger.sql is applied.`
+      );
+    }
+    return true;
+  }
+
+  private getEphemeralState(): PersistedUsageState {
+    if (!this.ephemeralFallbackState) {
+      this.ephemeralFallbackState = this.createInitialState();
+    }
+    return this.ephemeralFallbackState;
+  }
+
   public getPersistenceBackend(): 'supabase' | 'local_dev_file' | 'unconfigured_prod_error' {
     if (this.useSupabase && getServerSupabaseClient()) {
+      if (this.supabaseSchemaMissingUntil > Date.now() && this.canUseLocalFileFallback()) {
+        return 'local_dev_file';
+      }
       return 'supabase';
     }
     if (this.enforceProdDatabase && !this.allowLocalFileFallback) {
@@ -292,12 +337,98 @@ export class UsageLedgerStore {
     fs.renameSync(tmpPath, this.storeFilePath);
   }
 
+  private async readFallbackState(): Promise<{
+    events: UsageEvent[];
+    pricingConfigs: ProviderPricingConfig[];
+    alertRules: UsageAlertRule[];
+    alerts: UsageAlert[];
+    reconciliations: BillingReconciliationRecord[];
+    backend: 'local_dev_file';
+  }> {
+    if (this.canUseLocalFileFallback()) {
+      return this.withMutex('__local_usage__', async () => {
+        const state = this.readLocalState();
+        return {
+          events: [...state.events],
+          pricingConfigs: [...state.pricingConfigs],
+          alertRules: [...state.alertRules],
+          alerts: [...state.alerts],
+          reconciliations: [...state.reconciliations],
+          backend: 'local_dev_file',
+        };
+      });
+    }
+    const state = this.getEphemeralState();
+    return {
+      events: [...state.events],
+      pricingConfigs: [...state.pricingConfigs],
+      alertRules: [...state.alertRules],
+      alerts: [...state.alerts],
+      reconciliations: [...state.reconciliations],
+      backend: 'local_dev_file',
+    };
+  }
+
+  private async writeFallbackEvent(event: UsageEvent): Promise<UsageAlert[]> {
+    let newAlerts: UsageAlert[] = [];
+    if (this.canUseLocalFileFallback()) {
+      await this.withMutex('__local_usage__', async () => {
+        const state = this.readLocalState();
+        state.events.push(event);
+        try {
+          newAlerts = evaluateAlertsForEvent({
+            latestEvent: event,
+            allEvents: state.events,
+            rules: state.alertRules,
+            existingAlerts: state.alerts,
+          });
+          if (newAlerts.length > 0) {
+            state.alerts.unshift(...newAlerts);
+            if (state.alerts.length > 500) {
+              state.alerts = state.alerts.slice(0, 500);
+            }
+          }
+        } catch {
+          // Non-blocking
+        }
+        this.writeLocalState(state);
+      });
+      return newAlerts;
+    }
+
+    const state = this.getEphemeralState();
+    state.events.push(event);
+    if (state.events.length > 5000) {
+      state.events = state.events.slice(-5000);
+    }
+    try {
+      newAlerts = evaluateAlertsForEvent({
+        latestEvent: event,
+        allEvents: state.events,
+        rules: state.alertRules,
+        existingAlerts: state.alerts,
+      });
+      if (newAlerts.length > 0) {
+        state.alerts.unshift(...newAlerts);
+        if (state.alerts.length > 500) {
+          state.alerts = state.alerts.slice(0, 500);
+        }
+      }
+    } catch {
+      // Non-blocking
+    }
+    return newAlerts;
+  }
+
   private async loadPricingConfigs(): Promise<ProviderPricingConfig[]> {
     const backend = this.getPersistenceBackend();
-    if (backend === 'supabase') {
+    if (backend === 'supabase' && this.supabaseSchemaMissingUntil <= Date.now()) {
       const supabase = getServerSupabaseClient()!;
       const defaults = getDefaultPricingConfigs();
       const { data, error } = await supabase.from('provider_pricing_configs').select('*');
+      if (this.handleMissingSupabaseTable(error, 'provider_pricing_configs')) {
+        return (await this.readFallbackState()).pricingConfigs;
+      }
       if (!error && Array.isArray(data) && data.length > 0) {
         const dbRows: ProviderPricingConfig[] = data.map((r: any) => ({
           id: r.id,
@@ -321,6 +452,10 @@ export class UsageLedgerStore {
       return defaults;
     }
 
+    if (backend === 'supabase') {
+      return (await this.readFallbackState()).pricingConfigs;
+    }
+
     if (backend === 'local_dev_file') {
       return this.withMutex('__local_usage__', async () => {
         const state = this.readLocalState();
@@ -341,7 +476,7 @@ export class UsageLedgerStore {
   }> {
     const backend = this.assertWriteBackendAvailable();
 
-    if (backend === 'supabase') {
+    if (backend === 'supabase' && this.supabaseSchemaMissingUntil <= Date.now()) {
       const supabase = getServerSupabaseClient()!;
       let eventsQuery = supabase
         .from('usage_events')
@@ -362,6 +497,10 @@ export class UsageLedgerStore {
           .order('created_at', { ascending: false })
           .limit(100),
       ]);
+
+      if (this.handleMissingSupabaseTable(eventsRes.error, 'usage_events')) {
+        return this.readFallbackState();
+      }
 
       const mapEvent = (r: any): UsageEvent => ({
         id: r.id,
@@ -465,6 +604,10 @@ export class UsageLedgerStore {
         reconciliations,
         backend: 'supabase',
       };
+    }
+
+    if (backend === 'supabase') {
+      return this.readFallbackState();
     }
 
     return this.withMutex('__local_usage__', async () => {
@@ -578,8 +721,9 @@ export class UsageLedgerStore {
     };
 
     let newAlerts: UsageAlert[] = [];
+    let effectiveBackend: 'supabase' | 'local_dev_file' = backend;
 
-    if (backend === 'supabase') {
+    if (backend === 'supabase' && this.supabaseSchemaMissingUntil <= Date.now()) {
       const supabase = getServerSupabaseClient()!;
       const { error: insertErr } = await supabase.from('usage_events').insert({
         id: event.id,
@@ -612,7 +756,12 @@ export class UsageLedgerStore {
       });
 
       if (insertErr) {
-        console.error('[CLNCH Usage Ledger] Failed inserting into Supabase usage_events:', insertErr.message);
+        if (this.handleMissingSupabaseTable(insertErr, 'usage_events')) {
+          newAlerts = await this.writeFallbackEvent(event);
+          effectiveBackend = 'local_dev_file';
+        } else {
+          console.error('[CLNCH Usage Ledger] Failed inserting into Supabase usage_events:', insertErr.message);
+        }
       } else {
         // Non-blocking alert check
         try {
@@ -649,28 +798,8 @@ export class UsageLedgerStore {
         }
       }
     } else {
-      await this.withMutex('__local_usage__', async () => {
-        const state = this.readLocalState();
-        // Append-only: never overwrite or mutate previous events
-        state.events.push(event);
-        try {
-          newAlerts = evaluateAlertsForEvent({
-            latestEvent: event,
-            allEvents: state.events,
-            rules: state.alertRules,
-            existingAlerts: state.alerts,
-          });
-          if (newAlerts.length > 0) {
-            state.alerts.unshift(...newAlerts);
-            if (state.alerts.length > 500) {
-              state.alerts = state.alerts.slice(0, 500);
-            }
-          }
-        } catch {
-          // Non-blocking
-        }
-        this.writeLocalState(state);
-      });
+      newAlerts = await this.writeFallbackEvent(event);
+      effectiveBackend = 'local_dev_file';
     }
 
     return {
@@ -688,7 +817,7 @@ export class UsageLedgerStore {
         confirmedCostUsd: event.confirmedCostUsd,
         billingStatus: event.billingStatus,
         pricingSource: event.pricingSource,
-        persistenceBackend: backend,
+        persistenceBackend: effectiveBackend,
       },
       newAlerts,
     };
@@ -1220,9 +1349,9 @@ export class UsageLedgerStore {
       updatedAt: nowIso,
     };
 
-    if (backend === 'supabase') {
+    if (backend === 'supabase' && this.supabaseSchemaMissingUntil <= Date.now()) {
       const supabase = getServerSupabaseClient()!;
-      await supabase.from('provider_pricing_configs').upsert(
+      const { error } = await supabase.from('provider_pricing_configs').upsert(
         {
           id: saved.id,
           provider: saved.provider,
@@ -1239,6 +1368,20 @@ export class UsageLedgerStore {
         },
         { onConflict: 'provider,capability_or_model' }
       );
+      if (!this.handleMissingSupabaseTable(error, 'provider_pricing_configs')) {
+        return saved;
+      }
+    }
+
+    if (!this.canUseLocalFileFallback()) {
+      const state = this.getEphemeralState();
+      const idx = state.pricingConfigs.findIndex(
+        (c) =>
+          c.provider.toLowerCase() === saved.provider &&
+          c.capabilityOrModel.toLowerCase() === saved.capabilityOrModel.toLowerCase()
+      );
+      if (idx >= 0) state.pricingConfigs[idx] = saved;
+      else state.pricingConfigs.push(saved);
       return saved;
     }
 
@@ -1266,9 +1409,9 @@ export class UsageLedgerStore {
       updatedAt: new Date().toISOString(),
     };
 
-    if (backend === 'supabase') {
+    if (backend === 'supabase' && this.supabaseSchemaMissingUntil <= Date.now()) {
       const supabase = getServerSupabaseClient()!;
-      await supabase.from('usage_alert_rules').upsert({
+      const { error } = await supabase.from('usage_alert_rules').upsert({
         id: updated.id,
         rule_type: updated.ruleType,
         name: updated.name,
@@ -1281,6 +1424,16 @@ export class UsageLedgerStore {
         updated_by: updated.updatedBy || null,
         updated_at: updated.updatedAt,
       });
+      if (!this.handleMissingSupabaseTable(error, 'usage_alert_rules')) {
+        return updated;
+      }
+    }
+
+    if (!this.canUseLocalFileFallback()) {
+      const state = this.getEphemeralState();
+      const idx = state.alertRules.findIndex((r) => r.id === updated.id);
+      if (idx >= 0) state.alertRules[idx] = updated;
+      else state.alertRules.push(updated);
       return updated;
     }
 
@@ -1298,7 +1451,7 @@ export class UsageLedgerStore {
     const backend = this.assertWriteBackendAvailable();
     const nowIso = new Date().toISOString();
 
-    if (backend === 'supabase') {
+    if (backend === 'supabase' && this.supabaseSchemaMissingUntil <= Date.now()) {
       const supabase = getServerSupabaseClient()!;
       const { error } = await supabase
         .from('usage_alerts')
@@ -1308,7 +1461,19 @@ export class UsageLedgerStore {
           acknowledged_at: nowIso,
         })
         .eq('id', alertId);
-      return !error;
+      if (!this.handleMissingSupabaseTable(error, 'usage_alerts')) {
+        return !error;
+      }
+    }
+
+    if (!this.canUseLocalFileFallback()) {
+      const state = this.getEphemeralState();
+      const found = state.alerts.find((a) => a.id === alertId);
+      if (!found) return false;
+      found.acknowledged = true;
+      found.acknowledgedBy = acknowledgedBy;
+      found.acknowledgedAt = nowIso;
+      return true;
     }
 
     return this.withMutex('__local_usage__', async () => {
@@ -1427,9 +1592,10 @@ export class UsageLedgerStore {
       existingAlerts: loaded.alerts,
     });
 
-    if (backend === 'supabase') {
+    let persistedToSupabase = false;
+    if (backend === 'supabase' && this.supabaseSchemaMissingUntil <= Date.now()) {
       const supabase = getServerSupabaseClient()!;
-      await supabase.from('billing_reconciliations').insert({
+      const { error: recInsertErr } = await supabase.from('billing_reconciliations').insert({
         id: reconciliation.id,
         provider: reconciliation.provider,
         period_start: reconciliation.periodStart,
@@ -1447,30 +1613,43 @@ export class UsageLedgerStore {
         created_at: reconciliation.createdAt,
       });
 
-      if (alertGenerated) {
-        await supabase.from('usage_alerts').insert({
-          id: alertGenerated.id,
-          rule_id: alertGenerated.ruleId || null,
-          rule_type: alertGenerated.ruleType,
-          severity: alertGenerated.severity,
-          title: alertGenerated.title,
-          message: alertGenerated.message,
-          provider: alertGenerated.provider || null,
-          metric_value: alertGenerated.metricValue,
-          threshold_value: alertGenerated.thresholdValue,
-          acknowledged: false,
-          created_at: alertGenerated.createdAt,
-        });
+      if (!this.handleMissingSupabaseTable(recInsertErr, 'billing_reconciliations')) {
+        persistedToSupabase = true;
+        if (alertGenerated) {
+          await supabase.from('usage_alerts').insert({
+            id: alertGenerated.id,
+            rule_id: alertGenerated.ruleId || null,
+            rule_type: alertGenerated.ruleType,
+            severity: alertGenerated.severity,
+            title: alertGenerated.title,
+            message: alertGenerated.message,
+            provider: alertGenerated.provider || null,
+            metric_value: alertGenerated.metricValue,
+            threshold_value: alertGenerated.thresholdValue,
+            acknowledged: false,
+            created_at: alertGenerated.createdAt,
+          });
+        }
       }
-    } else {
-      await this.withMutex('__local_usage__', async () => {
-        const state = this.readLocalState();
+    }
+
+    if (!persistedToSupabase) {
+      if (!this.canUseLocalFileFallback()) {
+        const state = this.getEphemeralState();
         state.reconciliations.unshift(reconciliation);
         if (alertGenerated) {
           state.alerts.unshift(alertGenerated);
         }
-        this.writeLocalState(state);
-      });
+      } else {
+        await this.withMutex('__local_usage__', async () => {
+          const state = this.readLocalState();
+          state.reconciliations.unshift(reconciliation);
+          if (alertGenerated) {
+            state.alerts.unshift(alertGenerated);
+          }
+          this.writeLocalState(state);
+        });
+      }
     }
 
     return { reconciliation, alertGenerated };

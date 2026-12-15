@@ -26,6 +26,7 @@ import {
   Link2,
   X,
 } from 'lucide-react';
+import PaperAirplaneIcon from './PaperAirplaneIcon';
 import CaptureTimelineCard, { type TimelineCaptureItem } from './CaptureTimelineCard';
 import type { ApplicationSession } from '../types';
 import {
@@ -1830,7 +1831,7 @@ export default function ThreadsWorkspaceView({
                 onSubmit={handleAskAcrossThread}
                 className="flex items-center gap-2 rounded-full bg-card-white border border-card-border px-4 py-2 shadow-2xs focus-within:border-primary/60"
               >
-                <Sparkles className="w-4 h-4 text-warm-accent flex-shrink-0" />
+                <PaperAirplaneIcon className="w-4 h-4 text-warm-accent flex-shrink-0" />
                 <input
                   type="text"
                   value={askQuestion}

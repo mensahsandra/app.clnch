@@ -19,9 +19,19 @@ import {
 } from '../services/intelligenceService';
 import { useOpportunities } from './OpportunitiesContext';
 import { useAuth } from './AuthContext';
+import { useOnboarding } from './OnboardingContext';
 import { supabase } from '../services/supabase';
 import { analytics } from '../services/analytics';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
+import {
+  classifyContentDomain,
+  getActiveStoredGoals,
+  linkItemToGoal,
+  matchClassificationToGoal,
+  unlinkItemFromGoal,
+  type ContentClassification,
+  type StoredGoal,
+} from '../services/goalService';
 import type { Opportunity } from '../types';
 
 type CaptureStatus = 'idle' | 'processing' | 'success' | 'error';
@@ -44,6 +54,8 @@ export interface InteractiveCaptureProgress {
   extraction?: ExtractionResult;
   opportunity?: Opportunity;
   sessionId?: string;
+  matchedGoal?: StoredGoal | null;
+  classification?: ContentClassification;
   error?: string;
 }
 
@@ -51,6 +63,7 @@ interface CaptureContext {
   description?: string;
   categoryHints?: string[];
   screenshots?: File[];
+  goalChoice?: 'auto' | 'none' | string;
 }
 
 interface FastCaptureContextValue {
@@ -62,7 +75,13 @@ interface FastCaptureContextValue {
     url: string,
     context?: CaptureContext,
     onProgress?: (progress: InteractiveCaptureProgress) => void
-  ) => Promise<{ sessionId: string; opportunity: Opportunity; extraction: ExtractionResult }>;
+  ) => Promise<{
+    sessionId: string;
+    opportunity: Opportunity;
+    extraction: ExtractionResult;
+    matchedGoal: StoredGoal | null;
+    classification: ContentClassification;
+  }>;
 }
 
 const FastCaptureContext = createContext<FastCaptureContextValue | null>(null);
@@ -116,6 +135,7 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState('');
   const { addOpportunity } = useOpportunities();
   const { user } = useAuth();
+  const { profile } = useOnboarding();
   const navigate = useNavigate();
 
   const dismiss = useCallback(() => {
@@ -217,6 +237,70 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
       }
       await appendSessionMessage(session.id, 'assistant', welcomeText);
 
+      // Classify captured opportunity and link cleanly ONLY when user explicitly selects
+      // a goal or when the classified domain strictly matches an existing user goal.
+      const classification = classifyContentDomain({
+        title: opp.title,
+        org: opp.org,
+        category: opp.category,
+        description: opp.description,
+        url: opp.link,
+        whyNote: context?.description,
+        requirements: opp.requirements,
+        awardValue: opp.award_value,
+      });
+
+      const activeGoals = getActiveStoredGoals(user?.id, profile);
+      const goalChoice = context?.goalChoice || 'auto';
+      let matchedGoal: StoredGoal | null = null;
+
+      if (goalChoice === 'none') {
+        unlinkItemFromGoal(user?.id, 'opportunity', opp.id);
+        unlinkItemFromGoal(user?.id, 'session', session.id);
+      } else if (goalChoice !== 'auto') {
+        const chosen = activeGoals.find((g) => g.id === goalChoice) || null;
+        if (chosen) {
+          matchedGoal = chosen;
+          linkItemToGoal(user?.id, {
+            goalId: chosen.id,
+            itemType: 'opportunity',
+            itemId: opp.id,
+            title: opp.title,
+            linkedBy: 'user',
+          });
+          linkItemToGoal(user?.id, {
+            goalId: chosen.id,
+            itemType: 'session',
+            itemId: session.id,
+            title: session.opportunity_title,
+            linkedBy: 'user',
+          });
+        }
+      } else {
+        const domainMatch = matchClassificationToGoal(activeGoals, classification);
+        if (domainMatch) {
+          matchedGoal = domainMatch;
+          linkItemToGoal(user?.id, {
+            goalId: domainMatch.id,
+            itemType: 'opportunity',
+            itemId: opp.id,
+            title: opp.title,
+            linkedBy: 'auto_matched',
+          });
+          linkItemToGoal(user?.id, {
+            goalId: domainMatch.id,
+            itemType: 'session',
+            itemId: session.id,
+            title: session.opportunity_title,
+            linkedBy: 'auto_matched',
+          });
+        } else {
+          // Do not fall back to unrelated goals (e.g. Career Search for Academic or Funding items)
+          unlinkItemFromGoal(user?.id, 'opportunity', opp.id);
+          unlinkItemFromGoal(user?.id, 'session', session.id);
+        }
+      }
+
       analytics.trackCaptureEvent('succeeded', {
         category: opp.category,
         hostname: (() => {
@@ -228,9 +312,9 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
         })(),
       });
 
-      return { session, opp };
+      return { session, opp, matchedGoal, classification };
     },
-    [addOpportunity, user]
+    [addOpportunity, user, profile]
   );
 
   const runCapture = useCallback(
@@ -344,7 +428,7 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
           retrievalMetadata: retrieveRes.retrievalMetadata,
         });
 
-        const { session, opp } = await persistCapturedOpportunity(
+        const { session, opp, matchedGoal, classification } = await persistCapturedOpportunity(
           extraction,
           checkRes.normalizedUrl,
           context
@@ -361,9 +445,11 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
           extraction,
           opportunity: opp,
           sessionId: session.id,
+          matchedGoal,
+          classification,
         });
 
-        return { sessionId: session.id, opportunity: opp, extraction };
+        return { sessionId: session.id, opportunity: opp, extraction, matchedGoal, classification };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Capture failed';
         analytics.trackCaptureEvent('failed', { error_message: msg });

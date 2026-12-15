@@ -25,9 +25,12 @@ import {
   Target,
   Check,
   Loader2,
+  Flag,
+  Unlink,
 } from 'lucide-react';
 import type { ApplicationSession } from '../types';
 import type { CanonicalThread } from '../services/unifiedContextService';
+import type { StoredGoal } from '../services/goalService';
 
 export type WorkspaceDrawerTab = 'context' | 'artifacts' | 'checklist';
 
@@ -68,6 +71,11 @@ export interface ChatTopMenusProps {
   hasAssessment?: boolean;
   fitRatingLabel?: string;
   onAssessFit?: () => void;
+  activeGoals?: StoredGoal[];
+  linkedGoal?: StoredGoal | null;
+  classificationLabel?: string;
+  onLinkToGoal?: (goal: StoredGoal) => void;
+  onUnlinkGoal?: () => void;
 }
 
 function ChatHistoryMarqueeRow({
@@ -189,16 +197,23 @@ export default function ChatTopMenus({
   hasAssessment,
   fitRatingLabel,
   onAssessFit,
+  activeGoals = [],
+  linkedGoal = null,
+  classificationLabel,
+  onLinkToGoal,
+  onUnlinkGoal,
 }: ChatTopMenusProps) {
   const [sandwichOpen, setSandwichOpen] = useState(false);
   const [chatsExpanded, setChatsExpanded] = useState(false);
   const [titleMenuOpen, setTitleMenuOpen] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [newProjectTitle, setNewProjectTitle] = useState('');
+  const [goalMenuOpen, setGoalMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const sandwichRef = useRef<HTMLDivElement>(null);
   const titleMenuRef = useRef<HTMLDivElement>(null);
+  const goalMenuRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const isPinned = Boolean(activeSessionId && pinnedIds.includes(activeSessionId));
@@ -217,6 +232,11 @@ export default function ChatTopMenus({
       });
   }, [sessions, pinnedIds]);
 
+  // Close goal dropdown when switching conversations or starting a new chat
+  useEffect(() => {
+    setGoalMenuOpen(false);
+  }, [activeSessionId, isNewChatMode]);
+
   // Close menus on outside click
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -228,6 +248,9 @@ export default function ChatTopMenus({
       if (titleMenuRef.current && !titleMenuRef.current.contains(target)) {
         setTitleMenuOpen(false);
         setProjectMenuOpen(false);
+      }
+      if (goalMenuRef.current && !goalMenuRef.current.contains(target)) {
+        setGoalMenuOpen(false);
       }
       if (moreMenuRef.current && !moreMenuRef.current.contains(target)) {
         setMoreMenuOpen(false);
@@ -245,6 +268,7 @@ export default function ChatTopMenus({
         setChatsExpanded(false);
         setTitleMenuOpen(false);
         setProjectMenuOpen(false);
+        setGoalMenuOpen(false);
         setMoreMenuOpen(false);
         return;
       }
@@ -289,12 +313,18 @@ export default function ChatTopMenus({
     setTitleMenuOpen(false);
   };
 
+  const showGoalControls =
+    !isNewChatMode &&
+    Boolean(activeSessionId) &&
+    Boolean(linkedGoal || activeGoals.length > 0) &&
+    Boolean(onLinkToGoal || onUnlinkGoal);
+
   return (
-    <header className="h-[60px] flex items-center justify-between gap-3 px-4 sm:px-6 flex-shrink-0 relative z-30">
+    <header className="h-[60px] flex items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6 flex-shrink-0 relative z-30">
       {/* Top-Left: Two-Line Sandwich Menu + Title Pill Dropdown */}
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
         {/* Two-line Sandwich Button */}
-        <div className="relative" ref={sandwichRef}>
+        <div className="relative shrink-0" ref={sandwichRef}>
           <button
             type="button"
             onClick={() => {
@@ -304,6 +334,7 @@ export default function ChatTopMenus({
                 return next;
               });
               setTitleMenuOpen(false);
+              setGoalMenuOpen(false);
               setMoreMenuOpen(false);
             }}
             aria-label="Open chat navigation menu"
@@ -435,10 +466,11 @@ export default function ChatTopMenus({
                 setProjectMenuOpen(false);
                 setSandwichOpen(false);
                 setChatsExpanded(false);
+                setGoalMenuOpen(false);
                 setMoreMenuOpen(false);
               }}
               aria-expanded={titleMenuOpen}
-              className="h-9 max-w-[230px] sm:max-w-[340px] rounded-full bg-cream-fill/95 border border-card-border shadow-[0_1px_4px_rgba(34,26,18,0.05)] px-3.5 flex items-center gap-2 text-[13px] font-semibold text-charcoal hover:bg-card-white transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
+              className="h-9 w-full max-w-[180px] sm:max-w-[230px] lg:max-w-[320px] rounded-full bg-cream-fill/95 border border-card-border shadow-[0_1px_4px_rgba(34,26,18,0.05)] px-3.5 flex items-center gap-2 text-[13px] font-semibold text-charcoal hover:bg-card-white transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-burnt-orange"
             >
               {isLocked && <Lock className="w-3.5 h-3.5 text-slate flex-shrink-0" />}
               <span className="truncate">{isNewChatMode ? 'New chat' : chatTitle}</span>
@@ -639,8 +671,123 @@ export default function ChatTopMenus({
         </div>
       </div>
 
-      {/* Top-Right: Pin, Share, and More (...) */}
+      {/* Top-Right: Goal Selector, Fit Badge, Pin, Share, and More (...) */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {showGoalControls && (
+          <div className="relative hidden sm:block shrink-0" ref={goalMenuRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setGoalMenuOpen((v) => !v);
+                setSandwichOpen(false);
+                setChatsExpanded(false);
+                setTitleMenuOpen(false);
+                setMoreMenuOpen(false);
+              }}
+              aria-expanded={goalMenuOpen}
+              aria-haspopup="menu"
+              title={
+                linkedGoal
+                  ? `Linked to goal: ${linkedGoal.title}`
+                  : classificationLabel
+                    ? `Unlinked · Detected as ${classificationLabel}`
+                    : 'Link to a goal'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                linkedGoal
+                  ? 'bg-[#DCECE5]/80 text-[#173B35] border border-[#B9D5D0] hover:bg-[#DCECE5]'
+                  : 'bg-cream-fill text-charcoal/80 hover:text-charcoal hover:bg-card-white border border-card-border'
+              }`}
+            >
+              <Flag
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  linkedGoal ? 'text-[#244B3F]' : 'text-slate'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="truncate max-w-[110px] md:max-w-[165px]">
+                {linkedGoal ? linkedGoal.title : 'Unlinked'}
+              </span>
+              <ChevronDown
+                className={`w-3 h-3 shrink-0 opacity-70 transition-transform duration-150 ${
+                  goalMenuOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {goalMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Goal linking options"
+                className="absolute right-0 top-full mt-2 w-64 rounded-2xl bg-card-white border border-card-border shadow-[0_14px_40px_rgba(25,18,12,0.14)] py-1.5 px-1.5 z-50 animate-fade-in"
+              >
+                <div className="px-2.5 pt-1 pb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate">
+                    {linkedGoal ? 'Switch goal' : 'Link to goal'}
+                  </span>
+                  {!linkedGoal && classificationLabel && (
+                    <span className="text-[10.5px] font-medium text-slate/80 truncate">
+                      {classificationLabel}
+                    </span>
+                  )}
+                </div>
+
+                <div className="max-h-52 overflow-y-auto scrollbar-thin space-y-0.5">
+                  {activeGoals.length === 0 ? (
+                    <p className="px-2.5 py-2 text-xs text-slate/80">
+                      No active goals yet.
+                    </p>
+                  ) : (
+                    activeGoals.map((goal) => {
+                      const selected = linkedGoal?.id === goal.id;
+                      return (
+                        <button
+                          key={goal.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onLinkToGoal?.(goal);
+                            setGoalMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs text-left transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-cream-fill text-charcoal font-semibold'
+                              : 'font-medium text-charcoal/85 hover:bg-cream-fill'
+                          }`}
+                        >
+                          <span className="truncate">{goal.title}</span>
+                          {selected && (
+                            <Check className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {linkedGoal && onUnlinkGoal && (
+                  <>
+                    <div className="my-1.5 mx-2 border-t border-card-border/75" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onUnlinkGoal();
+                        setGoalMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate hover:text-charcoal hover:bg-cream-fill transition-colors text-left cursor-pointer"
+                    >
+                      <Unlink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Unlink from goal</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {isOpportunityContext && onAssessFit && (
           <button
             type="button"
@@ -704,6 +851,7 @@ export default function ChatTopMenus({
               setMoreMenuOpen((v) => !v);
               setSandwichOpen(false);
               setTitleMenuOpen(false);
+              setGoalMenuOpen(false);
             }}
             title="Workspace Context"
             aria-label="Workspace Context options"
@@ -809,22 +957,75 @@ export default function ChatTopMenus({
                 )}
               </button>
 
-              {isOpportunityContext && onAssessFit && (
-                <>
-                  <div className="my-1 mx-2 border-t border-card-border/70 sm:hidden" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAssessFit();
-                      setMoreMenuOpen(false);
-                    }}
-                    disabled={assessing}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-charcoal hover:bg-cream-fill transition-colors cursor-pointer sm:hidden"
-                  >
-                    <Target className="w-4 h-4 text-burnt-orange" />
-                    <span>{fitRatingLabel || 'Assess Fit'}</span>
-                  </button>
-                </>
+              {(showGoalControls || (isOpportunityContext && onAssessFit)) && (
+                <div className="sm:hidden">
+                  <div className="my-1 mx-2 border-t border-card-border/70" />
+                  {isOpportunityContext && onAssessFit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAssessFit();
+                        setMoreMenuOpen(false);
+                      }}
+                      disabled={assessing}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium text-charcoal hover:bg-cream-fill transition-colors cursor-pointer"
+                    >
+                      <Target className="w-4 h-4 text-burnt-orange" />
+                      <span>{fitRatingLabel || 'Assess Fit'}</span>
+                    </button>
+                  )}
+
+                  {showGoalControls && (
+                    <div className="pt-1">
+                      <div className="px-3 pt-1 pb-1 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate/80">
+                          {linkedGoal ? 'Goal' : 'Link to goal'}
+                        </span>
+                        <span className="text-[11px] font-medium text-primary truncate max-w-[110px]">
+                          {linkedGoal ? linkedGoal.title : 'Unlinked'}
+                        </span>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto scrollbar-thin space-y-0.5">
+                        {activeGoals.map((goal) => {
+                          const selected = linkedGoal?.id === goal.id;
+                          return (
+                            <button
+                              key={goal.id}
+                              type="button"
+                              onClick={() => {
+                                onLinkToGoal?.(goal);
+                                setMoreMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl text-xs text-left transition-colors cursor-pointer ${
+                                selected
+                                  ? 'bg-cream-fill text-charcoal font-semibold'
+                                  : 'font-medium text-charcoal/85 hover:bg-cream-fill'
+                              }`}
+                            >
+                              <span className="truncate">{goal.title}</span>
+                              {selected && (
+                                <Check className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {linkedGoal && onUnlinkGoal && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUnlinkGoal();
+                            setMoreMenuOpen(false);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 mt-0.5 rounded-xl text-xs font-medium text-slate hover:text-charcoal hover:bg-cream-fill transition-colors text-left cursor-pointer"
+                        >
+                          <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Unlink from goal</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

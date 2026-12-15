@@ -39,6 +39,8 @@ import {
   Zap,
   Calendar,
   CheckSquare,
+  X,
+  Unlink,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
@@ -49,10 +51,8 @@ import NotificationsMenu, { type NotificationEntry } from '../components/Notific
 import { supabase } from '../services/supabase';
 import { createConversationSession, appendSessionMessage } from '../services/sessionService';
 import {
-  archiveGoalEntry,
   getArchivedGoals,
   getGoalCustomizations,
-  saveGoalCustomization,
   getArchivedAttentionItems,
   archiveAttentionEntry,
   getAttentionColors,
@@ -67,6 +67,24 @@ import {
   type GoalIconKind,
   type GoalTone,
 } from '../utils/goalArchive';
+import {
+  archiveStoredGoal,
+  createStoredGoal,
+  getActiveStoredGoals,
+  getDomainDefaults,
+  getGoalItemLinks,
+  GOALS_UPDATED_EVENT,
+  GOAL_LINKS_UPDATED_EVENT,
+  inferGoalDomain,
+  inferGoalIconForDomain,
+  inferGoalToneForDomain,
+  linkItemToGoal,
+  resolveConnectedItemsForGoal,
+  unlinkItemFromGoal,
+  updateStoredGoal,
+  type GoalDomain,
+  type GoalLinkedItemType,
+} from '../services/goalService';
 import {
   TRACKING_STAGE_LABELS,
   TRACKING_UPDATED_EVENT,
@@ -89,7 +107,10 @@ import type { ApplicationSession, DiscoverItem, Opportunity } from '../types';
 
 interface GoalConnectedItem {
   id: string;
+  itemType: GoalLinkedItemType;
+  itemId: string;
   label: string;
+  meta?: string;
   kind: 'doc' | 'bookmark' | 'web';
   to: string;
 }
@@ -98,11 +119,13 @@ interface GoalCardItem {
   id: string;
   title: string;
   subtitle: string;
+  domain: GoalDomain;
   statusLabel: 'In progress' | 'Active' | 'Exploring';
   statusTone: 'sage' | 'peach';
   connectedCount?: number;
   threadsCount?: number;
   connectedItems?: GoalConnectedItem[];
+  allConnectedItems?: GoalConnectedItem[];
   callout?: {
     kind: 'attention' | 'next';
     title: string;
@@ -323,23 +346,6 @@ function formatSourceDateTime(rawDate?: string, rawTime?: string, rawTimeZone?: 
   return `${dateLabel} · Time not listed`;
 }
 
-function inferGoalIcon(text: string): GoalIconKind {
-  const lower = text.toLowerCase();
-  if (/(grad|master|phd|fellowship|scholarship|study|studies|university|academic)/.test(lower)) {
-    return 'grad';
-  }
-  if (/(job|career|role|work|intern|engineer|product|design|hire)/.test(lower)) {
-    return 'briefcase';
-  }
-  if (/(research|project|paper|grant|funding|climate|energy|lab)/.test(lower)) {
-    return 'layers';
-  }
-  if (/(follow|email|reply|reach|contact|collaborat|mentor)/.test(lower)) {
-    return 'mail';
-  }
-  return 'target';
-}
-
 function GoalIcon({ kind, className = 'w-4 h-4' }: { kind: GoalIconKind; className?: string }) {
   switch (kind) {
     case 'grad':
@@ -361,16 +367,6 @@ function GoalIcon({ kind, className = 'w-4 h-4' }: { kind: GoalIconKind; classNa
   }
 }
 
-function parseGoalLines(rawGoals: string): string[] {
-  const trimmed = rawGoals.trim();
-  if (!trimmed) return [];
-  const lines = trimmed
-    .split(/\r?\n|;/)
-    .map((line) => line.replace(/^[-•*\d.)\s]+/, '').trim())
-    .filter(Boolean);
-  return lines.slice(0, 8);
-}
-
 interface GoalPresetOption {
   title: string;
   iconKind: GoalIconKind;
@@ -384,21 +380,32 @@ const GOAL_PRESETS: GoalPresetOption[] = [
     iconKind: 'briefcase',
     tone: 'orange',
     focusOptions: [
-      'Apply to 3 jobs',
+      'Roles, internships & career opportunities',
       'Apply to 5 jobs',
-      'Apply to 10 jobs within a week',
       'Prepare CV & portfolio',
+      'Explore full-time & contract roles',
     ],
   },
   {
-    title: 'Find Scholarships',
+    title: 'Academic & Graduate Studies',
     iconKind: 'grad',
     tone: 'green',
     focusOptions: [
-      'Find funded scholarships',
+      'Master programmes, scholarships & admissions',
       'Shortlist 3 programmes',
-      'Check funding deadlines',
+      'Check scholarship deadlines',
       'Draft personal statement',
+    ],
+  },
+  {
+    title: 'Funding & Grants',
+    iconKind: 'layers',
+    tone: 'teal',
+    focusOptions: [
+      'Grants, bursaries & non-dilutive support',
+      'Track funding calls',
+      'Prepare project proposal',
+      'Compare award criteria',
     ],
   },
   {
@@ -406,21 +413,10 @@ const GOAL_PRESETS: GoalPresetOption[] = [
     iconKind: 'compass',
     tone: 'blue',
     focusOptions: [
-      'Find upcoming events',
+      'Conferences, summits & peer gatherings',
       'Save registration deadlines',
       'Connect with speakers',
       'Search for local meetups',
-    ],
-  },
-  {
-    title: 'Meet a Deadline',
-    iconKind: 'target',
-    tone: 'orange',
-    focusOptions: [
-      'Meet a deadline this week',
-      'Gather required documents',
-      'Review application details',
-      'Finish final submission',
     ],
   },
   {
@@ -439,7 +435,7 @@ const GOAL_PRESETS: GoalPresetOption[] = [
     iconKind: 'layers',
     tone: 'teal',
     focusOptions: [
-      'Search for something on the web',
+      'Papers, labs & research directions',
       'Download key resources',
       'Compare saved notes & links',
       'Organize reading list',
@@ -459,78 +455,28 @@ function getSuggestedFocusOptions(goalTitle: string): string[] {
   const lower = goalTitle.trim().toLowerCase();
   if (!lower) {
     return [
-      'Apply to 5 jobs',
-      'Find scholarships',
-      'Find events',
+      'Roles, internships & career opportunities',
+      'Master programmes, scholarships & admissions',
+      'Grants, bursaries & non-dilutive support',
+      'Conferences, summits & peer gatherings',
       'Meet a deadline',
-      'Interact with someone',
-      'Search for something on the web',
     ];
   }
 
   const exactPreset = GOAL_PRESETS.find((p) => p.title.toLowerCase() === lower);
   if (exactPreset) return exactPreset.focusOptions;
 
-  if (/(job|career|role|work|intern|apply|hire|resume|cv)/.test(lower)) {
-    return GOAL_PRESETS[0].focusOptions;
-  }
-  if (/(grad|master|phd|scholar|fellow|study|funding|grant)/.test(lower)) {
-    return GOAL_PRESETS[1].focusOptions;
-  }
-  if (/(event|conference|summit|meetup|workshop|talk)/.test(lower)) {
-    return GOAL_PRESETS[2].focusOptions;
-  }
-  if (/(deadline|due|submit|finish|exam|application)/.test(lower)) {
-    return GOAL_PRESETS[3].focusOptions;
-  }
+  const domain = inferGoalDomain(goalTitle);
+  if (domain === 'career') return GOAL_PRESETS[0].focusOptions;
+  if (domain === 'academic') return GOAL_PRESETS[1].focusOptions;
+  if (domain === 'funding') return GOAL_PRESETS[2].focusOptions;
+  if (domain === 'events') return GOAL_PRESETS[3].focusOptions;
   if (/(follow|interact|people|person|someone|contact|email|reply|mentor|network)/.test(lower)) {
     return GOAL_PRESETS[4].focusOptions;
   }
-  if (/(research|search|web|download|read|paper|project|resource|learn)/.test(lower)) {
-    return GOAL_PRESETS[5].focusOptions;
-  }
+  if (domain === 'research') return GOAL_PRESETS[5].focusOptions;
 
   return GENERAL_FOCUS_OPTIONS;
-}
-
-function inferGoalTone(text: string): GoalTone {
-  const lower = text.toLowerCase();
-  if (/(grad|master|phd|scholar|fellow|study)/.test(lower)) return 'green';
-  if (/(job|career|role|work|deadline|submit)/.test(lower)) return 'orange';
-  if (/(event|conference|search|web|explore)/.test(lower)) return 'blue';
-  if (/(follow|interact|someone|email|reply|mentor)/.test(lower)) return 'purple';
-  if (/(research|project|download|paper)/.test(lower)) return 'teal';
-  return 'orange';
-}
-
-function categorySubtitle(category: Opportunity['category'] | string): string {
-  switch (category.toLowerCase()) {
-    case 'fellowships':
-    case 'fellowship':
-      return 'Explore funded programmes';
-    case 'grants':
-    case 'grant':
-      return 'Funding & research support';
-    case 'jobs':
-    case 'job':
-      return 'Find roles worth pursuing';
-    case 'scholarships':
-    case 'scholarship':
-      return 'Academic funding leads';
-    case 'accelerators':
-    case 'accelerator':
-      return 'Venture & builder programmes';
-    case 'internships':
-    case 'internship':
-      return 'Early-career placements';
-    case 'conferences':
-    case 'conference':
-      return 'Talks, papers & gatherings';
-    case 'awards':
-      return 'Recognition & prizes';
-    default:
-      return 'Active focus area';
-  }
 }
 
 function HorizontalFadedDivider({ className = '' }: { className?: string }) {
@@ -731,6 +677,7 @@ interface ActiveGoalCardProps {
   isLifted: boolean;
   isMenuOpen: boolean;
   onOpen: (to: string) => void;
+  onInspectGoal: (card: GoalCardItem) => void;
   onArchive: (card: GoalCardItem) => void;
   onCustomize: (goalId: string, patch: GoalCustomization) => void;
   onToggleMenu: (id: string) => void;
@@ -743,6 +690,7 @@ function ActiveGoalCard({
   isLifted,
   isMenuOpen,
   onOpen,
+  onInspectGoal,
   onArchive,
   onCustomize,
   onToggleMenu,
@@ -820,7 +768,7 @@ function ActiveGoalCard({
       onLongPress('');
       return;
     }
-    onOpen(card.to);
+    onInspectGoal(card);
   };
 
   const handleSaveRename = (e: FormEvent) => {
@@ -1167,7 +1115,7 @@ function ActiveGoalCard({
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => onOpen(card.to)}
+                onClick={() => onInspectGoal(card)}
                 className="w-full px-3 py-1.5 text-left text-charcoal hover:bg-cream-fill/55 flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <ArrowRight className="w-3.5 h-3.5 text-slate" aria-hidden="true" />
@@ -1930,6 +1878,8 @@ export default function AMAPage() {
       return [];
     }
   });
+  const [goalRevision, setGoalRevision] = useState(0);
+  const [inspectedGoalId, setInspectedGoalId] = useState<string | null>(null);
   const [isAddingGoal, setIsAddingGoal] = useState(false);
   const [newGoalTitle, setNewGoalTitle] = useState('');
   const [newGoalSubtitle, setNewGoalSubtitle] = useState('');
@@ -1982,20 +1932,31 @@ export default function AMAPage() {
     setArchivedAttention(getArchivedAttentionItems(user?.id));
     setAttentionColors(getAttentionColors(user?.id));
     setTrackedMap(getTrackedMap(user?.id));
-    const handleArchiveSync = () => setArchivedGoals(getArchivedGoals(user?.id));
-    const handleCustomizeSync = () => setGoalCustomizations(getGoalCustomizations(user?.id));
+    const handleArchiveSync = () => {
+      setArchivedGoals(getArchivedGoals(user?.id));
+      setGoalRevision((v) => v + 1);
+    };
+    const handleCustomizeSync = () => {
+      setGoalCustomizations(getGoalCustomizations(user?.id));
+      setGoalRevision((v) => v + 1);
+    };
+    const handleExplicitGoalSync = () => setGoalRevision((v) => v + 1);
     const handleAttentionArchiveSync = () =>
       setArchivedAttention(getArchivedAttentionItems(user?.id));
     const handleAttentionColorSync = () => setAttentionColors(getAttentionColors(user?.id));
     const handleTrackingSync = () => setTrackedMap(getTrackedMap(user?.id));
     window.addEventListener(GOALS_ARCHIVE_EVENT, handleArchiveSync);
     window.addEventListener(GOALS_CUSTOMIZE_EVENT, handleCustomizeSync);
+    window.addEventListener(GOALS_UPDATED_EVENT, handleExplicitGoalSync);
+    window.addEventListener(GOAL_LINKS_UPDATED_EVENT, handleExplicitGoalSync);
     window.addEventListener(ATTENTION_ARCHIVE_EVENT, handleAttentionArchiveSync);
     window.addEventListener(ATTENTION_COLOR_EVENT, handleAttentionColorSync);
     window.addEventListener(TRACKING_UPDATED_EVENT, handleTrackingSync);
     return () => {
       window.removeEventListener(GOALS_ARCHIVE_EVENT, handleArchiveSync);
       window.removeEventListener(GOALS_CUSTOMIZE_EVENT, handleCustomizeSync);
+      window.removeEventListener(GOALS_UPDATED_EVENT, handleExplicitGoalSync);
+      window.removeEventListener(GOAL_LINKS_UPDATED_EVENT, handleExplicitGoalSync);
       window.removeEventListener(ATTENTION_ARCHIVE_EVENT, handleAttentionArchiveSync);
       window.removeEventListener(ATTENTION_COLOR_EVENT, handleAttentionColorSync);
       window.removeEventListener(TRACKING_UPDATED_EVENT, handleTrackingSync);
@@ -2074,44 +2035,31 @@ export default function AMAPage() {
     [opportunities]
   );
 
+  const activeStoredGoals = useMemo(() => {
+    void goalRevision;
+    void goalCustomizations;
+    void archivedGoals;
+    return getActiveStoredGoals(user?.id, profile);
+  }, [user?.id, profile, goalRevision, goalCustomizations, archivedGoals]);
+
   const rawGoalCards = useMemo((): GoalCardItem[] => {
-    const tones: GoalCardItem['tone'][] = ['green', 'orange', 'blue', 'purple'];
-    const parsedGoals = parseGoalLines(profile.goals || '');
-
-    const expandGoalTerms = (text: string): string[] => {
-      const baseTerms = text
-        .toLowerCase()
-        .split(/\s+/)
-        .map((w) => w.replace(/[^a-z0-9]/g, ''))
-        .filter((w) => w.length > 3);
-      const extras: string[] = [];
-      const lower = text.toLowerCase();
-      if (/(grad|master|phd|stud|scholar|fellow|fund)/.test(lower)) {
-        extras.push('scholarship', 'fellowship', 'grant', 'master', 'phd', 'funding', 'programme');
-      }
-      if (/(job|career|work|role|intern|hire)/.test(lower)) {
-        extras.push('job', 'internship', 'role', 'career', 'engineer', 'apply');
-      }
-      if (/(research|project|paper|lab)/.test(lower)) {
-        extras.push('research', 'grant', 'paper', 'conference', 'project');
-      }
-      return Array.from(new Set([...baseTerms, ...extras]));
-    };
-
     const buildConnectedItems = (
       matchedOpps: Opportunity[],
       matchedSessions: ApplicationSession[]
     ): GoalConnectedItem[] => {
       const items: GoalConnectedItem[] = [];
-      const seen = new Set<string>();
+      const seenTitles = new Set<string>();
 
       for (const opp of matchedOpps) {
         const key = opp.title.trim().toLowerCase();
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
+        if (!key || seenTitles.has(key)) continue;
+        seenTitles.add(key);
         items.push({
           id: `opp-${opp.id}`,
+          itemType: 'opportunity',
+          itemId: opp.id,
           label: opp.title,
+          meta: opp.org || undefined,
           kind: opp.status === 'in_progress' ? 'doc' : 'bookmark',
           to: `/found?q=${encodeURIComponent(opp.title)}`,
         });
@@ -2120,11 +2068,14 @@ export default function AMAPage() {
       for (const sess of matchedSessions) {
         const label = (sess.opportunity_title || 'Saved thread').trim();
         const key = label.toLowerCase();
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
+        if (!key || seenTitles.has(key)) continue;
+        seenTitles.add(key);
         items.push({
           id: `sess-${sess.id}`,
+          itemType: 'session',
+          itemId: sess.id,
           label,
+          meta: sess.opportunity_org || undefined,
           kind: 'web',
           to: `/chat/${sess.id}`,
         });
@@ -2183,170 +2134,60 @@ export default function AMAPage() {
       };
     };
 
-    if (parsedGoals.length > 0) {
-      return parsedGoals.map((goalTitle, idx) => {
-        const terms = expandGoalTerms(goalTitle);
-        const matchingOpps = activeOpportunities.filter((o) => {
-          const hay = `${o.title} ${o.org} ${o.category} ${o.description || ''}`.toLowerCase();
-          return terms.some((t) => hay.includes(t));
-        });
-        const matchingSessions = sessions.filter((s) => {
-          const hay = `${s.opportunity_title} ${s.opportunity_org} ${s.last_message_preview || ''}`.toLowerCase();
-          return terms.some((t) => hay.includes(t));
-        });
-
-        const connected = buildConnectedItems(matchingOpps, matchingSessions);
-        const firstOpp = matchingOpps[0];
-        const firstSession = matchingSessions[0];
-        const hasInProgress = matchingOpps.some((o) => o.status === 'in_progress');
-        const statusLabel: GoalCardItem['statusLabel'] = hasInProgress
-          ? 'In progress'
-          : connected.length > 0
-          ? 'Active'
-          : 'Exploring';
-
-        const to = firstOpp
-          ? `/found?q=${encodeURIComponent(firstOpp.title)}`
-          : firstSession
-          ? `/chat/${firstSession.id}`
-          : activeOpportunities.length > 0
-          ? '/found'
-          : '/discover';
-
-        return {
-          id: `goal-${idx}`,
-          title: goalTitle,
-          subtitle: firstOpp
-            ? categorySubtitle(firstOpp.category)
-            : 'Explore opportunities, funding and notes relevant to your next step.',
-          statusLabel,
-          statusTone: statusLabel === 'Exploring' ? 'peach' : 'sage',
-          connectedCount: connected.length > 0 ? connected.length : undefined,
-          threadsCount: matchingSessions.length > 0 ? matchingSessions.length : undefined,
-          connectedItems: connected.length > 0 ? connected.slice(0, 3) : undefined,
-          callout: buildGoalCallout(goalTitle, matchingOpps, matchingSessions, to),
-          actionLabel: 'Open goal',
-          to,
-          tone: tones[idx % tones.length],
-          iconKind: inferGoalIcon(goalTitle),
-        };
+    // Only render explicit user-created / onboarding-declared goals.
+    // Goal identity (title, subtitle, tone, icon, domain, route) stays completely stable
+    // when opportunities or links are captured.
+    return activeStoredGoals.map((goal) => {
+      const { matchedOpportunities, matchedSessions } = resolveConnectedItemsForGoal({
+        userId: user?.id,
+        goal,
+        allGoals: activeStoredGoals,
+        opportunities: activeOpportunities,
+        sessions,
       });
-    }
 
-    // Fall back to user-selected opportunityTypes from onboarding if goals text is empty
-    if (profile.opportunityTypes && profile.opportunityTypes.length > 0) {
-      return profile.opportunityTypes.slice(0, 4).map((oppType, idx) => {
-        const singular = oppType.toLowerCase().replace(/s$/, '');
-        const matchingOpps = activeOpportunities.filter((o) => o.category === singular);
-        const matchingSessions = sessions.filter((s) =>
-          `${s.opportunity_title} ${s.last_message_preview || ''}`.toLowerCase().includes(singular)
-        );
-        const connected = buildConnectedItems(matchingOpps, matchingSessions);
-        const hasInProgress = matchingOpps.some((o) => o.status === 'in_progress');
-        const statusLabel: GoalCardItem['statusLabel'] = hasInProgress
-          ? 'In progress'
-          : connected.length > 0
-          ? 'Active'
-          : 'Exploring';
-        const to = matchingOpps.length > 0 ? `/found?q=${encodeURIComponent(singular)}` : '/discover';
-        return {
-          id: `type-${oppType}`,
-          title: oppType,
-          subtitle: categorySubtitle(oppType),
-          statusLabel,
-          statusTone: statusLabel === 'Exploring' ? 'peach' : 'sage',
-          connectedCount: connected.length > 0 ? connected.length : undefined,
-          threadsCount: matchingSessions.length > 0 ? matchingSessions.length : undefined,
-          connectedItems: connected.length > 0 ? connected.slice(0, 3) : undefined,
-          callout: buildGoalCallout(oppType, matchingOpps, matchingSessions, to),
-          actionLabel: 'Open goal',
-          to,
-          tone: tones[idx % tones.length],
-          iconKind: inferGoalIcon(oppType),
-        };
-      });
-    }
+      const connected = buildConnectedItems(matchedOpportunities, matchedSessions);
+      const hasInProgress = matchedOpportunities.some((o) => o.status === 'in_progress');
+      const statusLabel: GoalCardItem['statusLabel'] = hasInProgress
+        ? 'In progress'
+        : connected.length > 0
+        ? 'Active'
+        : 'Exploring';
 
-    // Fall back to unique categories from real saved opportunities
-    const uniqueCats = Array.from(
-      new Set<Opportunity['category']>(
-        activeOpportunities.map((o) => o.category).filter((c): c is Opportunity['category'] => Boolean(c))
-      )
-    ).slice(0, 4);
-    if (uniqueCats.length > 0) {
-      return uniqueCats.map((cat, idx) => {
-        const label = `${cat.charAt(0).toUpperCase()}${cat.slice(1)}s`;
-        const matchingOpps = activeOpportunities.filter((o) => o.category === cat);
-        const connected = buildConnectedItems(matchingOpps, []);
-        const hasInProgress = matchingOpps.some((o) => o.status === 'in_progress');
-        const statusLabel: GoalCardItem['statusLabel'] = hasInProgress ? 'In progress' : 'Active';
-        const to = `/found?q=${encodeURIComponent(cat)}`;
-        return {
-          id: `cat-${cat}`,
-          title: label,
-          subtitle: categorySubtitle(cat),
-          statusLabel,
-          statusTone: 'sage',
-          connectedCount: connected.length > 0 ? connected.length : undefined,
-          connectedItems: connected.length > 0 ? connected.slice(0, 3) : undefined,
-          callout: buildGoalCallout(label, matchingOpps, [], to),
-          actionLabel: 'Open goal',
-          to,
-          tone: tones[idx % tones.length],
-          iconKind: inferGoalIcon(cat),
-        };
-      });
-    }
+      const stableRoute = '/discover';
+      const stableSubtitle =
+        goal.subtitle || getDomainDefaults(goal.domain).suggestedGoalSubtitle;
 
-    const fallbackConnected = buildConnectedItems(activeOpportunities, sessions);
-    const starterTo = activeOpportunities.length > 0 ? '/found' : '/discover';
-    return [
-      {
-        id: 'starter-explore',
-        title: 'Graduate Studies',
-        subtitle: 'Explore opportunities, funding and programmes relevant to your next step.',
-        statusLabel: fallbackConnected.length > 0 ? 'In progress' : 'Exploring',
-        statusTone: fallbackConnected.length > 0 ? 'sage' : 'peach',
-        connectedCount: fallbackConnected.length > 0 ? fallbackConnected.length : undefined,
-        threadsCount: sessions.length > 0 ? sessions.length : undefined,
-        connectedItems: fallbackConnected.length > 0 ? fallbackConnected.slice(0, 3) : undefined,
-        callout: buildGoalCallout('Graduate Studies', activeOpportunities, sessions, starterTo),
-        actionLabel: 'Open goal',
-        to: starterTo,
-        tone: 'green',
-        iconKind: 'grad',
-      },
-    ];
-  }, [profile.goals, profile.opportunityTypes, activeOpportunities, sessions]);
-
-  const goalCards = useMemo(() => {
-    const customized = rawGoalCards.map((card) => {
-      const custom = goalCustomizations[card.id];
-      if (!custom) return card;
       return {
-        ...card,
-        title: custom.title || card.title,
-        subtitle: custom.subtitle || card.subtitle,
-        tone: custom.tone || card.tone,
-        iconKind: custom.iconKind || card.iconKind,
+        id: goal.id,
+        title: goal.title,
+        subtitle: stableSubtitle,
+        domain: goal.domain,
+        statusLabel,
+        statusTone: statusLabel === 'Exploring' ? 'peach' : 'sage',
+        connectedCount: connected.length > 0 ? connected.length : undefined,
+        threadsCount: matchedSessions.length > 0 ? matchedSessions.length : undefined,
+        connectedItems: connected.length > 0 ? connected.slice(0, 3) : undefined,
+        allConnectedItems: connected,
+        callout: buildGoalCallout(goal.title, matchedOpportunities, matchedSessions, stableRoute),
+        actionLabel: 'Open goal',
+        to: stableRoute,
+        tone: goal.tone,
+        iconKind: goal.iconKind,
       };
     });
+  }, [activeStoredGoals, user?.id, activeOpportunities, sessions]);
 
-    if (archivedGoals.length === 0) return customized;
-    const archivedIds = new Set(archivedGoals.map((g) => g.id));
-    const archivedTitles = new Set(archivedGoals.map((g) => g.title.toLowerCase()));
-    return customized.filter(
-      (card) => !archivedIds.has(card.id) && !archivedTitles.has(card.title.toLowerCase())
-    );
-  }, [rawGoalCards, goalCustomizations, archivedGoals]);
+  const goalCards = rawGoalCards;
 
   const handleCustomizeGoal = (goalId: string, patch: GoalCustomization) => {
-    const updated = saveGoalCustomization(user?.id, goalId, patch);
-    setGoalCustomizations(updated);
+    updateStoredGoal(user?.id, goalId, patch);
+    setGoalCustomizations(getGoalCustomizations(user?.id));
+    setGoalRevision((v) => v + 1);
   };
 
   const handleArchiveGoal = (card: GoalCardItem) => {
-    const updated = archiveGoalEntry(user?.id, {
+    const updated = archiveStoredGoal(user?.id, {
       id: card.id,
       title: card.title,
       subtitle: card.subtitle,
@@ -2354,6 +2195,8 @@ export default function AMAPage() {
     setArchivedGoals(updated);
     setLiftedCardId((prev) => (prev === card.id ? null : prev));
     setOpenMenuCardId((prev) => (prev === card.id ? null : prev));
+    setInspectedGoalId((prev) => (prev === card.id ? null : prev));
+    setGoalRevision((v) => v + 1);
   };
 
   const suggestedFocusOptions = useMemo(
@@ -2371,8 +2214,9 @@ export default function AMAPage() {
   const handleGoalTitleInput = (value: string) => {
     setNewGoalTitle(value);
     if (value.trim()) {
-      setNewGoalIcon(inferGoalIcon(value));
-      setNewGoalTone(inferGoalTone(value));
+      const domain = inferGoalDomain(value);
+      setNewGoalIcon(inferGoalIconForDomain(domain, value));
+      setNewGoalTone(inferGoalToneForDomain(domain, value));
     }
   };
 
@@ -2381,10 +2225,6 @@ export default function AMAPage() {
     const title = newGoalTitle.trim();
     if (!title) return;
 
-    const existingLines = parseGoalLines(profile.goals || '');
-    const nextIdx = existingLines.length;
-    const nextGoals = [...existingLines, title].slice(0, 8).join('\n');
-
     const rawFocus = newGoalSubtitle.trim();
     const combinedSubtitle = rawFocus
       ? newGoalPace && !rawFocus.toLowerCase().includes(newGoalPace.toLowerCase())
@@ -2392,23 +2232,30 @@ export default function AMAPage() {
         : rawFocus
       : newGoalPace
       ? `Focus · ${newGoalPace}`
-      : 'Active goal';
+      : getDomainDefaults(inferGoalDomain(title)).suggestedGoalSubtitle;
 
-    const updated = saveGoalCustomization(user?.id, `goal-${nextIdx}`, {
+    createStoredGoal(user?.id, {
       title,
       subtitle: combinedSubtitle,
       iconKind: newGoalIcon,
       tone: newGoalTone,
+      source: 'user',
     });
-    setGoalCustomizations(updated);
+
+    const nextActiveTitles = Array.from(
+      new Set([...activeStoredGoals.map((g) => g.title), title])
+    )
+      .slice(0, 8)
+      .join('\n');
 
     await saveProfile({
       profile: {
         ...profile,
-        goals: nextGoals,
+        goals: nextActiveTitles,
       },
     });
 
+    setGoalRevision((v) => v + 1);
     setNewGoalTitle('');
     setNewGoalSubtitle('');
     setNewGoalPace('');
@@ -2635,7 +2482,7 @@ export default function AMAPage() {
       };
     }
 
-    const goalLines = parseGoalLines(profile.goals || '');
+    const goalLines = activeStoredGoals.map((g) => g.title);
 
     const ranked = DEMO_DISCOVER.map((item, idx) => {
       const dateStatus = computeDateStatus(item.date, item.dateType);
@@ -2863,7 +2710,7 @@ export default function AMAPage() {
     persistReadNotifications(allIds);
   };
 
-  const canAddGoal = parseGoalLines(profile.goals || '').length < 8;
+  const canAddGoal = goalCards.length < 8;
 
   const renderAttentionSection = () => {
     return (
@@ -3518,6 +3365,11 @@ export default function AMAPage() {
                         isLifted={liftedCardId === card.id}
                         isMenuOpen={openMenuCardId === card.id}
                         onOpen={(to) => navigate(to)}
+                        onInspectGoal={(c) => {
+                          setOpenMenuCardId(null);
+                          setLiftedCardId(null);
+                          setInspectedGoalId(c.id);
+                        }}
                         onArchive={handleArchiveGoal}
                         onCustomize={handleCustomizeGoal}
                         onToggleMenu={(id) => {
@@ -3660,6 +3512,249 @@ export default function AMAPage() {
           </div>
         </main>
       </div>
+
+      {/* Goal Detail Drawer / Modal: Inspect linked items, unlink, or connect unlinked captures */}
+      {inspectedGoalId && (() => {
+        const inspectedCard = goalCards.find((g) => g.id === inspectedGoalId);
+        if (!inspectedCard) return null;
+        const palette = resolveCardPalette(inspectedCard.tone);
+        const connected = inspectedCard.allConnectedItems || [];
+        const connectedOppIds = new Set(
+          connected.filter((i) => i.itemType === 'opportunity').map((i) => i.itemId)
+        );
+        const connectedSessIds = new Set(
+          connected.filter((i) => i.itemType === 'session').map((i) => i.itemId)
+        );
+        const existingLinks = getGoalItemLinks(user?.id);
+        const linkedToAnyGoalOpp = new Set(
+          existingLinks.filter((l) => l.itemType === 'opportunity').map((l) => l.itemId)
+        );
+        const availableOpps = activeOpportunities.filter(
+          (o) => !connectedOppIds.has(o.id) && !linkedToAnyGoalOpp.has(o.id)
+        );
+        const availableSessions = sessions.filter(
+          (s) =>
+            !connectedSessIds.has(s.id) &&
+            !(s.opportunity_id && connectedOppIds.has(s.opportunity_id)) &&
+            !existingLinks.some((l) => l.itemType === 'session' && l.itemId === s.id)
+        );
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="goal-detail-heading"
+            onClick={() => setInspectedGoalId(null)}
+            className="fixed inset-0 z-[170] bg-charcoal/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-2xl bg-card-white border border-card-border shadow-[0_20px_50px_rgba(23,59,53,0.18)] overflow-hidden flex flex-col max-h-[85dvh]"
+            >
+              <div
+                style={{ backgroundColor: palette.surface, borderColor: palette.border }}
+                className="px-5 py-4 border-b flex items-start justify-between gap-3"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    style={{
+                      backgroundColor: palette.hover,
+                      borderColor: palette.border,
+                      color: palette.accent,
+                    }}
+                    className="w-10 h-10 rounded-xl border flex items-center justify-center flex-shrink-0"
+                  >
+                    <GoalIcon kind={inspectedCard.iconKind} className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3
+                      id="goal-detail-heading"
+                      className="font-editorial font-semibold text-xl text-charcoal leading-tight"
+                    >
+                      {inspectedCard.title}
+                    </h3>
+                    <p className="text-xs text-body mt-1">{inspectedCard.subtitle}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectedGoalId(null)}
+                  aria-label="Close goal details"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate hover:text-charcoal hover:bg-card-white/70 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                <div>
+                  <div className="flex items-center justify-between mb-2.5">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate">
+                      Linked opportunities &amp; threads ({connected.length})
+                    </h4>
+                  </div>
+                  {connected.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-card-border bg-cream/60 p-4 text-center">
+                      <p className="text-xs text-body">
+                        Nothing linked to {inspectedCard.title} yet.
+                      </p>
+                      <p className="text-[11px] text-slate mt-1">
+                        Link saved items below or capture new links matching this goal.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-card-border/70 rounded-xl border border-card-border bg-card-white">
+                      {connected.map((item) => (
+                        <div
+                          key={item.id}
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInspectedGoalId(null);
+                              navigate(item.to);
+                            }}
+                            className="flex items-center gap-2.5 min-w-0 flex-1 text-left group cursor-pointer"
+                          >
+                            {item.kind === 'doc' ? (
+                              <FileText className="w-4 h-4 text-slate flex-shrink-0" />
+                            ) : item.kind === 'bookmark' ? (
+                              <Bookmark className="w-4 h-4 text-slate flex-shrink-0" />
+                            ) : (
+                              <Globe className="w-4 h-4 text-slate flex-shrink-0" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-medium text-charcoal group-hover:text-primary truncate">
+                                {item.label}
+                              </p>
+                              {item.meta && (
+                                <p className="text-[11px] text-slate truncate">{item.meta}</p>
+                              )}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              unlinkItemFromGoal(
+                                user?.id,
+                                item.itemType,
+                                item.itemId,
+                                inspectedCard.id
+                              );
+                              setGoalRevision((v) => v + 1);
+                            }}
+                            title="Unlink from this goal"
+                            aria-label={`Unlink ${item.label}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-card-border text-[11px] font-medium text-slate hover:text-charcoal hover:bg-cream-fill/60 transition-colors cursor-pointer flex-shrink-0"
+                          >
+                            <Unlink className="w-3 h-3" />
+                            <span>Unlink</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {(availableOpps.length > 0 || availableSessions.length > 0) && (
+                  <div>
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate mb-2">
+                      Add existing captures to this goal
+                    </h4>
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                      {availableOpps.slice(0, 6).map((opp) => (
+                        <div
+                          key={`avail-opp-${opp.id}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-card-border bg-cream/50"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-charcoal truncate">{opp.title}</p>
+                            <p className="text-[11px] text-slate truncate">{opp.org}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              linkItemToGoal(user?.id, {
+                                goalId: inspectedCard.id,
+                                itemType: 'opportunity',
+                                itemId: opp.id,
+                                title: opp.title,
+                                linkedBy: 'user',
+                              });
+                              setGoalRevision((v) => v + 1);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white text-[11px] font-medium hover:bg-primary-hover transition-colors cursor-pointer flex-shrink-0"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Link</span>
+                          </button>
+                        </div>
+                      ))}
+                      {availableSessions.slice(0, 4).map((sess) => (
+                        <div
+                          key={`avail-sess-${sess.id}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-card-border bg-cream/50"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-charcoal truncate">
+                              {sess.opportunity_title}
+                            </p>
+                            <p className="text-[11px] text-slate truncate">
+                              {sess.opportunity_org || 'Conversation thread'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              linkItemToGoal(user?.id, {
+                                goalId: inspectedCard.id,
+                                itemType: 'session',
+                                itemId: sess.id,
+                                title: sess.opportunity_title,
+                                linkedBy: 'user',
+                              });
+                              setGoalRevision((v) => v + 1);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white text-[11px] font-medium hover:bg-primary-hover transition-colors cursor-pointer flex-shrink-0"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Link</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-card-border bg-cream/50 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInspectedGoalId(null);
+                    navigate('/found');
+                  }}
+                  className="text-xs font-medium text-body hover:text-charcoal transition-colors cursor-pointer"
+                >
+                  View all saved
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInspectedGoalId(null);
+                    navigate('/discover');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-primary hover:bg-primary-hover text-white text-xs font-semibold px-3.5 py-2 transition-colors cursor-pointer"
+                >
+                  <span>Explore in Discover</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

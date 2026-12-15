@@ -38,6 +38,7 @@ import {
 import { supabase } from '../services/supabase';
 import { analytics } from '../services/analytics';
 import { useAuth } from '../context/AuthContext';
+import { useOnboarding } from '../context/OnboardingContext';
 import { useOpportunities } from '../context/OpportunitiesContext';
 import { useMemory } from '../context/MemoryContext';
 import {
@@ -79,6 +80,22 @@ import {
   saveCaptureReasonOverride,
   type CanonicalThread,
 } from '../services/unifiedContextService';
+import {
+  classifyContentDomain,
+  createStoredGoal,
+  dismissGoalRecommendation,
+  getActiveStoredGoals,
+  GOALS_UPDATED_EVENT,
+  GOAL_LINKS_UPDATED_EVENT,
+  isGoalRecommendationDismissed,
+  isItemExplicitlyUnlinked,
+  linkItemToGoal,
+  matchClassificationToGoal,
+  resolveLinkedGoalForItem,
+  unlinkItemFromGoal,
+  type StoredGoal,
+} from '../services/goalService';
+import { GOALS_ARCHIVE_EVENT, GOALS_CUSTOMIZE_EVENT } from '../utils/goalArchive';
 import ChatTopMenus, { type WorkspaceDrawerTab } from './ChatTopMenus';
 import HumanApprovalModal from './HumanApprovalModal';
 import RichMessageContent from './RichMessageContent';
@@ -88,6 +105,9 @@ import ArtifactsPanel from './ArtifactsPanel';
 import LiveVoiceVisualizer, { type VoiceState } from './LiveVoiceVisualizer';
 import IllustratedBackground from './IllustratedBackground';
 import WorkingIndicator from './WorkingIndicator';
+import PaperAirplaneIcon, { AssistantAvatar } from './PaperAirplaneIcon';
+import ExecutionStepper from './ExecutionStepper';
+import { buildSessionExecutionSteps } from '../data/executionStepperSamples';
 import { getContextualActions, type ContextualAction } from '../utils/contextualActions';
 import {
   computeChecklistSummary,
@@ -110,6 +130,7 @@ export interface UnifiedChatMessage {
   role: 'user' | 'assistant';
   content: string;
   createdAt: Date;
+  isStreaming?: boolean;
   isError?: boolean;
   attachments?: { name: string; previewUrl?: string }[];
 }
@@ -256,6 +277,7 @@ export default function UnifiedChatWorkspace({
   draftMapRef: externalDraftMapRef,
 }: UnifiedChatWorkspaceProps) {
   const { user } = useAuth();
+  const { profile, saveProfile } = useOnboarding();
   const { opportunities, updateOpportunity } = useOpportunities();
   const { memories, imports } = useMemory();
 
@@ -307,6 +329,7 @@ export default function UnifiedChatWorkspace({
   const [taskMode, setTaskMode] = useState<ClnchTaskMode>('auto');
   const [isTaskModeOpen, setIsTaskModeOpen] = useState(false);
   const taskModeControlRef = useRef<HTMLDivElement>(null);
+  const [goalStateVersion, setGoalStateVersion] = useState(0);
   const [bookmarkedCaptureIds, setBookmarkedCaptureIds] = useState<Set<string>>(() =>
     getBookmarkedCaptureIds(user?.id)
   );
@@ -392,10 +415,25 @@ export default function UnifiedChatWorkspace({
   const inputValueRef = useRef(input);
   inputValueRef.current = input;
 
-  // Sync bookmarks when user changes
+  // Sync bookmarks and goal state across workspace events
   useEffect(() => {
     setBookmarkedCaptureIds(getBookmarkedCaptureIds(user?.id));
+    setGoalStateVersion((v) => v + 1);
   }, [user?.id]);
+
+  useEffect(() => {
+    const bumpGoals = () => setGoalStateVersion((v) => v + 1);
+    window.addEventListener(GOALS_UPDATED_EVENT, bumpGoals);
+    window.addEventListener(GOAL_LINKS_UPDATED_EVENT, bumpGoals);
+    window.addEventListener(GOALS_ARCHIVE_EVENT, bumpGoals);
+    window.addEventListener(GOALS_CUSTOMIZE_EVENT, bumpGoals);
+    return () => {
+      window.removeEventListener(GOALS_UPDATED_EVENT, bumpGoals);
+      window.removeEventListener(GOAL_LINKS_UPDATED_EVENT, bumpGoals);
+      window.removeEventListener(GOALS_ARCHIVE_EVENT, bumpGoals);
+      window.removeEventListener(GOALS_CUSTOMIZE_EVENT, bumpGoals);
+    };
+  }, []);
 
   // Close context and task-mode popovers on outside clicks or Escape
   useEffect(() => {
@@ -1399,6 +1437,11 @@ export default function UnifiedChatWorkspace({
     setError(null);
     setAttachments([]);
     setShowDetail(false);
+    setAssessment(null);
+    setPreparedAction(null);
+    setArtifacts([]);
+    setContentUnderstanding(null);
+    setCustomSuggestedActions(null);
     setCaptureCardTab('details');
     setChecklistItems([]);
     setRecommendedSteps([]);
@@ -1872,6 +1915,171 @@ export default function UnifiedChatWorkspace({
       (opportunity && activeSession?.opportunity_id)
   );
 
+  // Active Goals & Smart Goal Recommendation State
+  const activeGoals = useMemo(() => {
+    void goalStateVersion;
+    return getActiveStoredGoals(user?.id, profile);
+  }, [user?.id, profile, goalStateVersion]);
+
+  const linkedOppId = useMemo(() => {
+    if (activeSession?.opportunity_id) return activeSession.opportunity_id;
+    if (opportunity?.id && opportunity.id !== activeSid && !opportunity.id.startsWith('sess_')) {
+      return opportunity.id;
+    }
+    return undefined;
+  }, [activeSession?.opportunity_id, opportunity?.id, activeSid]);
+
+  const chatClassification = useMemo(() => {
+    const firstUserText = messages.find((m) => m.role === 'user')?.content;
+    return classifyContentDomain({
+      title:
+        contentUnderstanding?.title ||
+        opportunity?.title ||
+        activeSession?.opportunity_title ||
+        captureMeta?.title,
+      org:
+        contentUnderstanding?.organization ||
+        opportunity?.org ||
+        activeSession?.opportunity_org ||
+        captureMeta?.sourceLabel,
+      category: contentUnderstanding?.category || opportunity?.category,
+      description:
+        opportunity?.description ||
+        contentUnderstanding?.summary ||
+        captureMeta?.summary ||
+        firstUserText,
+      url: previewUrl || contentUnderstanding?.sourceUrl || captureMeta?.sourceUrl,
+      whyNote: captureMeta?.reason,
+      requirements: opportunity?.requirements,
+      awardValue: opportunity?.award_value,
+    });
+  }, [
+    contentUnderstanding,
+    opportunity,
+    activeSession?.opportunity_title,
+    activeSession?.opportunity_org,
+    captureMeta,
+    previewUrl,
+    messages,
+  ]);
+
+  const explicitLinkedGoal = useMemo(() => {
+    void goalStateVersion;
+    if (isNewChatMode || !activeSid) return null;
+    return resolveLinkedGoalForItem(user?.id, activeGoals, {
+      opportunityId: linkedOppId,
+      sessionId: activeSid,
+    });
+  }, [user?.id, activeGoals, linkedOppId, activeSid, isNewChatMode, goalStateVersion]);
+
+  const itemExplicitlyUnlinked = useMemo(() => {
+    void goalStateVersion;
+    if (!activeSid) return false;
+    if (isItemExplicitlyUnlinked(user?.id, 'session', activeSid)) return true;
+    if (linkedOppId && isItemExplicitlyUnlinked(user?.id, 'opportunity', linkedOppId)) return true;
+    return false;
+  }, [user?.id, activeSid, linkedOppId, goalStateVersion]);
+
+  const linkedGoal = useMemo(() => {
+    if (explicitLinkedGoal) return explicitLinkedGoal;
+    if (isNewChatMode || !activeSid || itemExplicitlyUnlinked) return null;
+    // Only auto-associate if classified domain strictly matches an existing active goal
+    return matchClassificationToGoal(activeGoals, chatClassification);
+  }, [explicitLinkedGoal, isNewChatMode, activeSid, itemExplicitlyUnlinked, activeGoals, chatClassification]);
+
+  const recItemKey = activeSid ? `sess-${activeSid}` : linkedOppId ? `opp-${linkedOppId}` : '';
+
+  const suggestedNewGoal = useMemo(() => {
+    void goalStateVersion;
+    if (isNewChatMode || !activeSid || linkedGoal) return null;
+    if (chatClassification.domain === 'other' || chatClassification.confidence === 'low') {
+      return null;
+    }
+    const alreadyHasDomainGoal = activeGoals.some((g) => g.domain === chatClassification.domain);
+    if (alreadyHasDomainGoal) return null;
+    if (recItemKey && isGoalRecommendationDismissed(user?.id, recItemKey, chatClassification.domain)) {
+      return null;
+    }
+    return {
+      title: chatClassification.suggestedGoalTitle,
+      subtitle: chatClassification.suggestedGoalSubtitle,
+      domain: chatClassification.domain,
+      label: chatClassification.label,
+      reasons: chatClassification.reasons,
+      iconKind: chatClassification.suggestedIcon,
+      tone: chatClassification.suggestedTone,
+    };
+  }, [
+    goalStateVersion,
+    isNewChatMode,
+    activeSid,
+    linkedGoal,
+    chatClassification,
+    activeGoals,
+    recItemKey,
+    user?.id,
+  ]);
+
+  const handleLinkSessionToGoal = (
+    goal: StoredGoal,
+    source: 'user' | 'suggestion_accepted' = 'user'
+  ) => {
+    if (!activeSid) return;
+    linkItemToGoal(user?.id, {
+      goalId: goal.id,
+      itemType: 'session',
+      itemId: activeSid,
+      title: chatTitle,
+      linkedBy: source,
+    });
+    if (linkedOppId) {
+      linkItemToGoal(user?.id, {
+        goalId: goal.id,
+        itemType: 'opportunity',
+        itemId: linkedOppId,
+        title: opportunity?.title || chatTitle,
+        linkedBy: source,
+      });
+    }
+    setGoalStateVersion((v) => v + 1);
+  };
+
+  const handleUnlinkSessionFromGoal = () => {
+    if (!activeSid) return;
+    unlinkItemFromGoal(user?.id, 'session', activeSid, linkedGoal?.id);
+    if (linkedOppId) {
+      unlinkItemFromGoal(user?.id, 'opportunity', linkedOppId, linkedGoal?.id);
+    }
+    setGoalStateVersion((v) => v + 1);
+  };
+
+  const handleCreateAndLinkRecommendedGoal = async () => {
+    if (!suggestedNewGoal || !activeSid) return;
+    const created = createStoredGoal(user?.id, {
+      title: suggestedNewGoal.title,
+      subtitle: suggestedNewGoal.subtitle,
+      domain: suggestedNewGoal.domain,
+      iconKind: suggestedNewGoal.iconKind,
+      tone: suggestedNewGoal.tone,
+      source: 'ai_suggested_accepted',
+    });
+
+    const nextActiveTitles = Array.from(
+      new Set([...activeGoals.map((g) => g.title), created.title])
+    )
+      .slice(0, 8)
+      .join('\n');
+    void saveProfile({ profilePatch: { goals: nextActiveTitles } });
+
+    handleLinkSessionToGoal(created, 'suggestion_accepted');
+  };
+
+  const handleDismissRecommendedGoal = () => {
+    if (!suggestedNewGoal || !recItemKey) return;
+    dismissGoalRecommendation(user?.id, recItemKey, suggestedNewGoal.domain);
+    setGoalStateVersion((v) => v + 1);
+  };
+
   const hasRealOpportunityRecord = Boolean(
     activeSession?.opportunity_id ||
       (opportunity?.requirements && opportunity.requirements.length > 0) ||
@@ -2042,6 +2250,43 @@ export default function UnifiedChatWorkspace({
     setShowDetail(true);
   };
 
+  const sessionExecutionSteps = useMemo(
+    () =>
+      buildSessionExecutionSteps({
+        isTyping,
+        progressLabel: progressStatus,
+        hasUrl: Boolean(previewUrl || contentUnderstanding?.sourceUrl),
+        hasUnderstanding: Boolean(contentUnderstanding),
+        hasAssessment: Boolean(assessment),
+        hasArtifacts: artifacts.length > 0,
+        hasPreparedAction: Boolean(preparedAction),
+        sourceUrl: previewUrl || contentUnderstanding?.sourceUrl,
+        title: contentUnderstanding?.title || opportunity?.title || activeSession?.opportunity_title,
+        organization:
+          contentUnderstanding?.organization ||
+          opportunity?.org ||
+          activeSession?.opportunity_org,
+        fitRating: assessment?.fit_rating,
+        missingCriteria: assessment?.missing_criteria,
+        matchingCriteria: assessment?.matching_criteria,
+        summary: contentUnderstanding?.summary || assessment?.summary,
+        artifactsCount: artifacts.length,
+      }),
+    [
+      isTyping,
+      progressStatus,
+      previewUrl,
+      contentUnderstanding,
+      assessment,
+      artifacts.length,
+      preparedAction,
+      opportunity?.title,
+      opportunity?.org,
+      activeSession?.opportunity_title,
+      activeSession?.opportunity_org,
+    ]
+  );
+
   const activeTaskModeOption =
     TASK_MODE_OPTIONS.find((m) => m.id === taskMode) || TASK_MODE_OPTIONS[0];
   const ActiveTaskModeIcon = activeTaskModeOption.icon;
@@ -2134,6 +2379,13 @@ export default function UnifiedChatWorkspace({
           hasAssessment={Boolean(assessment)}
           fitRatingLabel={assessment ? `Fit: ${assessment.fit_rating.toUpperCase()}` : undefined}
           onAssessFit={() => void handleAssess()}
+          activeGoals={activeGoals}
+          linkedGoal={linkedGoal}
+          classificationLabel={
+            chatClassification.domain !== 'other' ? chatClassification.label : undefined
+          }
+          onLinkToGoal={(goal) => handleLinkSessionToGoal(goal, 'user')}
+          onUnlinkGoal={handleUnlinkSessionFromGoal}
         />
 
         {/* Scrollable Message Timeline */}
@@ -2144,7 +2396,7 @@ export default function UnifiedChatWorkspace({
           {isNewChatMode && messages.length === 0 ? (
             <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center py-8 px-4">
               <div className="w-10 h-10 rounded-full bg-burnt-orange/12 text-burnt-orange flex items-center justify-center mb-4">
-                <Sparkles className="w-5 h-5" />
+                <PaperAirplaneIcon className="w-5 h-5" />
               </div>
               <h2 className="text-xl sm:text-2xl font-semibold text-charcoal tracking-tight mb-2">
                 What are we exploring?
@@ -2174,6 +2426,47 @@ export default function UnifiedChatWorkspace({
             </div>
           ) : (
             <div className="max-w-3xl mx-auto w-full space-y-6 pb-4">
+              {/* CLNCH Smart Goal Recommendation (shown only when unlinked & uncovered) */}
+              {!isNewChatMode && activeSid && suggestedNewGoal && (
+                <div className="rounded-2xl border border-card-border bg-card-white px-4 py-3.5 shadow-[0_2px_10px_rgba(23,59,53,0.04)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-cream-fill text-primary flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <PaperAirplaneIcon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-semibold text-charcoal leading-snug">
+                        Create a &ldquo;{suggestedNewGoal.title}&rdquo; goal?
+                      </p>
+                      <p className="text-xs text-body leading-relaxed mt-0.5">
+                        This looks like <strong className="font-medium text-charcoal">{suggestedNewGoal.label}</strong>
+                        {suggestedNewGoal.reasons.length > 0
+                          ? ` (${suggestedNewGoal.reasons[0].toLowerCase()})`
+                          : ''}
+                        , and none of your active goals cover it yet.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-shrink-0 pl-11 sm:pl-0">
+                    <button
+                      type="button"
+                      onClick={handleDismissRecommendedGoal}
+                      className="px-2.5 py-1.5 rounded-lg border border-card-border text-xs font-medium text-slate hover:text-charcoal hover:bg-cream-fill/55 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Keep unlinked
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateAndLinkRecommendedGoal()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Create &amp; link goal</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {shouldRenderCaptureCard && (
                 <div className="max-w-3xl min-w-0">
                   <CaptureCard
@@ -2253,8 +2546,18 @@ export default function UnifiedChatWorkspace({
                 ))
               )}
 
+              {sessionExecutionSteps.length > 0 && (
+                <ExecutionStepper
+                  steps={sessionExecutionSteps}
+                  title="Cly activity"
+                  isStreaming={isTyping}
+                  compact
+                />
+              )}
+
               {isTyping && (
-                <div className="flex items-center py-1">
+                <div className="flex items-center gap-3.5 py-1">
+                  <AssistantAvatar isStreaming={true} />
                   <WorkingIndicator
                     label={progressStatus || 'Analyzing context…'}
                     onStop={handleStopInquiry}
@@ -2626,6 +2929,7 @@ export default function UnifiedChatWorkspace({
             panelWidth={detailWidth}
             onWidthChange={setDetailWidth}
             onActionTrigger={(q) => void executeDirectQuery(q)}
+            executionSteps={sessionExecutionSteps}
           />
         </>
       )}
@@ -2700,9 +3004,7 @@ function UnifiedMessageBubble({
   return (
     <div className={`flex gap-3.5 group ${isUser ? 'flex-row-reverse' : 'items-start'}`}>
       {!isUser && (
-        <div className="w-7 h-7 bg-burnt-orange/15 text-burnt-orange rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-          <Sparkles className="w-3.5 h-3.5 text-burnt-orange" />
-        </div>
+        <AssistantAvatar isStreaming={Boolean(msg.isStreaming)} className="mt-0.5" />
       )}
       <div className={`relative ${isUser ? 'max-w-[78%] ml-auto' : 'flex-1 min-w-0 max-w-[90%]'}`}>
         <div

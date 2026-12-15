@@ -28,8 +28,12 @@ import {
   Ticket,
   HelpCircle,
   Shuffle,
+  Target,
 } from 'lucide-react';
 import type { InteractiveCaptureProgress } from '../context/FastCaptureContext';
+import { useAuth } from '../context/AuthContext';
+import { useOnboarding } from '../context/OnboardingContext';
+import { getActiveStoredGoals } from '../services/goalService';
 
 export interface CaptureData {
   title?: string;
@@ -41,6 +45,7 @@ export interface CaptureData {
   captureKind?: CaptureKind;
   whyNote?: string;
   attachedFileNames?: string[];
+  goalChoice?: 'auto' | 'none' | string;
   destination: 'new_chat' | 'existing_chat';
   targetSessionId?: string;
   sourceInfo?: {
@@ -367,11 +372,16 @@ export default function FastCaptureModal({
   onSubmit,
   onOpenChat,
 }: FastCaptureModalProps) {
+  const { user } = useAuth();
+  const { profile } = useOnboarding();
+  const activeGoals = getActiveStoredGoals(user?.id, profile);
+
   const [selectedKind, setSelectedKind] = useState<CaptureKind | null>(null);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [primaryInput, setPrimaryInput] = useState('');
   const [whyNote, setWhyNote] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [goalChoice, setGoalChoice] = useState<'auto' | 'none' | string>('auto');
   const [showReasonIdeas, setShowReasonIdeas] = useState(false);
   const [reasonIdeas, setReasonIdeas] = useState<string[]>(() => pickRandomReasonIdeas(6));
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
@@ -397,6 +407,7 @@ export default function FastCaptureModal({
     setPrimaryInput('');
     setWhyNote('');
     setSelectedTags([]);
+    setGoalChoice('auto');
     setShowReasonIdeas(false);
     setReasonIdeas(pickRandomReasonIdeas(6));
     setAttachedFiles([]);
@@ -662,6 +673,7 @@ export default function FastCaptureModal({
         captureKind: selectedKind ?? undefined,
         whyNote: trimmedWhy || (selectedTags.length > 0 ? selectedTags.join(', ') : undefined),
         attachedFileNames: nonImageNames.length > 0 ? nonImageNames : undefined,
+        goalChoice,
         destination: 'new_chat',
         sourceInfo: {
           origin: urlCandidate ? extractDomain(urlCandidate) : kindTitle,
@@ -1197,6 +1209,25 @@ export default function FastCaptureModal({
                           </p>
                         </div>
                       )}
+
+                      {progressState.stage === 'complete' && (
+                        <div className="pt-1.5 mt-1 border-t border-[#EAE2D1] flex items-center gap-1.5 text-[11px]">
+                          <Target className="w-3.5 h-3.5 text-[#215B52] flex-shrink-0" aria-hidden="true" />
+                          {progressState.matchedGoal ? (
+                            <span className="text-[#252C27]">
+                              Linked to <strong className="font-semibold">{progressState.matchedGoal.title}</strong>
+                            </span>
+                          ) : progressState.classification && progressState.classification.domain !== 'other' ? (
+                            <span className="text-[#5D655E]">
+                              Classified as <strong className="font-medium text-[#252C27]">{progressState.classification.label}</strong> · Kept unlinked (you can link or create a goal in chat)
+                            </span>
+                          ) : (
+                            <span className="text-[#5D655E]">
+                              Saved as an independent capture
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1497,6 +1528,32 @@ export default function FastCaptureModal({
                     </div>
                   )}
                 </div>
+
+                {activeGoals.length > 0 && (
+                  <div className="space-y-1 pt-0.5">
+                    <label
+                      htmlFor="capture-goal-select"
+                      className="flex items-center gap-1.5 text-[12px] font-medium text-[#252C27]"
+                    >
+                      <Target className="w-3.5 h-3.5 text-[#215B52]" aria-hidden="true" />
+                      <span>Goal</span>
+                    </label>
+                    <select
+                      id="capture-goal-select"
+                      value={goalChoice}
+                      onChange={(e) => setGoalChoice(e.target.value)}
+                      className="w-full rounded-xl border border-[#DDD4C2] bg-[#FBF9F3] px-3 py-2 text-[12.5px] text-[#252C27] focus:outline-none focus:border-[#215B52] transition-colors cursor-pointer"
+                    >
+                      <option value="auto">Auto-match (only if it fits an active goal)</option>
+                      <option value="none">Keep unlinked</option>
+                      {activeGoals.map((goal) => (
+                        <option key={goal.id} value={goal.id}>
+                          Link to: {goal.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 {errorMsg && (
                   <p className="text-[11.5px] text-[#8E3A24] leading-snug" role="alert">

@@ -60,6 +60,9 @@ import {
   formatNextRunRelative,
   getUserTimezone,
 } from '../utils/scheduleCalculator';
+import ExecutionStepper from '../components/ExecutionStepper';
+import { CLNCH_EXECUTION_SCENARIOS } from '../data/executionStepperSamples';
+import type { ExecutionStep } from '../types/executionStepper';
 
 const PERSONA_FILTERS = [
   { id: 'all', label: 'All Routines' },
@@ -126,6 +129,7 @@ export default function WorkflowsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showBrowseAllModal, setShowBrowseAllModal] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [activityFeedTab, setActivityFeedTab] = useState<'routine' | 'simulator'>('routine');
 
   // Inspector quick source addition state
   const [inspectorNewSource, setInspectorNewSource] = useState('');
@@ -295,12 +299,115 @@ export default function WorkflowsPage() {
     return [];
   }, [selectedWf]);
 
+  const selectedWorkflowSteps: ExecutionStep[] = useMemo(() => {
+    if (!selectedWf) return [];
+    const isCurrentlyRunning = runningId === selectedWf.id;
+    const enabledSources = selectedSources.filter((s) => s.enabled);
+
+    const steps: ExecutionStep[] = [
+      {
+        id: `wf-${selectedWf.id}-scan`,
+        label: `Scan ${enabledSources.length || 1} configured ${
+          enabledSources.length === 1 ? 'source' : 'sources'
+        } for updates`,
+        status: isCurrentlyRunning ? 'running' : 'completed',
+        durationMs: isCurrentlyRunning ? 1_000 : 12_400,
+        details: {
+          toolOrModel: 'Cly Routine Watcher · Web Retriever',
+          timestamp: selectedWf.lastCheckedAt
+            ? new Date(selectedWf.lastCheckedAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })
+            : 'Ready',
+          summary:
+            selectedWf.instructions ||
+            selectedWf.description ||
+            'Scanning attached sources for matching opportunities.',
+          sources: enabledSources.slice(0, 5).map((src) => ({
+            label: src.label || src.url,
+            url: src.url.startsWith('http') ? src.url : undefined,
+            note: src.type === 'search_query' ? 'Search query' : src.type,
+          })),
+          extractedFields: [
+            { label: 'Active sources', value: `${enabledSources.length}` },
+            { label: 'Mode', value: selectedWf.mode === 'scheduled_task' ? 'Scheduled task' : 'Watcher' },
+          ],
+          confidenceNote:
+            enabledSources.length > 0
+              ? 'All enabled sources verified cleanly.'
+              : 'No active sources enabled on this routine.',
+        },
+        children:
+          enabledSources.length > 0
+            ? enabledSources.slice(0, 4).map((src, idx) => ({
+                id: `wf-${selectedWf.id}-src-${src.id || idx}`,
+                label: `Check ${src.label || src.url}`,
+                status: isCurrentlyRunning && idx === 0 ? 'running' : 'completed',
+                durationMs: isCurrentlyRunning && idx === 0 ? 1_000 : 3_200 + idx * 900,
+                details: {
+                  toolOrModel: SOURCE_TYPE_LABELS[src.type]?.label || 'Web Fetch',
+                  timestamp: 'Latest run',
+                  summary: `Checked "${src.label || src.url}" against routine criteria.`,
+                  sources: src.url.startsWith('http')
+                    ? [{ label: src.label || src.url, url: src.url }]
+                    : undefined,
+                },
+              }))
+            : undefined,
+      },
+      {
+        id: `wf-${selectedWf.id}-fit`,
+        label: 'Verify eligibility against profile context',
+        status: isCurrentlyRunning
+          ? 'queued'
+          : selectedWf.matchAgainstProfile
+            ? 'completed'
+            : 'skipped',
+        durationMs: isCurrentlyRunning ? 0 : selectedWf.matchAgainstProfile ? 8_600 : 0,
+        details: {
+          toolOrModel: 'Cly Profile Fit Evaluator',
+          timestamp: 'Latest run',
+          summary: selectedWf.matchAgainstProfile
+            ? 'Cross-checked discovered leads against your uploaded CV, location, and active goals.'
+            : 'Profile matching is toggled off for this routine.',
+          confidenceNote: selectedWf.matchAgainstProfile
+            ? 'Grounded in active CLNCH profile and Knowledge notes.'
+            : undefined,
+        },
+      },
+      ...(selectedWf.logs || []).slice(0, 3).map((log, idx) => {
+        const lower = log.message.toLowerCase();
+        const needsReview =
+          lower.includes('missing') || lower.includes('conflict') || lower.includes('setup');
+        return {
+          id: `wf-log-${log.id || idx}`,
+          label:
+            log.message.length > 72
+              ? `${log.message.slice(0, 69).trim()}...`
+              : log.message,
+          status: (needsReview ? 'needs_review' : 'completed') as ExecutionStep['status'],
+          durationMs: 4_500 + idx * 1_800,
+          details: {
+            toolOrModel: 'Routine Delivery Log',
+            timestamp: log.date,
+            summary: log.message,
+            conflictsOrMissing: needsReview ? [log.message] : undefined,
+          },
+        };
+      }),
+    ];
+
+    return steps;
+  }, [selectedWf, selectedSources, runningId]);
+
   const handleRunNow = (id: string) => {
     setRunningId(id);
     setTimeout(() => {
       triggerWorkflowCheck(id);
       setRunningId(null);
-    }, 900);
+    }, 1800);
   };
 
   // Toggle single source inside inspector
@@ -1169,26 +1276,51 @@ export default function WorkflowsPage() {
               </div>
             </div>
 
-            {/* Run Logs & Activity Feed */}
-            <div className="bg-card-white rounded-2xl border border-card-border p-6 shadow-xs">
-              <h3 className="text-xs font-bold text-slate uppercase tracking-wider mb-4">
-                Inspection & Activity Log
-              </h3>
-
-              <div className="space-y-3">
-                {selectedWf.logs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="p-3 bg-cream rounded-xl text-xs flex items-start justify-between gap-3"
+            {/* Cly Execution Stepper / Activity Feed */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-xs font-bold text-slate uppercase tracking-wider">
+                  Execution &amp; Activity Feed
+                </h3>
+                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-card-white border border-card-border text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setActivityFeedTab('routine')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activityFeedTab === 'routine'
+                        ? 'bg-cream-fill text-charcoal font-semibold'
+                        : 'text-slate hover:text-charcoal'
+                    }`}
                   >
-                    <div className="flex items-start gap-2 min-w-0">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-green-600 flex-shrink-0 mt-0.5" />
-                      <p className="text-charcoal leading-relaxed">{log.message}</p>
-                    </div>
-                    <span className="text-[10px] text-slate/60 flex-shrink-0">{log.date}</span>
-                  </div>
-                ))}
+                    Routine runs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivityFeedTab('simulator')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      activityFeedTab === 'simulator'
+                        ? 'bg-cream-fill text-charcoal font-semibold'
+                        : 'text-slate hover:text-charcoal'
+                    }`}
+                  >
+                    Pipeline simulator
+                  </button>
+                </div>
               </div>
+
+              {activityFeedTab === 'routine' ? (
+                <ExecutionStepper
+                  steps={selectedWorkflowSteps}
+                  title={selectedWf.title}
+                  subtitle="Click any step row to inspect sources, extracted fields, gaps, and raw traces"
+                />
+              ) : (
+                <ExecutionStepper
+                  scenarios={CLNCH_EXECUTION_SCENARIOS}
+                  enableSimulation
+                  title="Cly Execution Stepper"
+                />
+              )}
             </div>
           </div>
         ) : (

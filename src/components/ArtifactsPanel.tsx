@@ -29,6 +29,9 @@ import type { Opportunity } from '../types';
 import type { AssessmentResult } from '../services/intelligenceService';
 import type { StoredCaptureMeta } from '../services/captureService';
 import { computeChecklistSummary } from '../utils/captureChecklist';
+import type { ExecutionStep } from '../types/executionStepper';
+import ExecutionStepper from './ExecutionStepper';
+import PaperAirplaneIcon from './PaperAirplaneIcon';
 
 export type WorkspaceDrawerTab = 'context' | 'artifacts' | 'checklist';
 
@@ -51,6 +54,7 @@ interface ArtifactsPanelProps {
   panelWidth: number;
   onWidthChange: (w: number) => void;
   onActionTrigger?: (query: string) => void;
+  executionSteps?: ExecutionStep[];
 }
 
 export default function ArtifactsPanel({
@@ -70,6 +74,7 @@ export default function ArtifactsPanel({
   onOpenLiveTab,
   onClose,
   panelWidth,
+  executionSteps = [],
 }: ArtifactsPanelProps) {
   const [internalTab, setInternalTab] = useState<WorkspaceDrawerTab>('context');
   const activeTab = controlledTab ?? internalTab;
@@ -283,7 +288,7 @@ export default function ArtifactsPanel({
                 {contextInsight && (
                   <div>
                     <div className="flex items-center gap-1.5 mb-1">
-                      <Sparkles className="w-3.5 h-3.5 text-[#D85A12]" />
+                      <PaperAirplaneIcon className="w-3.5 h-3.5 text-[#D85A12]" />
                       <span className="text-[11px] font-bold text-[#D85A12]">
                         CLNCH Insight
                       </span>
@@ -392,6 +397,14 @@ export default function ArtifactsPanel({
                   </div>
                 )}
               </div>
+            )}
+
+            {executionSteps.length > 0 && (
+              <ExecutionStepper
+                steps={executionSteps}
+                title="Cly activity"
+                compact
+              />
             )}
           </div>
         )}
