@@ -246,3 +246,48 @@ export interface AgentError {
   toolName?: string;
   details?: unknown;
 }
+
+export type ContextualSuggestionCategory =
+  | 'verify'
+  | 'eligibility'
+  | 'deadline'
+  | 'financial'
+  | 'discovery'
+  | 'research'
+  | 'compare'
+  | 'prepare'
+  | 'outreach';
+
+export interface ContextualSuggestionCapabilityFlags {
+  authenticated: boolean;
+  registeredTools: string[];
+  webDiscoveryReady: boolean;
+  webExtractionReady: boolean;
+  geminiReady: boolean;
+  fitAssessmentReady: boolean;
+  prepareActionReady: boolean;
+  profileContextReady: boolean;
+  composioConnectedApps: string[];
+}
+
+export interface ContextualSuggestionItem {
+  id: string;
+  label: string;
+  description?: string;
+  instruction: string;
+  category: ContextualSuggestionCategory;
+  taskMode: ClnchTaskMode;
+  requiresApproval: boolean;
+  requiredCapabilities: string[];
+  usesProfile?: boolean;
+  targetUrl?: string;
+  priority: number;
+}
+
+export interface ContextualSuggestionsResponse {
+  suggestions: ContextualSuggestionItem[];
+  contextKind: string;
+  availableCapabilities: ContextualSuggestionCapabilityFlags;
+  filteredCompletedIds: string[];
+  generatedAt: string;
+}

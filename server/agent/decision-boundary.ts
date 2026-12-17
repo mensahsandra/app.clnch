@@ -78,6 +78,34 @@ export function resolveTaskModeCapability(
     .join(' ');
 
   if (taskMode === 'research') {
+    const metadataTargetUrl =
+      typeof context.metadata?.targetUrl === 'string' && context.metadata.targetUrl.trim()
+        ? context.metadata.targetUrl.trim()
+        : undefined;
+    const contextSourceUrl =
+      metadataTargetUrl ||
+      context.opportunity?.link ||
+      (context.opportunity as { sourceUrl?: string } | undefined)?.sourceUrl ||
+      context.contentUnderstanding?.sourceUrl;
+
+    if (
+      contextSourceUrl &&
+      /^https?:\/\//i.test(contextSourceUrl) &&
+      (Boolean(metadataTargetUrl) ||
+        /\b(verify official|official source|official requirements|official criteria|check the official|primary source)\b/i.test(
+          trimmed
+        ))
+    ) {
+      return {
+        capability: 'retrieve_web',
+        parameters: {
+          url: contextSourceUrl,
+          mode: 'url_extraction',
+        },
+        reason: 'Task Mode "Research" with official source URL: retrieving primary page for verification.',
+      };
+    }
+
     const query =
       trimmed.length < 48 && oppContextHint && !trimmed.toLowerCase().includes(oppContextHint.toLowerCase())
         ? `${trimmed} ${oppContextHint}`
@@ -130,7 +158,9 @@ export function resolveTaskModeCapability(
   if (taskMode === 'analyze') {
     if (
       context.opportunity?.title &&
-      (/\b(fit|eligib|qualif|match|worth|assess|chance|score)\b/i.test(trimmed) ||
+      (/\b(fit|eligib|qualif|match|worth|assess|chance|score|cv|resume|profile|prerequisit|missing|gap)\b/i.test(
+        trimmed
+      ) ||
         context.opportunity.requirements?.length)
     ) {
       return {
@@ -336,6 +366,27 @@ export class DeterministicRuleDecisionPolicy implements DecisionPolicyBoundary {
         summary: 'A career opening with specified role requirements, responsibilities, and qualifications.',
         sourceUrl: content.url,
         confidence: 0.92,
+      };
+    }
+
+    // 4b. University Programme detection
+    if (
+      (/\b(master|msc|m\.sc\.|mba|phd|doctoral|bachelor|postgraduate|undergraduate|master school)\b/i.test(
+        `${title} ${text}`
+      ) &&
+        /\b(programme|program|admissions|tuition|curriculum|degree|university|credits|ects)\b/i.test(
+          `${title} ${text}`
+        )) ||
+      (/\b(university|admissions|master school)\b/i.test(`${title} ${url}`) &&
+        /\b(programme|program|tuition|prerequisites|admissions)\b/i.test(text))
+    ) {
+      return {
+        category: 'university_programme',
+        isOpportunity: true,
+        title: content.title || 'University Programme',
+        summary: 'A university degree or admissions programme with academic prerequisites, tuition, and deadlines.',
+        sourceUrl: content.url,
+        confidence: 0.91,
       };
     }
 

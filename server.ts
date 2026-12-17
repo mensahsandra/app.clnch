@@ -41,12 +41,18 @@ import { ClnchAgent } from './server/agent/agent.ts';
 import { ToolRegistry } from './server/agent/registry.ts';
 import { registerAllClnchTools } from './server/agent/tools/index.ts';
 import {
+  buildContextualSuggestions,
+  evaluateCapabilityStatus,
+} from './server/agent/contextual-suggestions.ts';
+import {
   getComposioStatus,
+  getComposioApiKey,
   initiateAppConnection,
   executeComposioAction,
   disconnectConnectedAccount,
   setRuntimeComposioKey,
   createComposioAgentTools,
+  type ComposioStatusResult,
 } from './server/integrations/composio.ts';
 import {
   getCustomConnectors,
@@ -1556,6 +1562,94 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
   } catch (err: unknown) {
     const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
     console.error('[CLNCH Agent API] Inquiry execution failed:', safeMsg);
+    res.status(500).json({ error: safeMsg });
+  }
+});
+
+// 7a. Contextual Suggestions Control endpoint (deterministic, zero LLM calls)
+const composioStatusCache = new Map<string, { status: ComposioStatusResult; cachedAt: number }>();
+
+app.post('/api/agent/suggestions', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
+  const {
+    messages,
+    targetMessage,
+    opportunityContext,
+    contentUnderstanding,
+    assessment,
+    artifacts,
+    checklistItems,
+    preparedAction,
+    includeProfileContext,
+    taskMode,
+    activeResearchTask,
+    outstandingQuestions,
+  } = req.body || {};
+
+  try {
+    const userId = auth.userId!;
+    const webHealth = await getWebHealthSnapshotAsync();
+
+    let composioStatus: ComposioStatusResult | null = null;
+    if (getComposioApiKey()) {
+      const cached = composioStatusCache.get(userId);
+      if (cached && Date.now() - cached.cachedAt < 30_000) {
+        composioStatus = cached.status;
+      } else {
+        composioStatus = await Promise.race([
+          getComposioStatus(undefined, userId),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+        ]);
+        if (composioStatus) {
+          composioStatusCache.set(userId, { status: composioStatus, cachedAt: Date.now() });
+        }
+      }
+    }
+
+    const capabilities = evaluateCapabilityStatus({
+      registry: agentRegistry,
+      webHealth,
+      geminiReady: isGeminiAvailable(),
+      composioStatus,
+      authenticated: true,
+      includeProfileContext: includeProfileContext !== false,
+      userProfile: auth.userProfile,
+    });
+
+    const responsePayload = buildContextualSuggestions({
+      messages: Array.isArray(messages) ? messages : [],
+      targetMessage:
+        targetMessage && typeof targetMessage === 'object' ? targetMessage : undefined,
+      opportunity:
+        opportunityContext && typeof opportunityContext === 'object'
+          ? opportunityContext
+          : undefined,
+      contentUnderstanding:
+        contentUnderstanding && typeof contentUnderstanding === 'object'
+          ? contentUnderstanding
+          : undefined,
+      assessment:
+        assessment && typeof assessment === 'object' ? assessment : undefined,
+      artifacts: Array.isArray(artifacts) ? artifacts : [],
+      checklistItems: Array.isArray(checklistItems) ? checklistItems : [],
+      preparedAction:
+        preparedAction && typeof preparedAction === 'object' ? preparedAction : undefined,
+      userProfile: auth.userProfile,
+      includeProfileContext: includeProfileContext !== false,
+      taskMode,
+      activeResearchTask: Boolean(activeResearchTask),
+      outstandingQuestions: Array.isArray(outstandingQuestions)
+        ? outstandingQuestions.filter((q): q is string => typeof q === 'string')
+        : undefined,
+      capabilities,
+    });
+
+    res.json(responsePayload);
+  } catch (err: unknown) {
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Agent API] Contextual suggestions failed:', safeMsg);
     res.status(500).json({ error: safeMsg });
   }
 });

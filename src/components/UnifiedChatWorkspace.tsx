@@ -107,8 +107,10 @@ import IllustratedBackground from './IllustratedBackground';
 import WorkingIndicator from './WorkingIndicator';
 import PaperAirplaneIcon, { AssistantAvatar } from './PaperAirplaneIcon';
 import ExecutionStepper from './ExecutionStepper';
+import MessageSuggestionsControl from './MessageSuggestionsControl';
 import { buildSessionExecutionSteps } from '../data/executionStepperSamples';
 import { getContextualActions, type ContextualAction } from '../utils/contextualActions';
+import type { FallbackCapabilitiesHint } from '../utils/contextualSuggestions';
 import {
   computeChecklistSummary,
   deriveDefaultChecklistItems,
@@ -122,6 +124,8 @@ import type {
   ClnchTaskMode,
   ContentUnderstanding,
   ContextualSuggestedAction,
+  ContextualSuggestionItem,
+  ContextualSuggestionsRequest,
 } from '../types/intelligence';
 import type { ApplicationSession, Opportunity, InquiryStage } from '../types';
 
@@ -1058,11 +1062,10 @@ export default function UnifiedChatWorkspace({
   };
 
   const handleApproveAction = async (action: ClnchPreparedAction) => {
-    if (!opportunity) return;
     setIsExecutingAction(true);
     const sid = resolvedSessionId || activeSession?.id;
     try {
-      if (action.actionType === 'status_change' && opportunity.id && opportunity.id !== 'demo') {
+      if (action.actionType === 'status_change' && opportunity && opportunity.id && opportunity.id !== 'demo') {
         const newStatus =
           (action.targetPayload?.newStatus as Opportunity['status']) || 'in_progress';
         updateOpportunity(opportunity.id, { status: newStatus });
@@ -1079,6 +1082,20 @@ export default function UnifiedChatWorkspace({
           id: (Date.now() + 1).toString(),
           role: 'assistant',
           content: `✅ **Action Approved & Executed**: Status of "${opportunity.title}" updated to **${newStatus.toUpperCase()}**.`,
+          createdAt: new Date(),
+        };
+        setMessages((prev) => [...prev, confirmMsg]);
+        await saveMessage(confirmMsg);
+      } else {
+        setStage('act');
+        if (sid) {
+          saveSessionMetadata(sid, { stage: 'act' });
+          updateSessionStage(sid, 'act');
+        }
+        const confirmMsg: UnifiedChatMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: `✅ **Action Approved**: "${action.title}" has been approved and saved to your workflow.`,
           createdAt: new Date(),
         };
         setMessages((prev) => [...prev, confirmMsg]);
@@ -1182,11 +1199,17 @@ export default function UnifiedChatWorkspace({
   // Send query to backend intelligence pipeline
   const executeDirectQuery = async (
     queryText: string,
-    attachedFiles: AttachmentItem[] = []
+    attachedFiles: AttachmentItem[] = [],
+    options?: {
+      taskModeOverride?: ClnchTaskMode;
+      targetUrl?: string;
+      suggestionId?: string;
+    }
   ) => {
     const cleanText = queryText.trim();
     if ((!cleanText && attachedFiles.length === 0) || isTyping) return;
 
+    const effectiveTaskMode = options?.taskModeOverride || taskMode;
     const textToSend =
       cleanText || (attachedFiles.length > 0 ? 'Analyze attached screenshot.' : '');
     const sid = resolvedSessionId || activeSession?.id || undefined;
@@ -1215,7 +1238,7 @@ export default function UnifiedChatWorkspace({
         attachedFiles.length === 1 ? 'Reading your attachment…' : 'Reading your attachments…'
       );
     } else {
-      setProgressStatus(getTaskModeProgressLabel(taskMode, isUrl));
+      setProgressStatus(getTaskModeProgressLabel(effectiveTaskMode, isUrl));
     }
 
     await saveMessage(userMsg);
@@ -1228,15 +1251,22 @@ export default function UnifiedChatWorkspace({
       has_url: isUrl,
       stage,
       has_opportunity_context: Boolean(opportunity),
+      suggestion_id: options?.suggestionId,
     });
 
     try {
       const contextParams: Record<string, unknown> = {
         includeProfileContext,
         includeMemoryContext,
-        taskMode,
-        deepThink: taskMode === 'research' || taskMode === 'analyze',
+        taskMode: effectiveTaskMode,
+        deepThink: effectiveTaskMode === 'research' || effectiveTaskMode === 'analyze',
       };
+      if (options?.targetUrl) {
+        contextParams.targetUrl = options.targetUrl;
+      }
+      if (options?.suggestionId) {
+        contextParams.suggestionId = options.suggestionId;
+      }
       if (attachedFiles.length > 0) {
         contextParams.attachments = attachedFiles.map((a) => ({
           name: a.name,
@@ -1270,7 +1300,7 @@ export default function UnifiedChatWorkspace({
           : undefined,
         conversationHistory: historySnapshot,
         currentStage: stage,
-        taskMode,
+        taskMode: effectiveTaskMode,
         parameters: contextParams,
         signal: controller.signal,
       });
@@ -1411,6 +1441,31 @@ export default function UnifiedChatWorkspace({
       }
     }
   };
+
+  const handleSelectContextualSuggestion = (suggestion: ContextualSuggestionItem) => {
+    if (isTyping || isExecutingAction) return;
+    void executeDirectQuery(suggestion.instruction, [], {
+      taskModeOverride: suggestion.taskMode,
+      targetUrl: suggestion.targetUrl,
+      suggestionId: suggestion.id,
+    });
+  };
+
+  const suggestionsCapabilitiesHint = useMemo<FallbackCapabilitiesHint>(
+    () => ({
+      geminiConfigured,
+      includeProfileContext,
+      hasProfileContext: Boolean(
+        profile?.full_name ||
+          profile?.preferred_name ||
+          profile?.background ||
+          profile?.role_type ||
+          profile?.goals ||
+          (profile?.opportunity_types && profile.opportunity_types.length > 0)
+      ),
+    }),
+    [geminiConfigured, includeProfileContext, profile]
+  );
 
   // Projects (Threads) available for "Move to project"
   const projects = useMemo(() => {
@@ -2287,6 +2342,76 @@ export default function UnifiedChatWorkspace({
     ]
   );
 
+  const buildMessageSuggestionsRequest = useCallback(
+    (msgIndex: number): ContextualSuggestionsRequest => {
+      const target = messages[msgIndex];
+      const historyUpToMessage = messages.slice(0, msgIndex + 1).map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+      return {
+        messages: historyUpToMessage,
+        targetMessage: target ? { id: target.id, content: target.content } : undefined,
+        opportunityContext: opportunity
+          ? {
+              id: opportunity.id,
+              title: opportunity.title,
+              org: opportunity.org,
+              category: opportunity.category,
+              deadline: opportunity.deadline,
+              requirements: opportunity.requirements,
+              description: opportunity.description,
+              link: opportunity.link,
+              sourceUrl: opportunity.link,
+              award_value: opportunity.award_value,
+              location: opportunity.location,
+              application_url: opportunity.application_url,
+              status: opportunity.status,
+            }
+          : activeSession
+            ? {
+                id: activeSession.opportunity_id,
+                title: activeSession.opportunity_title,
+                sourceUrl: activeSession.opportunity_link,
+              }
+            : undefined,
+        contentUnderstanding,
+        assessment,
+        artifacts,
+        checklistItems: effectiveChecklistItems.map((c) => ({
+          id: c.id,
+          label: c.label,
+          completed: c.completed,
+          completedBy: c.completedBy,
+        })),
+        preparedAction: preparedAction
+          ? {
+              id: preparedAction.id,
+              actionType: preparedAction.actionType,
+              status: preparedAction.status,
+            }
+          : null,
+        includeProfileContext,
+        taskMode,
+        activeResearchTask:
+          taskMode === 'research' ||
+          artifacts.some((a) => a.category === 'research' || a.category === 'sources'),
+      };
+    },
+    [
+      messages,
+      opportunity,
+      activeSession,
+      contentUnderstanding,
+      assessment,
+      artifacts,
+      effectiveChecklistItems,
+      preparedAction,
+      includeProfileContext,
+      taskMode,
+    ]
+  );
+
   const activeTaskModeOption =
     TASK_MODE_OPTIONS.find((m) => m.id === taskMode) || TASK_MODE_OPTIONS[0];
   const ActiveTaskModeIcon = activeTaskModeOption.icon;
@@ -2528,7 +2653,7 @@ export default function UnifiedChatWorkspace({
                   </div>
                 </div>
               ) : (
-                messages.map((msg) => (
+                messages.map((msg, msgIndex) => (
                   <div key={msg.id}>
                     <UnifiedMessageBubble
                       msg={msg}
@@ -2541,6 +2666,14 @@ export default function UnifiedChatWorkspace({
                           ? handleRetryLastFailed
                           : undefined
                       }
+                      suggestionsRequest={
+                        msg.role === 'assistant' && !msg.isError && !msg.isStreaming
+                          ? buildMessageSuggestionsRequest(msgIndex)
+                          : undefined
+                      }
+                      capabilitiesHint={suggestionsCapabilitiesHint}
+                      isSuggestionsDisabled={isTyping || isExecutingAction}
+                      onSelectSuggestion={handleSelectContextualSuggestion}
                     />
                   </div>
                 ))
@@ -2990,6 +3123,10 @@ function UnifiedMessageBubble({
   isSpeaking,
   onToggleSpeak,
   onRetry,
+  suggestionsRequest,
+  capabilitiesHint,
+  isSuggestionsDisabled,
+  onSelectSuggestion,
 }: {
   msg: UnifiedChatMessage;
   copied: boolean;
@@ -2997,6 +3134,10 @@ function UnifiedMessageBubble({
   isSpeaking?: boolean;
   onToggleSpeak?: () => void;
   onRetry?: () => void;
+  suggestionsRequest?: ContextualSuggestionsRequest;
+  capabilitiesHint?: FallbackCapabilitiesHint;
+  isSuggestionsDisabled?: boolean;
+  onSelectSuggestion?: (suggestion: ContextualSuggestionItem) => void;
 }) {
   const isUser = msg.role === 'user';
   const hasTts = typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -3060,8 +3201,8 @@ function UnifiedMessageBubble({
           )}
         </div>
 
-        <div className={`flex items-center gap-2 mt-1.5 ${isUser ? 'justify-end' : ''}`}>
-          <span className="text-[11px] text-slate/45">{formatTime(msg.createdAt)}</span>
+        <div className={`flex items-center gap-1.5 mt-1.5 ${isUser ? 'justify-end' : ''}`}>
+          <span className="text-[11px] text-slate/45 mr-0.5">{formatTime(msg.createdAt)}</span>
           {!isUser && !msg.isError && hasTts && onToggleSpeak && (
             <button
               type="button"
@@ -3090,6 +3231,19 @@ function UnifiedMessageBubble({
               <Copy className="w-3.5 h-3.5" />
             )}
           </button>
+          {!isUser &&
+            !msg.isError &&
+            !msg.isStreaming &&
+            suggestionsRequest &&
+            onSelectSuggestion && (
+              <MessageSuggestionsControl
+                messageId={msg.id}
+                requestPayload={suggestionsRequest}
+                capabilitiesHint={capabilitiesHint}
+                disabled={isSuggestionsDisabled}
+                onSelectSuggestion={onSelectSuggestion}
+              />
+            )}
         </div>
       </div>
     </div>

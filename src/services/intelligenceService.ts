@@ -366,6 +366,27 @@ export async function executeAgentInquiry(
   return response.json();
 }
 
+// 6b. Contextual Suggestions Control (deterministic, capability-aware, zero LLM calls)
+export async function fetchContextualSuggestions(
+  payload: import('../types/intelligence').ContextualSuggestionsRequest,
+  signal?: AbortSignal
+): Promise<import('../types/intelligence').ContextualSuggestionsResponse> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/agent/suggestions', {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Suggestions lookup failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
 export function normalizeCategory(raw: string): OpportunityCategory {
   const lower = raw.toLowerCase();
   if (lower.includes('fellow')) return 'fellowship';
