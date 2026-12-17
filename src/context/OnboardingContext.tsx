@@ -47,11 +47,18 @@ interface OnboardingContextValue extends OnboardingState {
   hydrationStatus: ProfileHydrationStatus;
   hydratedUserId: string | null;
   hydrationError: string | null;
+  hydrationErrorCode: string | null;
+  missingColumn: string | null;
+  suspectedMigration: string | null;
+  recoveryReasons: string[];
+  confirmLegacyAccountComplete: () => Promise<SaveProfileResult>;
+  proceedToOnboardingFromRecovery: () => void;
   syncStatus: ProfileSyncStatus;
   saveError: string | null;
   clearSaveError: () => void;
   retryHydration: () => Promise<void>;
   hasPendingRecoveryCandidate: boolean;
+  pendingRecoveryIsAdditiveOnly: boolean;
   applyPendingRecoveryCandidate: () => Promise<SaveProfileResult>;
   dismissPendingRecoveryCandidate: () => void;
   updateProfile: (patch: Partial<OnboardingProfile>) => void;
@@ -120,9 +127,14 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     userId ? 'loading' : 'unauthenticated'
   );
   const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const [hydrationErrorCode, setHydrationErrorCode] = useState<string | null>(null);
+  const [missingColumn, setMissingColumn] = useState<string | null>(null);
+  const [suspectedMigration, setSuspectedMigration] = useState<string | null>(null);
+  const [recoveryReasons, setRecoveryReasons] = useState<string[]>([]);
   const [syncStatus, setSyncStatus] = useState<ProfileSyncStatus>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [pendingCandidate, setPendingCandidate] = useState<OnboardingState | null>(null);
+  const [pendingRecoveryIsAdditiveOnly, setPendingRecoveryIsAdditiveOnly] = useState(false);
   const [tips, setTips] = useState<Record<string, boolean>>({});
 
   const latestStateRef = useRef<OnboardingState>(state);
@@ -139,8 +151,13 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       setHydratedUserId(targetUserId);
       setHydrationStatus('loading');
       setHydrationError(null);
+      setHydrationErrorCode(null);
+      setMissingColumn(null);
+      setSuspectedMigration(null);
+      setRecoveryReasons([]);
       setSaveError(null);
       setPendingCandidate(null);
+      setPendingRecoveryIsAdditiveOnly(false);
       setState(DEFAULT_ONBOARDING_STATE);
       latestStateRef.current = DEFAULT_ONBOARDING_STATE;
       setTips({});
@@ -161,6 +178,9 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
 
       if (result.status === 'load_error' || !result.reconciled) {
         setHydrationStatus('load_error');
+        setHydrationErrorCode(result.errorCode || 'LOAD_FAILED');
+        setMissingColumn(result.missingColumn || null);
+        setSuspectedMigration(result.suspectedMigration || null);
         setHydrationError(
           result.error || 'Could not verify your account profile with Supabase.'
         );
@@ -171,11 +191,16 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       latestStateRef.current = result.reconciled.state;
       setHydrationStatus(result.reconciled.hydrationStatus);
       setHydrationError(null);
+      setHydrationErrorCode(null);
+      setMissingColumn(null);
+      setSuspectedMigration(null);
+      setRecoveryReasons(result.reconciled.recoveryReasons);
       setTips(result.tips);
       setSyncStatus(
         result.reconciled.hasPendingLocalRecoveryCandidate ? 'pending_sync' : 'synced'
       );
       setPendingCandidate(result.reconciled.pendingLocalCandidate);
+      setPendingRecoveryIsAdditiveOnly(result.reconciled.pendingRecoveryIsAdditiveOnly);
 
       if (result.reconciled.state.completed) {
         syncPublicSnapshotFromState(
@@ -196,9 +221,14 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       setHydratedUserId(null);
       setHydrationStatus('unauthenticated');
       setHydrationError(null);
+      setHydrationErrorCode(null);
+      setMissingColumn(null);
+      setSuspectedMigration(null);
+      setRecoveryReasons([]);
       setSyncStatus('idle');
       setSaveError(null);
       setPendingCandidate(null);
+      setPendingRecoveryIsAdditiveOnly(false);
       setTips({});
       return;
     }
@@ -410,6 +440,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
 
   const dismissPendingRecoveryCandidate = useCallback(() => {
     setPendingCandidate(null);
+    setPendingRecoveryIsAdditiveOnly(false);
     if (userId) {
       writeCachedOnboardingRecord({
         version: 3,
@@ -422,6 +453,22 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     }
     setSyncStatus('synced');
   }, [userId]);
+
+  const confirmLegacyAccountComplete = useCallback(async (): Promise<SaveProfileResult> => {
+    const res = await saveProfile({
+      completed: true,
+      step: 6,
+      profile: latestStateRef.current.profile,
+    });
+    if (res.ok) {
+      setRecoveryReasons([]);
+    }
+    return res;
+  }, [saveProfile]);
+
+  const proceedToOnboardingFromRecovery = useCallback(() => {
+    setHydrationStatus('loaded_incomplete');
+  }, []);
 
   const resetOnboarding = useCallback(async (): Promise<SaveProfileResult> => {
     if (!userId) {
@@ -501,11 +548,18 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
         hydrationStatus: effectiveHydrationStatus,
         hydratedUserId: isUserMismatch ? null : hydratedUserId,
         hydrationError: isUserMismatch ? null : hydrationError,
+        hydrationErrorCode: isUserMismatch ? null : hydrationErrorCode,
+        missingColumn: isUserMismatch ? null : missingColumn,
+        suspectedMigration: isUserMismatch ? null : suspectedMigration,
+        recoveryReasons: isUserMismatch ? [] : recoveryReasons,
+        confirmLegacyAccountComplete,
+        proceedToOnboardingFromRecovery,
         syncStatus: isUserMismatch ? 'idle' : syncStatus,
         saveError: isUserMismatch ? null : saveError,
         clearSaveError,
         retryHydration,
         hasPendingRecoveryCandidate: !isUserMismatch && Boolean(pendingCandidate),
+        pendingRecoveryIsAdditiveOnly: !isUserMismatch && pendingRecoveryIsAdditiveOnly,
         applyPendingRecoveryCandidate,
         dismissPendingRecoveryCandidate,
         updateProfile,

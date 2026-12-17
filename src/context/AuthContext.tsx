@@ -1,7 +1,7 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
-import { supabase } from '../services/supabase';
+import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { analytics } from '../services/analytics';
-import type { User, Session } from '@supabase/supabase-js';
+import type { SupabaseClient, User, Session } from '@supabase/supabase-js';
 
 interface AuthContextValue {
   user: User | null;
@@ -14,63 +14,162 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const USER_CACHE_KEY = 'clnch_active_user';
-const SESSION_CACHE_KEY = 'clnch_active_session';
+export const USER_CACHE_KEY = 'clnch_active_user';
+export const SESSION_CACHE_KEY = 'clnch_active_session';
 
-function getInitialUser(): User | null {
+export interface AuthStorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
+
+function getDefaultAuthStorage(): AuthStorageLike | null {
   try {
-    const raw = localStorage.getItem(USER_CACHE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (typeof localStorage !== 'undefined') {
+      return localStorage;
+    }
   } catch {
-    return null;
+    /* ignore */
+  }
+  return null;
+}
+
+export function clearStaleAuthCache(storage: AuthStorageLike | null = getDefaultAuthStorage()): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(USER_CACHE_KEY);
+    storage.removeItem(SESSION_CACHE_KEY);
+  } catch {
+    /* ignore */
   }
 }
 
-function getInitialSession(): Session | null {
+export function writeAuthCacheMirror(
+  session: Session | null,
+  user: User | null,
+  storage: AuthStorageLike | null = getDefaultAuthStorage()
+): void {
+  if (!storage) return;
   try {
-    const raw = localStorage.getItem(SESSION_CACHE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (user && session?.access_token) {
+      storage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+      storage.setItem(SESSION_CACHE_KEY, JSON.stringify(session));
+    } else {
+      clearStaleAuthCache(storage);
+    }
   } catch {
-    return null;
+    /* ignore */
+  }
+}
+
+function isAuthInvalidError(err: { status?: number; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.status === 401 || err.status === 403) return true;
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    msg.includes('invalid') ||
+    msg.includes('expired') ||
+    msg.includes('jwt') ||
+    msg.includes('session') ||
+    msg.includes('not found') ||
+    msg.includes('sub claim') ||
+    msg.includes('unauthorized')
+  );
+}
+
+/**
+ * Verifies authentication strictly from Supabase's live session & auth API.
+ * Stale `clnch_active_user` / `clnch_active_session` cache NEVER establishes an authenticated session
+ * and is actively cleared whenever Supabase reports no valid session.
+ */
+export async function resolveVerifiedAuthSession(
+  client: Pick<SupabaseClient, 'auth'>,
+  storage: AuthStorageLike | null = getDefaultAuthStorage(),
+  isConfigured = true
+): Promise<{ session: Session | null; user: User | null }> {
+  if (!isConfigured) {
+    clearStaleAuthCache(storage);
+    return { session: null, user: null };
+  }
+
+  try {
+    const sessionRes = await client.auth.getSession();
+    let activeSession = sessionRes?.data?.session ?? null;
+
+    if (!activeSession || !activeSession.user || !activeSession.access_token) {
+      clearStaleAuthCache(storage);
+      return { session: null, user: null };
+    }
+
+    const expiresAtMs = activeSession.expires_at ? activeSession.expires_at * 1000 : null;
+    if (expiresAtMs !== null && expiresAtMs <= Date.now() + 10_000) {
+      try {
+        const refreshed = await client.auth.refreshSession();
+        if (refreshed?.error || !refreshed?.data?.session?.user) {
+          clearStaleAuthCache(storage);
+          return { session: null, user: null };
+        }
+        activeSession = refreshed.data.session;
+      } catch {
+        clearStaleAuthCache(storage);
+        return { session: null, user: null };
+      }
+    }
+
+    if (typeof client.auth.getUser === 'function') {
+      try {
+        const userRes = await client.auth.getUser(activeSession.access_token);
+        if (userRes?.data?.user) {
+          writeAuthCacheMirror(activeSession, userRes.data.user, storage);
+          return { session: activeSession, user: userRes.data.user };
+        }
+        if (userRes?.error && isAuthInvalidError(userRes.error)) {
+          clearStaleAuthCache(storage);
+          await client.auth.signOut().catch(() => {});
+          return { session: null, user: null };
+        }
+      } catch {
+        // Transient network hiccup on getUser with an unexpired Supabase session token:
+        // preserve verified Supabase session object without trusting clnch_active_user cache.
+      }
+    }
+
+    writeAuthCacheMirror(activeSession, activeSession.user, storage);
+    return { session: activeSession, user: activeSession.user };
+  } catch {
+    clearStaleAuthCache(storage);
+    return { session: null, user: null };
   }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(getInitialUser);
-  const [session, setSession] = useState<Session | null>(getInitialSession);
-  const [loading, setLoading] = useState(() => !getInitialUser());
-  const isManualSignOutRef = useRef(false);
+  // Never trust localStorage cached user on mount; wait for Supabase session verification.
+  const [user, setUser] = useState<User | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const updateAuth = useCallback((s: Session | null, u: User | null) => {
-    setSession(s);
+    const validSession = s && u && s.access_token ? s : null;
+    const validUser = validSession ? u : null;
+
+    setSession(validSession);
     setUser((prev) => {
       if (
         prev &&
-        u &&
-        prev.id === u.id &&
-        prev.email === u.email &&
-        prev.updated_at === u.updated_at
+        validUser &&
+        prev.id === validUser.id &&
+        prev.email === validUser.email &&
+        prev.updated_at === validUser.updated_at
       ) {
         return prev;
       }
-      return u;
+      return validUser;
     });
-    if (u?.id) {
-      analytics.identifyUser(u.id);
+
+    if (validUser?.id) {
+      analytics.identifyUser(validUser.id);
     }
-    try {
-      if (u) {
-        localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
-        if (s) {
-          localStorage.setItem(SESSION_CACHE_KEY, JSON.stringify(s));
-        }
-      } else {
-        localStorage.removeItem(USER_CACHE_KEY);
-        localStorage.removeItem(SESSION_CACHE_KEY);
-      }
-    } catch {
-      /* ignore */
-    }
+    writeAuthCacheMirror(validSession, validUser);
   }, []);
 
   useEffect(() => {
@@ -82,46 +181,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let isMounted = true;
 
-    // 1. Fetch current session on mount
-    supabase.auth
-      .getSession()
-      .then(({ data: { session: fetchedSession } }) => {
+    void resolveVerifiedAuthSession(supabase, getDefaultAuthStorage(), isSupabaseConfigured)
+      .then(({ session: verifiedSession, user: verifiedUser }) => {
         if (!isMounted) return;
-        if (fetchedSession) {
-          updateAuth(fetchedSession, fetchedSession.user);
-        } else {
-          // If we already have a user in state/localStorage, preserve it!
-          // NEVER wipe the session if getSession returns null in the iframe preview!
-          setUser((curr) => curr || getInitialUser());
-          setSession((curr) => curr || getInitialSession());
-        }
+        updateAuth(verifiedSession, verifiedUser);
         setLoading(false);
       })
       .catch((err) => {
         if (!isMounted) return;
-        console.warn('Could not fetch Supabase session:', err);
+        console.warn('Could not verify Supabase session:', err);
+        updateAuth(null, null);
         setLoading(false);
       });
 
-    // 2. Listen to auth state changes
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, newSession) => {
       if (!isMounted) return;
 
       if (event === 'SIGNED_OUT') {
-        // Only clear if manual sign-out was requested by the user
-        if (isManualSignOutRef.current) {
-          updateAuth(null, null);
-          setLoading(false);
-        }
-      } else if (newSession) {
+        updateAuth(null, null);
+        setLoading(false);
+        return;
+      }
+
+      if (newSession?.user && newSession?.access_token) {
         updateAuth(newSession, newSession.user);
         setLoading(false);
-      } else if (event === 'INITIAL_SESSION') {
-        if (newSession) {
-          updateAuth(newSession, newSession.user);
-        }
+        return;
+      }
+
+      if (event === 'INITIAL_SESSION') {
+        updateAuth(null, null);
         setLoading(false);
       }
     });
@@ -144,7 +235,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else {
       analytics.trackAuthEvent('sign_up_confirmation_required', { method: 'email_password' });
     }
-    // needsConfirmation = signup succeeded but email confirmation is required before login
     const needsConfirmation = !error && !data.session;
     return { error: error as Error | null, needsConfirmation };
   }, [updateAuth]);
@@ -164,14 +254,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     analytics.trackAuthEvent('signed_out');
     analytics.resetIdentity();
-    isManualSignOutRef.current = true;
     updateAuth(null, null);
     try {
       await supabase.auth.signOut();
     } catch {
       /* ignore */
-    } finally {
-      isManualSignOutRef.current = false;
     }
   }, [updateAuth]);
 

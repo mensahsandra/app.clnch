@@ -262,6 +262,9 @@ export default function OnboardingWizard() {
   const [dragging, setDragging] = useState(false);
   const [parsingCv, setParsingCv] = useState(false);
   const [cvError, setCvError] = useState<string | null>(null);
+  const [cvSaveError, setCvSaveError] = useState<string | null>(null);
+  const [retryingCvSave, setRetryingCvSave] = useState(false);
+  const [cvSavedOk, setCvSavedOk] = useState<boolean>(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [savingStep, setSavingStep] = useState(false);
@@ -397,6 +400,8 @@ export default function OnboardingWizard() {
   // ── Step 1: CV Upload & Parsing ─────────────────────────
   const handleCvFile = async (file: File) => {
     setCvError(null);
+    setCvSaveError(null);
+    setCvSavedOk(false);
     if (file.size > 10 * 1024 * 1024) {
       setCvError('File exceeds 10 MB limit. Please upload a smaller PDF.');
       return;
@@ -516,15 +521,37 @@ export default function OnboardingWizard() {
       setMemberOrgDraft(mappedExperiences[0]?.organization || '');
       const saveRes = await saveProfile({ profilePatch: patch });
       if (!saveRes.ok) {
-        setCvError(
+        setCvSavedOk(false);
+        setCvSaveError(
           saveRes.error ||
-            'Resume parsed locally, but syncing to your account failed. Please try saving again.'
+            'Resume parsed and kept locally, but saving to your account failed.'
         );
+      } else {
+        setCvSavedOk(true);
+        setCvSaveError(null);
       }
     } catch (err) {
+      setCvSavedOk(false);
       setCvError(err instanceof Error ? err.message : 'Failed to parse resume');
     } finally {
       setParsingCv(false);
+    }
+  };
+
+  const handleRetryCvSave = async () => {
+    setRetryingCvSave(true);
+    try {
+      const saveRes = await saveProfile({ profile });
+      if (!saveRes.ok) {
+        setCvSaveError(
+          saveRes.error || 'Could not save your parsed resume details yet. Please retry.'
+        );
+      } else {
+        setCvSaveError(null);
+        setCvSavedOk(true);
+      }
+    } finally {
+      setRetryingCvSave(false);
     }
   };
 
@@ -960,8 +987,16 @@ export default function OnboardingWizard() {
                   <p className="text-[15px] font-semibold text-[#062438] break-all">
                     {profile.cvFileName}
                   </p>
-                  <p className="text-xs text-[#015b85] font-medium mt-1">
-                    Resume parsed — click to replace file
+                  <p
+                    className={`text-xs font-medium mt-1 ${
+                      cvSaveError ? 'text-[#92400e]' : 'text-[#015b85]'
+                    }`}
+                  >
+                    {cvSaveError
+                      ? 'Resume parsed locally (waiting to save to your account) — click to replace file'
+                      : cvSavedOk
+                        ? 'Resume parsed and saved to your account — click to replace file'
+                        : 'Resume loaded — click to replace file'}
                   </p>
                 </>
               ) : (
@@ -972,10 +1007,46 @@ export default function OnboardingWizard() {
               )}
             </div>
 
+            {cvSaveError && (
+              <div className="rounded-xl bg-[#fef3c7] border border-[#fcd34d] p-3.5 text-xs text-[#78350f] flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#b45309]" />
+                <div className="flex-1 space-y-2">
+                  <div>
+                    <p className="font-semibold">
+                      Resume parsed, but saving to your account failed
+                    </p>
+                    <p className="leading-relaxed mt-0.5">{cvSaveError}</p>
+                    <p className="leading-relaxed mt-1 text-[#92400e]">
+                      Your extracted profile details are safely kept in your local draft — you do
+                      not need to re-upload your resume.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={retryingCvSave}
+                      onClick={() => void handleRetryCvSave()}
+                      className="px-3 py-1.5 rounded-lg bg-[#014870] hover:bg-[#013654] text-white font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {retryingCvSave ? 'Retrying save...' : 'Retry save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void goToStep(1)}
+                      className="font-semibold underline hover:no-underline cursor-pointer"
+                    >
+                      Continue reviewing extracted details
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {cvError && (
               <div className="rounded-xl bg-[#fef2f2] border border-[#fecaca] p-3.5 text-xs text-[#991b1b] flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div className="flex-1 space-y-1.5">
+                  <p className="font-semibold">Could not parse resume file</p>
                   <p className="leading-relaxed">{cvError}</p>
                   <button
                     type="button"

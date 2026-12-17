@@ -65,6 +65,8 @@ function isTokenUnexpired(expiresAtSeconds?: number): boolean {
 }
 
 export async function getValidAccessToken(forceRefresh = false): Promise<string | null> {
+  if (!isSupabaseConfigured) return null;
+
   try {
     if (!forceRefresh) {
       const {
@@ -80,35 +82,7 @@ export async function getValidAccessToken(forceRefresh = false): Promise<string 
       return refreshed.session.access_token;
     }
   } catch {
-    // Fall through to cached session check below
-  }
-
-  try {
-    const raw = localStorage.getItem('clnch_active_session');
-    if (raw) {
-      const cached = JSON.parse(raw) as {
-        access_token?: string;
-        refresh_token?: string;
-        expires_at?: number;
-      };
-      if (cached.refresh_token) {
-        try {
-          const { data } = await supabase.auth.refreshSession({
-            refresh_token: cached.refresh_token,
-          });
-          if (data.session?.access_token) {
-            return data.session.access_token;
-          }
-        } catch {
-          /* ignore */
-        }
-      }
-      if (!forceRefresh && cached.access_token && isTokenUnexpired(cached.expires_at)) {
-        return cached.access_token;
-      }
-    }
-  } catch {
-    /* ignore */
+    return null;
   }
 
   return null;

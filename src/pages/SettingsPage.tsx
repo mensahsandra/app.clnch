@@ -215,7 +215,7 @@ export default function SettingsPage() {
   const navigate = useNavigate();
   const { enabled, setEnabled, monitors, removeMonitor } = useMonitoring();
   const { theme, setTheme, accent, setAccent } = useTheme();
-  const { profile, saveProfile, saveError, clearSaveError } = useOnboarding();
+  const { profile, updateProfile, saveProfile, saveError, clearSaveError } = useOnboarding();
   const { user, signOut } = useAuth();
 
   const initialTabParam = searchParams.get('tab') || 'general';
@@ -282,6 +282,7 @@ export default function SettingsPage() {
   const [generalSaveError, setGeneralSaveError] = useState<string | null>(null);
   const [cvParsing, setCvParsing] = useState(false);
   const [cvUploadError, setCvUploadError] = useState<string | null>(null);
+  const [cvSaveFailed, setCvSaveFailed] = useState(false);
   const [language, setLanguage] = useState('English');
 
   useEffect(() => {
@@ -393,6 +394,7 @@ export default function SettingsPage() {
 
   const handleSettingsCvUpload = async (file: File) => {
     setCvUploadError(null);
+    setCvSaveFailed(false);
     if (file.size > 10 * 1024 * 1024) {
       setCvUploadError('File exceeds 10 MB limit.');
       return;
@@ -431,54 +433,75 @@ export default function SettingsPage() {
       const payload = await res.json();
       if (!res.ok) throw new Error(payload?.error || 'Could not parse CV');
       const parsed = payload.data || payload.parsed || {};
-      const cvSaveRes = await saveProfile({
-        profilePatch: {
-          fullName: parsed.fullName || fullName,
-          firstName: parsed.firstName || profile.firstName,
-          lastName: parsed.lastName || profile.lastName,
-          background: parsed.background || background,
-          linkedinUrl: parsed.linkedinUrl || linkedinUrl,
-          socialProfiles: {
-            ...profile.socialProfiles,
-            ...(parsed.socialProfiles || {}),
-          },
-          experiences: Array.isArray(parsed.experiences)
-            ? parsed.experiences.map((exp: any, i: number) => ({
-                id: `exp-${Date.now()}-${i}`,
-                title: String(exp.title || ''),
-                organization: String(exp.organization || ''),
-                startDate: String(exp.startDate || ''),
-                endDate: String(exp.endDate || ''),
-                description: String(exp.description || ''),
-              }))
-            : profile.experiences,
-          educations: Array.isArray(parsed.educations)
-            ? parsed.educations.map((edu: any, i: number) => ({
-                id: `edu-${Date.now()}-${i}`,
-                degree: String(edu.degree || ''),
-                institution: String(edu.institution || ''),
-                startDate: String(edu.startDate || ''),
-                endDate: String(edu.endDate || ''),
-                description: String(edu.description || ''),
-              }))
-            : profile.educations,
-          cvFileName: file.name,
-          cvUploadedAt: new Date().toISOString(),
+      const cvPatch = {
+        fullName: parsed.fullName || fullName,
+        firstName: parsed.firstName || profile.firstName,
+        lastName: parsed.lastName || profile.lastName,
+        background: parsed.background || background,
+        linkedinUrl: parsed.linkedinUrl || linkedinUrl,
+        socialProfiles: {
+          ...profile.socialProfiles,
+          ...(parsed.socialProfiles || {}),
         },
-      });
+        experiences: Array.isArray(parsed.experiences)
+          ? parsed.experiences.map((exp: any, i: number) => ({
+              id: `exp-${Date.now()}-${i}`,
+              title: String(exp.title || ''),
+              organization: String(exp.organization || ''),
+              startDate: String(exp.startDate || ''),
+              endDate: String(exp.endDate || ''),
+              description: String(exp.description || ''),
+            }))
+          : profile.experiences,
+        educations: Array.isArray(parsed.educations)
+          ? parsed.educations.map((edu: any, i: number) => ({
+              id: `edu-${Date.now()}-${i}`,
+              degree: String(edu.degree || ''),
+              institution: String(edu.institution || ''),
+              startDate: String(edu.startDate || ''),
+              endDate: String(edu.endDate || ''),
+              description: String(edu.description || ''),
+            }))
+          : profile.educations,
+        cvFileName: file.name,
+        cvUploadedAt: new Date().toISOString(),
+      };
+
+      // Retain parsed draft locally even if Supabase write fails
+      updateProfile(cvPatch);
+
+      const cvSaveRes = await saveProfile({ profilePatch: cvPatch });
       if (!cvSaveRes.ok) {
+        setCvSaveFailed(true);
         setCvUploadError(
           cvSaveRes.error ||
-            'Resume parsed, but could not be saved to your account. Click "Save profile changes" to retry.'
+            'Resume parsed and kept locally, but database saving failed. Retry save without re-uploading.'
         );
       } else {
+        setCvSaveFailed(false);
         setSavedGeneralToast(true);
         window.setTimeout(() => setSavedGeneralToast(false), 2200);
       }
     } catch (err) {
+      setCvSaveFailed(false);
       setCvUploadError(err instanceof Error ? err.message : 'Failed to parse resume');
     } finally {
       setCvParsing(false);
+    }
+  };
+
+  const handleRetryCvSave = async () => {
+    setSavingGeneral(true);
+    setCvUploadError(null);
+    const res = await saveProfile({ profile });
+    setSavingGeneral(false);
+    if (!res.ok) {
+      setCvSaveFailed(true);
+      setCvUploadError(res.error || 'Could not save parsed resume details. Please retry.');
+    } else {
+      setCvSaveFailed(false);
+      setSavedGeneralToast(true);
+      window.setTimeout(() => setSavedGeneralToast(false), 2200);
     }
   };
 
@@ -697,7 +720,19 @@ export default function SettingsPage() {
                         </p>
                       </label>
                       {cvUploadError && (
-                        <p className="text-xs text-red-600">{cvUploadError}</p>
+                        <div className="flex items-start justify-between gap-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                          <span>{cvUploadError}</span>
+                          {cvSaveFailed && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRetryCvSave()}
+                              disabled={savingGeneral}
+                              className="font-semibold underline whitespace-nowrap hover:text-red-900"
+                            >
+                              Retry save
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </SectionCard>

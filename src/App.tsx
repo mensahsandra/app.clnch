@@ -119,15 +119,25 @@ function AppRoutes() {
     hydrationStatus,
     hydratedUserId,
     hydrationError,
+    hydrationErrorCode,
+    missingColumn,
+    suspectedMigration,
+    recoveryReasons,
+    confirmLegacyAccountComplete,
+    proceedToOnboardingFromRecovery,
     retryHydration,
     hasPendingRecoveryCandidate,
+    pendingRecoveryIsAdditiveOnly,
     applyPendingRecoveryCandidate,
     dismissPendingRecoveryCandidate,
   } = useOnboarding();
   const location = useLocation();
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
   const [retryingHydration, setRetryingHydration] = useState(false);
+  const [confirmingRecovery, setConfirmingRecovery] = useState(false);
+  const [recoveryActionError, setRecoveryActionError] = useState<string | null>(null);
   const [syncingRecovery, setSyncingRecovery] = useState(false);
+  const [pendingSyncError, setPendingSyncError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -172,6 +182,7 @@ function AppRoutes() {
   }
 
   if (user && hydrationStatus === 'load_error') {
+    const isSchemaError = hydrationErrorCode === 'SCHEMA_MISMATCH';
     return (
       <div className="min-h-[100dvh] bg-cream flex flex-col items-center justify-center px-6 py-10">
         <div className="max-w-md w-full bg-card-white border border-card-border rounded-2xl p-6 shadow-xs space-y-4 text-center">
@@ -182,12 +193,30 @@ function AppRoutes() {
           />
           <div className="space-y-1.5">
             <h1 className="font-editorial text-2xl text-charcoal">
-              Could not load your profile
+              {isSchemaError
+                ? 'Database setup update required'
+                : 'Could not load your profile'}
             </h1>
             <p className="text-xs text-slate leading-relaxed">
               {hydrationError ||
                 'CLNCH could not verify your account status from Supabase. To protect your saved workspace, we paused before loading routes.'}
             </p>
+            {(missingColumn || suspectedMigration) && (
+              <div className="mt-2 rounded-xl bg-cream border border-card-border px-3 py-2 text-[11px] text-charcoal text-left space-y-1">
+                {missingColumn && (
+                  <p>
+                    <span className="font-semibold">Missing schema element:</span>{' '}
+                    <code className="font-mono">{missingColumn}</code>
+                  </p>
+                )}
+                {suspectedMigration && (
+                  <p>
+                    <span className="font-semibold">Expected migration:</span>{' '}
+                    <code className="font-mono">{suspectedMigration}</code>
+                  </p>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
             <button
@@ -218,23 +247,121 @@ function AppRoutes() {
     );
   }
 
+  if (user && hydrationStatus === 'needs_account_recovery') {
+    return (
+      <div className="min-h-[100dvh] bg-cream flex flex-col items-center justify-center px-6 py-10">
+        <div className="max-w-md w-full bg-card-white border border-card-border rounded-2xl p-6 shadow-xs space-y-4">
+          <div className="text-center space-y-1.5">
+            <ClnchLogo
+              variant="middle"
+              alt="CLNCH"
+              className="w-14 h-14 object-contain mx-auto"
+            />
+            <h1 className="font-editorial text-2xl text-charcoal">
+              Recover your CLNCH account
+            </h1>
+            <p className="text-xs text-slate leading-relaxed">
+              We found existing activity on your account, though onboarding completion was not
+              marked on your profile row. Choose how you would like to continue without losing any
+              saved records.
+            </p>
+          </div>
+
+          {recoveryReasons.length > 0 && (
+            <div className="rounded-xl bg-cream border border-card-border p-3 space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate">
+                Verified account records found
+              </p>
+              <ul className="space-y-1 text-xs text-charcoal">
+                {recoveryReasons.map((reason) => (
+                  <li key={reason} className="flex items-start gap-2">
+                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-burnt-orange shrink-0" />
+                    <span>{reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {recoveryActionError && (
+            <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+              {recoveryActionError}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2 pt-1">
+            <button
+              type="button"
+              disabled={confirmingRecovery}
+              onClick={async () => {
+                setConfirmingRecovery(true);
+                setRecoveryActionError(null);
+                try {
+                  const res = await confirmLegacyAccountComplete();
+                  if (!res.ok) {
+                    setRecoveryActionError(
+                      res.error || 'Could not save account recovery status. Please try again.'
+                    );
+                  }
+                } finally {
+                  setConfirmingRecovery(false);
+                }
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#014870] hover:bg-[#013654] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {confirmingRecovery
+                ? 'Restoring workspace...'
+                : 'Continue to Workspace (Keep existing data)'}
+            </button>
+            <button
+              type="button"
+              disabled={confirmingRecovery}
+              onClick={proceedToOnboardingFromRecovery}
+              className="w-full py-2.5 px-4 rounded-xl border border-card-border bg-cream hover:bg-cream-fill text-charcoal text-xs font-semibold cursor-pointer"
+            >
+              Review & complete profile details
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="w-full py-2 px-4 text-xs text-slate hover:text-charcoal cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const isCompletedUser = Boolean(user) && hydrationStatus === 'loaded_completed' && completed;
 
   return (
     <>
-      {user && isCompletedUser && hasPendingRecoveryCandidate && (
+      {user && hasPendingRecoveryCandidate && (
         <div className="bg-[#faf6ea] border-b border-[#e5d9b6] px-4 py-2 text-xs text-[#4f3d16] flex flex-wrap items-center justify-between gap-2">
-          <span>
-            You have unsynchronized profile edits from an earlier session on this device.
-          </span>
+          <div className="space-y-0.5">
+            <span>
+              {pendingRecoveryIsAdditiveOnly
+                ? 'We preserved local profile fields that were missing on your server record (newer server fields remain intact).'
+                : 'You have unsynchronized profile or CV draft changes saved on this device.'}
+            </span>
+            {pendingSyncError && (
+              <p className="text-[11px] text-red-700 font-medium">{pendingSyncError}</p>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={syncingRecovery}
               onClick={async () => {
                 setSyncingRecovery(true);
+                setPendingSyncError(null);
                 try {
-                  await applyPendingRecoveryCandidate();
+                  const res = await applyPendingRecoveryCandidate();
+                  if (!res.ok) {
+                    setPendingSyncError(res.error || 'Could not sync pending changes.');
+                  }
                 } finally {
                   setSyncingRecovery(false);
                 }

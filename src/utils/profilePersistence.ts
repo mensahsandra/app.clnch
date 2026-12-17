@@ -79,6 +79,7 @@ export type ProfileHydrationStatus =
   | 'loading'
   | 'loaded_completed'
   | 'loaded_incomplete'
+  | 'needs_account_recovery'
   | 'load_error';
 
 export type ProfileSyncStatus = 'idle' | 'syncing' | 'synced' | 'pending_sync' | 'sync_error';
@@ -535,10 +536,12 @@ export function serializeProfileToDbRow(params: {
   const fullName =
     profile.fullName.trim() ||
     [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim();
-  const fullPhone = [profile.phoneCountryCode, profile.phoneNumber]
-    .filter((v) => Boolean(v && v.trim()))
-    .join(' ')
-    .trim();
+  const fullPhone = profile.phoneNumber.trim()
+    ? [profile.phoneCountryCode, profile.phoneNumber]
+        .filter((v) => Boolean(v && v.trim()))
+        .join(' ')
+        .trim()
+    : '';
 
   const profileData: ProfileDataJsonb = {
     schemaVersion: 1,
@@ -772,19 +775,31 @@ export function deserializeDbRowToProfilePatch(
   return patch;
 }
 
+export interface HistoricalUserActivity {
+  opportunitiesCount?: number;
+  sessionsCount?: number;
+  voiceProfilesCount?: number;
+  capturesCount?: number;
+  threadsCount?: number;
+  dismissedTipsCount?: number;
+}
+
 export interface ReconcileProfileParams {
   userId: string;
   dbRow: RawUserProfileDbRow | null;
   authMeta?: AuthUserMetadataShape | null;
   cachedRecord?: CachedOnboardingRecord | null;
+  historicalActivity?: HistoricalUserActivity | null;
 }
 
 export interface ReconcileProfileResult {
   state: OnboardingState;
-  hydrationStatus: 'loaded_completed' | 'loaded_incomplete';
+  hydrationStatus: 'loaded_completed' | 'loaded_incomplete' | 'needs_account_recovery';
   needsServerRecoveryBackfill: boolean;
+  recoveryReasons: string[];
   hasPendingLocalRecoveryCandidate: boolean;
   pendingLocalCandidate: OnboardingState | null;
+  pendingRecoveryIsAdditiveOnly: boolean;
   authoritativeUpdatedAt: string | null;
 }
 
@@ -794,41 +809,204 @@ function parseTimestampMs(ts?: string | null): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function profileDataHasSubstantiveContent(rawPd: unknown): boolean {
+  if (!rawPd || typeof rawPd !== 'object') return false;
+  const pd = rawPd as Partial<ProfileDataJsonb>;
+  if (
+    isNonEmptyString(pd.customGoalNote) ||
+    isNonEmptyString(pd.systemInstructions) ||
+    (Array.isArray(pd.skills) && pd.skills.length > 0) ||
+    isNonEmptyString(pd.cvUploadedAt) ||
+    isNonEmptyString(pd.cvStoragePath) ||
+    isNonEmptyString(pd.avatarUrl) ||
+    isNonEmptyString(pd.publicHandle)
+  ) {
+    return true;
+  }
+  const snap = pd.richSnapshot;
+  if (!snap || typeof snap !== 'object') return false;
+  return Boolean(
+    isNonEmptyString(snap.background) ||
+      isNonEmptyString(snap.roleType) ||
+      isNonEmptyString(snap.goals) ||
+      isNonEmptyString(snap.notes) ||
+      isNonEmptyString(snap.cvFileName) ||
+      isNonEmptyString(snap.linkedinUrl) ||
+      isNonEmptyString(snap.phoneNumber) ||
+      isNonEmptyString(snap.city) ||
+      isNonEmptyString(snap.country) ||
+      (Array.isArray(snap.experiences) && snap.experiences.length > 0) ||
+      (Array.isArray(snap.educations) && snap.educations.length > 0) ||
+      (Array.isArray(snap.goalCategories) && snap.goalCategories.length > 0) ||
+      (Array.isArray(snap.opportunityTypes) && snap.opportunityTypes.length > 0) ||
+      (snap.socialProfiles && Object.keys(normalizeSocialProfiles(snap.socialProfiles)).length > 0) ||
+      (snap.acceptedPrivacy && snap.acceptedTerms)
+  );
+}
+
+function metaPatchHasSubstantiveContent(
+  metaPatch: Partial<OnboardingProfile> | null | undefined
+): boolean {
+  if (!metaPatch) return false;
+  return Boolean(
+    isNonEmptyString(metaPatch.cvFileName) ||
+      isNonEmptyString(metaPatch.background) ||
+      isNonEmptyString(metaPatch.goals) ||
+      isNonEmptyString(metaPatch.roleType) ||
+      isNonEmptyString(metaPatch.notes) ||
+      isNonEmptyString(metaPatch.phoneNumber) ||
+      isNonEmptyString(metaPatch.linkedinUrl) ||
+      isNonEmptyString(metaPatch.city) ||
+      isNonEmptyString(metaPatch.country) ||
+      (Array.isArray(metaPatch.skills) && metaPatch.skills.length > 0) ||
+      (Array.isArray(metaPatch.experiences) && metaPatch.experiences.length > 0) ||
+      (Array.isArray(metaPatch.educations) && metaPatch.educations.length > 0) ||
+      (Array.isArray(metaPatch.goalCategories) && metaPatch.goalCategories.length > 0) ||
+      (Array.isArray(metaPatch.opportunityTypes) && metaPatch.opportunityTypes.length > 0) ||
+      (metaPatch.acceptedPrivacy && metaPatch.acceptedTerms)
+  );
+}
+
 function dbRowHasRichProfile(row: RawUserProfileDbRow | null): boolean {
   if (!row) return false;
   return Boolean(
     isNonEmptyString(row.cv_file_name) ||
       (Array.isArray(row.experiences) && row.experiences.length > 0) ||
       (Array.isArray(row.educations) && row.educations.length > 0) ||
-      (row.profile_data &&
-        typeof row.profile_data === 'object' &&
-        Object.keys(row.profile_data).length > 0)
+      profileDataHasSubstantiveContent(row.profile_data)
   );
 }
 
 /**
+ * Evaluates reliable legacy/historical evidence beyond `handle_new_user()` defaults.
+ * Explicitly ignores `full_name` / `preferred_name` alone because migration 014's
+ * signup trigger copies OAuth display names on fresh signups.
+ */
+function evaluateLegacyEvidence(params: {
+  dbRow: RawUserProfileDbRow | null;
+  authMeta?: AuthUserMetadataShape | null;
+  historicalActivity?: HistoricalUserActivity | null;
+}): {
+  establishesCompletion: boolean;
+  hasAmbiguousReturningEvidence: boolean;
+  reasons: string[];
+} {
+  const { dbRow, authMeta, historicalActivity } = params;
+  const reasons: string[] = [];
+
+  const metaPatch = authMeta?.clnch_profile || null;
+  const hasMetaCompleted = Boolean(authMeta?.onboarding_completed);
+  const hasMetaStepComplete = (authMeta?.onboarding_step ?? 0) >= 6;
+  const hasMetaPolicies = Boolean(metaPatch?.acceptedPrivacy && metaPatch?.acceptedTerms);
+  const hasMetaProfile = Boolean(
+    metaPatch &&
+      (isNonEmptyString(metaPatch.cvFileName) ||
+        isNonEmptyString(metaPatch.background) ||
+        isNonEmptyString(metaPatch.goals) ||
+        isNonEmptyString(metaPatch.roleType) ||
+        (Array.isArray(metaPatch.experiences) && metaPatch.experiences.length > 0) ||
+        (Array.isArray(metaPatch.educations) && metaPatch.educations.length > 0))
+  );
+
+  const dbHasSubstantiveProfile = Boolean(
+    dbRow &&
+      (isNonEmptyString(dbRow.background) ||
+        isNonEmptyString(dbRow.role_type) ||
+        isNonEmptyString(dbRow.goals) ||
+        (isNonEmptyString(dbRow.whatsapp_number) &&
+          dbRow.whatsapp_number.replace(/\D/g, '').length >= 6) ||
+        isNonEmptyString(dbRow.phone_number) ||
+        isNonEmptyString(dbRow.linkedin_url) ||
+        isNonEmptyString(dbRow.notes) ||
+        isNonEmptyString(dbRow.cv_file_name) ||
+        (Array.isArray(dbRow.opportunity_types) && dbRow.opportunity_types.length > 0) ||
+        (Array.isArray(dbRow.goal_categories) && dbRow.goal_categories.length > 0) ||
+        (Array.isArray(dbRow.experiences) && dbRow.experiences.length > 0) ||
+        (Array.isArray(dbRow.educations) && dbRow.educations.length > 0) ||
+        profileDataHasSubstantiveContent(dbRow.profile_data))
+  );
+
+  const dbHasPolicies = Boolean(dbRow?.accepted_privacy && dbRow?.accepted_terms);
+  const dbHasSpotlight = Boolean(
+    dbRow?.spotlight_tour_completed || (dbRow?.spotlight_tour_step ?? 0) > 0
+  );
+
+  const opps = historicalActivity?.opportunitiesCount ?? 0;
+  const sessions = historicalActivity?.sessionsCount ?? 0;
+  const voices = historicalActivity?.voiceProfilesCount ?? 0;
+  const captures = historicalActivity?.capturesCount ?? 0;
+  const threads = historicalActivity?.threadsCount ?? 0;
+  const tips = historicalActivity?.dismissedTipsCount ?? 0;
+  const hasWorkspaceRecords = opps + sessions + voices + captures + threads > 0;
+
+  if (hasMetaCompleted) reasons.push('Legacy auth metadata marks onboarding completed');
+  if (hasMetaPolicies) reasons.push('Accepted policy consent found in auth metadata');
+  if (hasMetaProfile) reasons.push('Saved legacy profile fields found in auth metadata');
+  if (dbHasSpotlight) reasons.push('Prior workspace tour progress recorded');
+  if (dbHasPolicies) reasons.push('Accepted Privacy & Terms recorded on profile');
+  if (dbHasSubstantiveProfile) reasons.push('Existing profile/CV details found in user_profiles');
+  if (opps > 0) reasons.push('Saved opportunities found in account');
+  if (sessions > 0) reasons.push('Saved application sessions found in account');
+  if (voices > 0) reasons.push('Saved voice profile found in account');
+  if (captures > 0 || threads > 0) reasons.push('Saved captures or research threads found in account');
+  if (tips > 0) reasons.push('Prior workspace tip dismissals recorded');
+
+  const establishesCompletion = Boolean(
+    dbRow?.onboarding_completed ||
+      hasMetaCompleted ||
+      hasMetaStepComplete ||
+      hasMetaPolicies ||
+      dbHasSpotlight ||
+      (dbHasPolicies && dbHasSubstantiveProfile) ||
+      (hasWorkspaceRecords && (dbHasSubstantiveProfile || hasMetaProfile))
+  );
+
+  const onboardingStep = dbRow?.onboarding_step ?? authMeta?.onboarding_step ?? 0;
+  const isCleanMidWizardDraft =
+    !dbRow?.onboarding_completed &&
+    onboardingStep >= 1 &&
+    onboardingStep <= 5 &&
+    !hasWorkspaceRecords &&
+    !dbHasSpotlight &&
+    !hasMetaCompleted &&
+    !hasMetaPolicies;
+
+  const hasAmbiguousReturningEvidence =
+    !establishesCompletion &&
+    !isCleanMidWizardDraft &&
+    Boolean(hasWorkspaceRecords || tips > 0 || dbHasSubstantiveProfile || hasMetaProfile);
+
+  return {
+    establishesCompletion,
+    hasAmbiguousReturningEvidence,
+    reasons,
+  };
+}
+
+/**
  * Deterministically reconciles database `user_profiles`, `auth.users.user_metadata`,
- * and optional browser cache.
+ * verified historical records, and optional browser cache.
  *
  * Rules:
  * - Database `user_profiles` is canonical.
  * - Missing localStorage cache NEVER causes a completed user to appear incomplete.
- * - Unverified localStorage cache NEVER marks a user completed when server-side evidence says incomplete.
- * - Legacy accounts with `user_metadata.onboarding_completed = true` and `clnch_profile`
- *   (from before migration 013 or partial writes) are safely recovered as completed and flagged
- *   for non-destructive backfill into `user_profiles`.
- * - Newer unsynchronized local cache (`syncStatus === 'pending_sync'`) is surfaced as a recovery
- *   candidate without silently overwriting a newer server row.
+ * - Unverified localStorage cache NEVER marks a user completed when server-side evidence does not.
+ * - Returning accounts missing `onboarding_completed` are evaluated against reliable server
+ *   evidence (`user_profiles`, `auth.user_metadata`, `opportunities`, `application_sessions`,
+ *   `voice_profiles`, `captures`, `threads`, `user_tips`) rather than being blindly treated
+ *   as brand-new users.
+ * - If completion cannot be established yet returning-account evidence exists, status becomes
+ *   `needs_account_recovery` instead of silently starting fresh onboarding.
+ * - Pending local changes never overwrite newer server fields.
  */
 export function reconcileProfileSources(
   params: ReconcileProfileParams
 ): ReconcileProfileResult {
-  const { userId, dbRow, authMeta, cachedRecord } = params;
+  const { userId, dbRow, authMeta, cachedRecord, historicalActivity } = params;
   const validCache =
     cachedRecord && cachedRecord.userId === userId ? cachedRecord : null;
 
   const dbCompleted = Boolean(dbRow?.onboarding_completed);
-  const metaCompleted = Boolean(authMeta?.onboarding_completed);
 
   const dbUpdatedMs = Math.max(
     parseTimestampMs(dbRow?.updated_at),
@@ -847,10 +1025,6 @@ export function reconcileProfileSources(
   const dbPatch = deserializeDbRowToProfilePatch(dbRow);
   const metaPatch = authMeta?.clnch_profile || null;
 
-  // Assemble server-verified profile:
-  // Start from DEFAULT_PROFILE -> oauthAvatar -> authMeta.clnch_profile -> DB row (DB takes precedence over metadata).
-  // Wait: if DB row is sparse (pre-013 legacy row missing rich fields) while authMeta has rich fields,
-  // mergeHydrationPatch preserves authMeta rich fields without letting empty DB columns wipe them!
   let serverProfile = mergeProfile(DEFAULT_PROFILE);
   if (oauthAvatar) {
     serverProfile = mergeHydrationPatch(serverProfile, { avatarUrl: oauthAvatar });
@@ -862,18 +1036,17 @@ export function reconcileProfileSources(
     serverProfile = mergeHydrationPatch(serverProfile, dbPatch);
   }
 
-  // Only treat cache as a pending recovery candidate when cache was explicitly marked
-  // pending_sync / sync_error AND is strictly newer than the server timestamp.
-  const cacheIsPendingAndNewer =
-    Boolean(validCache) &&
-    (validCache!.syncStatus === 'pending_sync' || validCache!.syncStatus === 'sync_error') &&
-    cacheUpdatedMs > Math.max(dbUpdatedMs, metaUpdatedMs);
+  const evidence = evaluateLegacyEvidence({
+    dbRow,
+    authMeta,
+    historicalActivity,
+  });
 
-  const serverCompleted = dbCompleted || metaCompleted;
+  const serverCompleted = dbCompleted || evidence.establishesCompletion;
   const serverStep =
     dbRow?.onboarding_step ??
     authMeta?.onboarding_step ??
-    0;
+    (serverCompleted ? 6 : 0);
 
   const serverState: OnboardingState = {
     completed: serverCompleted,
@@ -883,41 +1056,66 @@ export function reconcileProfileSources(
     spotlightStep: dbRow?.spotlight_tour_step ?? 0,
   };
 
-  // Detect whether legacy recovery backfill into user_profiles is needed
   const needsServerRecoveryBackfill = Boolean(
-    (metaCompleted && !dbCompleted) ||
-      (metaPatch &&
-        Object.keys(metaPatch).length > 0 &&
-        !dbRowHasRichProfile(dbRow))
+    (serverCompleted && !dbCompleted) ||
+      (metaPatchHasSubstantiveContent(metaPatch) && !dbRowHasRichProfile(dbRow))
   );
 
-  // If DB is incomplete and cache has newer unsynchronized edits (NOT falsely forcing completion
-  // if server has zero record, though preserving profile draft edits):
-  const pendingLocalCandidate: OnboardingState | null =
-    cacheIsPendingAndNewer && validCache
-      ? {
-          completed: serverCompleted || Boolean(validCache.state.completed),
-          step: Math.max(serverState.step, validCache.state.step || 0),
-          profile: mergeHydrationPatch(serverProfile, validCache.state.profile),
-          spotlightCompleted:
-            serverState.spotlightCompleted || Boolean(validCache.state.spotlightCompleted),
-          spotlightStep: Math.max(
-            serverState.spotlightStep,
-            validCache.state.spotlightStep || 0
-          ),
-        }
-      : null;
+  // Pending-sync local draft handling without overwriting newer server data
+  const hasPendingCache =
+    Boolean(validCache) &&
+    (validCache!.syncStatus === 'pending_sync' || validCache!.syncStatus === 'sync_error');
+  const latestServerMs = Math.max(dbUpdatedMs, metaUpdatedMs);
+  const cacheIsStrictlyNewerThanServer = hasPendingCache && cacheUpdatedMs > latestServerMs;
+  const serverIsNewerThanPendingCache =
+    hasPendingCache && latestServerMs > 0 && cacheUpdatedMs <= latestServerMs;
 
-  // CRITICAL: Never mark an existing session completed purely from an unverified/stale cache!
-  // Server-side evidence (dbRow.onboarding_completed OR authMeta.onboarding_completed) must confirm completion.
-  const finalCompleted = serverCompleted;
+  let pendingLocalCandidate: OnboardingState | null = null;
+  let pendingRecoveryIsAdditiveOnly = false;
+
+  if (validCache && cacheIsStrictlyNewerThanServer) {
+    // Local failed save happened after the latest server timestamp
+    pendingLocalCandidate = {
+      completed: serverCompleted || Boolean(validCache.state.completed),
+      step: Math.max(serverState.step, validCache.state.step || 0),
+      profile: mergeHydrationPatch(serverProfile, validCache.state.profile),
+      spotlightCompleted:
+        serverState.spotlightCompleted || Boolean(validCache.state.spotlightCompleted),
+      spotlightStep: Math.max(
+        serverState.spotlightStep,
+        validCache.state.spotlightStep || 0
+      ),
+    };
+  } else if (validCache && serverIsNewerThanPendingCache) {
+    // Server has newer updates: only preserve local fields where server is empty, never overwrite newer server data
+    const additiveProfile = mergeHydrationPatch(validCache.state.profile, serverProfile);
+    if (JSON.stringify(additiveProfile) !== JSON.stringify(serverProfile)) {
+      pendingRecoveryIsAdditiveOnly = true;
+      pendingLocalCandidate = {
+        completed: serverCompleted,
+        step: serverState.step,
+        profile: additiveProfile,
+        spotlightCompleted: serverState.spotlightCompleted,
+        spotlightStep: serverState.spotlightStep,
+      };
+    }
+  }
+
+  let hydrationStatus: ReconcileProfileResult['hydrationStatus'] = 'loaded_incomplete';
+  if (serverCompleted) {
+    hydrationStatus = 'loaded_completed';
+  } else if (evidence.hasAmbiguousReturningEvidence) {
+    hydrationStatus = 'needs_account_recovery';
+  }
 
   return {
     state: serverState,
-    hydrationStatus: finalCompleted ? 'loaded_completed' : 'loaded_incomplete',
+    hydrationStatus,
     needsServerRecoveryBackfill,
+    recoveryReasons: evidence.reasons,
     hasPendingLocalRecoveryCandidate: Boolean(pendingLocalCandidate),
     pendingLocalCandidate,
+    pendingRecoveryIsAdditiveOnly,
     authoritativeUpdatedAt:
       dbUpdatedMs >= metaUpdatedMs
         ? dbRow?.updated_at || dbRow?.profile_data?.updatedAt || null
@@ -925,18 +1123,146 @@ export function reconcileProfileSources(
   };
 }
 
-export function isSchemaMissingMigration013Error(error: {
+export const USER_PROFILE_COLUMN_MIGRATIONS: Record<string, string> = {
+  // Migration 004
+  id: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  user_id: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  full_name: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  preferred_name: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  background: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  role_type: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  goals: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  opportunity_types: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  theme: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  onboarding_completed: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  onboarding_step: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  extension_installed: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  spotlight_tour_completed: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  spotlight_tour_step: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  created_at: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  updated_at: '004 (20260627003312_004_user_profiles_and_onboarding.sql)',
+  // Migration 005
+  whatsapp_number: '005 (20260703185602_005_add_whatsapp_to_user_profiles.sql)',
+  // Migration 013
+  first_name: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  last_name: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  phone_country_code: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  phone_number: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  linkedin_url: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  social_profiles: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  experiences: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  educations: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  country: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  country_code: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  city: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  region: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  primary_location_confirmed: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  goal_categories: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  notes: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  cv_file_name: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  accepted_privacy: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  accepted_terms: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  accepted_policies_at: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+  profile_data: '013 (20261213000000_013_rich_onboarding_and_profile.sql)',
+};
+
+export interface ProfileSchemaDiagnosis {
+  isSchemaMismatch: boolean;
+  missingTable?: string;
+  missingColumn?: string;
+  suspectedMigration?: string;
+  message: string;
+}
+
+export function diagnoseProfileSchemaError(error: {
   code?: string;
   message?: string;
-} | null | undefined): boolean {
-  if (!error) return false;
+} | null | undefined): ProfileSchemaDiagnosis {
+  if (!error) {
+    return {
+      isSchemaMismatch: false,
+      message: 'Unknown database error.',
+    };
+  }
+
   const code = String(error.code || '').toUpperCase();
-  const msg = String(error.message || '').toLowerCase();
-  return (
+  const rawMessage = String(error.message || '').trim();
+  const lower = rawMessage.toLowerCase();
+
+  // Extract PostgREST column error: Could not find the '<col>' column of '<table>' in the schema cache
+  const pgrstColMatch = rawMessage.match(/Could not find the ['"]([a-zA-Z0-9_]+)['"] column of ['"]([a-zA-Z0-9_.]+)['"]/i);
+  // Extract PostgreSQL column error: column "<col>" of relation "<table>" does not exist OR column <table>.<col> does not exist
+  const pgColMatch =
+    rawMessage.match(/column\s+["']([a-zA-Z0-9_]+)["']\s+of\s+relation\s+["']([a-zA-Z0-9_.]+)["']\s+does not exist/i) ||
+    rawMessage.match(/column\s+[a-zA-Z0-9_]+\.([a-zA-Z0-9_]+)\s+does not exist/i) ||
+    rawMessage.match(/column\s+["']([a-zA-Z0-9_]+)["']\s+does not exist/i);
+
+  const missingColumn = pgrstColMatch?.[1] || pgColMatch?.[1];
+  const tableMatch =
+    rawMessage.match(/Could not find the table ['"]([a-zA-Z0-9_.]+)['"]/i) ||
+    rawMessage.match(/relation\s+["']([a-zA-Z0-9_.]+)["']\s+does not exist/i);
+  const missingTable = tableMatch?.[1] || pgrstColMatch?.[2] || pgColMatch?.[2];
+
+  // Missing unique constraint for ON CONFLICT (user_id)
+  if (code === '42P10' || lower.includes('no unique or exclusion constraint matching the on conflict')) {
+    const suspectedMigration = '006 (20260703190834_006_fix_user_profiles_unique_user_id.sql)';
+    return {
+      isSchemaMismatch: true,
+      missingTable: 'user_profiles',
+      missingColumn: 'user_id (unique constraint)',
+      suspectedMigration,
+      message: `Database schema mismatch on user_profiles: unique constraint on user_id is missing (apply migration ${suspectedMigration}).`,
+    };
+  }
+
+  const looksLikeSchemaError =
+    Boolean(missingColumn) ||
+    Boolean(missingTable) ||
     code === 'PGRST204' ||
+    code === 'PGRST205' ||
     code === '42703' ||
-    msg.includes('profile_data') ||
-    msg.includes('schema cache') ||
-    (msg.includes('column') && msg.includes('does not exist'))
-  );
+    code === '42P01' ||
+    lower.includes('schema cache') ||
+    (lower.includes('column') && lower.includes('does not exist'));
+
+  if (!looksLikeSchemaError) {
+    return {
+      isSchemaMismatch: false,
+      message: rawMessage || 'Database operation failed.',
+    };
+  }
+
+  if (missingColumn) {
+    const knownMigration = USER_PROFILE_COLUMN_MIGRATIONS[missingColumn];
+    const migrationNote = knownMigration
+      ? `apply migration ${knownMigration}`
+      : 'verify target table schema and reload PostgREST schema cache';
+    return {
+      isSchemaMismatch: true,
+      missingTable: missingTable || 'user_profiles',
+      missingColumn,
+      suspectedMigration: knownMigration,
+      message: `Database schema mismatch on ${missingTable || 'user_profiles'}: column '${missingColumn}' is missing (${migrationNote}).`,
+    };
+  }
+
+  if (missingTable) {
+    const tableMigration =
+      missingTable.includes('user_profiles') || missingTable.includes('user_tips')
+        ? '004 (20260627003312_004_user_profiles_and_onboarding.sql)'
+        : undefined;
+    return {
+      isSchemaMismatch: true,
+      missingTable,
+      suspectedMigration: tableMigration,
+      message: tableMigration
+        ? `Database table '${missingTable}' is missing (apply migration ${tableMigration}).`
+        : `Database table '${missingTable}' is missing in Supabase.`,
+    };
+  }
+
+  return {
+    isSchemaMismatch: true,
+    message: rawMessage || 'Database schema cache is out of sync with the application.',
+  };
 }

@@ -6,12 +6,13 @@ import {
   serializeProfileToDbRow,
   deserializeDbRowToProfilePatch,
   mergeProfile,
-  isSchemaMissingMigration013Error,
+  diagnoseProfileSchemaError,
   ONBOARDING_CACHE_V2_PREFIX,
   ONBOARDING_CACHE_V3_PREFIX,
   type AuthUserMetadataShape,
   type CachedOnboardingRecord,
   type CanonicalUserProfileRow,
+  type HistoricalUserActivity,
   type OnboardingProfile,
   type OnboardingState,
   type RawUserProfileDbRow,
@@ -122,9 +123,11 @@ export interface SaveProfileResult {
   code?:
     | 'AUTH_REQUIRED'
     | 'SUPABASE_UNCONFIGURED'
-    | 'MIGRATION_013_MISSING'
+    | 'SCHEMA_MISMATCH'
     | 'DB_WRITE_FAILED'
     | 'REMOTE_VERIFICATION_FAILED';
+  missingColumn?: string;
+  suspectedMigration?: string;
   row?: RawUserProfileDbRow;
   metadataWarning?: string;
   state?: OnboardingState;
@@ -197,10 +200,8 @@ export async function persistUserProfileToSupabase(params: {
   }
 
   if (dbError) {
-    const missing013 = isSchemaMissingMigration013Error(dbError);
-    const errorMsg = missing013
-      ? 'Database schema is missing required profile columns (apply Supabase migration 013).'
-      : dbError.message || 'Could not save your profile to the database.';
+    const diag = diagnoseProfileSchemaError(dbError);
+    const errorMsg = diag.message;
 
     // Save draft locally as pending_sync WITHOUT falsely marking remote onboarding complete
     writeCachedOnboardingRecord(
@@ -209,7 +210,6 @@ export async function persistUserProfileToSupabase(params: {
         userId,
         state: {
           ...state,
-          // Never elevate local cache completion ahead of confirmed DB unless preserving in-flight finish attempt for retry
           completed: state.completed,
         },
         syncStatus: 'pending_sync',
@@ -221,7 +221,9 @@ export async function persistUserProfileToSupabase(params: {
 
     return {
       ok: false,
-      code: missing013 ? 'MIGRATION_013_MISSING' : 'DB_WRITE_FAILED',
+      code: diag.isSchemaMismatch ? 'SCHEMA_MISMATCH' : 'DB_WRITE_FAILED',
+      missingColumn: diag.missingColumn,
+      suspectedMigration: diag.suspectedMigration,
       error: errorMsg,
     };
   }
@@ -303,12 +305,40 @@ export async function persistUserProfileToSupabase(params: {
 }
 
 export interface LoadHydrationResult {
-  status: 'loaded_completed' | 'loaded_incomplete' | 'load_error';
+  status:
+    | 'loaded_completed'
+    | 'loaded_incomplete'
+    | 'needs_account_recovery'
+    | 'load_error';
   error?: string;
+  errorCode?:
+    | 'AUTH_REQUIRED'
+    | 'SUPABASE_UNCONFIGURED'
+    | 'SCHEMA_MISMATCH'
+    | 'LOAD_FAILED'
+    | 'TIMEOUT';
+  missingColumn?: string;
+  suspectedMigration?: string;
   reconciled?: ReconcileProfileResult;
   tips: Record<string, boolean>;
   backfillAttempted?: boolean;
   backfillSucceeded?: boolean;
+}
+
+async function safeCountProbe(
+  client: Pick<SupabaseClient, 'from'>,
+  table: string,
+  userId: string
+): Promise<number> {
+  try {
+    const res = await client.from(table).select('id').eq('user_id', userId).limit(1);
+    if (!res?.error && Array.isArray(res?.data)) {
+      return res.data.length;
+    }
+  } catch {
+    /* ignore optional legacy probe errors */
+  }
+  return 0;
 }
 
 export async function loadAndReconcileUserProfile(params: {
@@ -331,6 +361,7 @@ export async function loadAndReconcileUserProfile(params: {
   if (!userId || !userId.trim()) {
     return {
       status: 'load_error',
+      errorCode: 'AUTH_REQUIRED',
       error: 'Missing authenticated user identifier.',
       tips: {},
     };
@@ -339,6 +370,7 @@ export async function loadAndReconcileUserProfile(params: {
   if (!isConfigured) {
     return {
       status: 'load_error',
+      errorCode: 'SUPABASE_UNCONFIGURED',
       error: 'Supabase is not configured for this deployment.',
       tips: {},
     };
@@ -347,21 +379,36 @@ export async function loadAndReconcileUserProfile(params: {
   const cachedRecord = readCachedOnboardingRecord(userId, storage);
 
   const runFetch = async (): Promise<LoadHydrationResult> => {
-    const [profileRes, authUserRes, tipsRes] = await Promise.all([
+    const [
+      profileRes,
+      authUserRes,
+      tipsRes,
+      opportunitiesCount,
+      sessionsCount,
+      voiceProfilesCount,
+      capturesCount,
+      threadsCount,
+    ] = await Promise.all([
       client.from('user_profiles').select('*').eq('user_id', userId).maybeSingle(),
       client.auth
         .getUser()
         .catch(() => ({ data: { user: null }, error: null })),
       client.from('user_tips').select('tip_id, dismissed').eq('user_id', userId),
+      safeCountProbe(client, 'opportunities', userId),
+      safeCountProbe(client, 'application_sessions', userId),
+      safeCountProbe(client, 'voice_profiles', userId),
+      safeCountProbe(client, 'captures', userId),
+      safeCountProbe(client, 'threads', userId),
     ]);
 
     if (profileRes?.error) {
-      const missing013 = isSchemaMissingMigration013Error(profileRes.error);
+      const diag = diagnoseProfileSchemaError(profileRes.error);
       return {
         status: 'load_error',
-        error: missing013
-          ? 'Profile schema upgrade (migration 013) is missing on the connected database.'
-          : profileRes.error.message || 'Could not load your profile from Supabase.',
+        errorCode: diag.isSchemaMismatch ? 'SCHEMA_MISMATCH' : 'LOAD_FAILED',
+        missingColumn: diag.missingColumn,
+        suspectedMigration: diag.suspectedMigration,
+        error: diag.message,
         tips: {},
       };
     }
@@ -371,6 +418,7 @@ export async function loadAndReconcileUserProfile(params: {
     if (liveAuthUser?.id && liveAuthUser.id !== userId) {
       return {
         status: 'load_error',
+        errorCode: 'AUTH_REQUIRED',
         error: 'Authenticated session changed during profile loading.',
         tips: {},
       };
@@ -378,27 +426,39 @@ export async function loadAndReconcileUserProfile(params: {
 
     const authMeta = ((liveAuthUser?.user_metadata || fallbackAuthMeta || {}) as AuthUserMetadataShape);
 
+    const tipsMap: Record<string, boolean> = {};
+    let dismissedTipsCount = 0;
+    if (Array.isArray(tipsRes?.data)) {
+      for (const t of tipsRes.data as Array<{ tip_id?: string; dismissed?: boolean }>) {
+        if (t?.tip_id) {
+          tipsMap[t.tip_id] = Boolean(t.dismissed);
+          if (t.dismissed) dismissedTipsCount += 1;
+        }
+      }
+    }
+
+    const historicalActivity: HistoricalUserActivity = {
+      opportunitiesCount,
+      sessionsCount,
+      voiceProfilesCount,
+      capturesCount,
+      threadsCount,
+      dismissedTipsCount,
+    };
+
     const reconciled = reconcileProfileSources({
       userId,
       dbRow,
       authMeta,
       cachedRecord,
+      historicalActivity,
     });
-
-    const tipsMap: Record<string, boolean> = {};
-    if (Array.isArray(tipsRes?.data)) {
-      for (const t of tipsRes.data as Array<{ tip_id?: string; dismissed?: boolean }>) {
-        if (t?.tip_id) {
-          tipsMap[t.tip_id] = Boolean(t.dismissed);
-        }
-      }
-    }
 
     let backfillAttempted = false;
     let backfillSucceeded = false;
 
-    // Legacy compatibility: recover metadata-completed or pre-013 accounts back into user_profiles
-    if (reconciled.needsServerRecoveryBackfill) {
+    // Non-destructive backfill when recovery confirms completion
+    if (reconciled.hydrationStatus === 'loaded_completed' && reconciled.needsServerRecoveryBackfill) {
       backfillAttempted = true;
       const backfillRes = await persistUserProfileToSupabase({
         client,
@@ -408,8 +468,10 @@ export async function loadAndReconcileUserProfile(params: {
         storage,
       });
       backfillSucceeded = backfillRes.ok;
-    } else if (!reconciled.hasPendingLocalRecoveryCandidate) {
-      // Cache authoritative server state cleanly
+    } else if (
+      reconciled.hydrationStatus === 'loaded_completed' &&
+      !reconciled.hasPendingLocalRecoveryCandidate
+    ) {
       writeCachedOnboardingRecord(
         {
           version: 3,
@@ -441,6 +503,7 @@ export async function loadAndReconcileUserProfile(params: {
         timeoutHandle = setTimeout(() => {
           resolve({
             status: 'load_error',
+            errorCode: 'TIMEOUT',
             error:
               'Loading your account took longer than expected. Please check your connection and retry.',
             tips: {},
@@ -452,6 +515,7 @@ export async function loadAndReconcileUserProfile(params: {
   } catch (err: unknown) {
     return {
       status: 'load_error',
+      errorCode: 'LOAD_FAILED',
       error:
         err instanceof Error
           ? err.message

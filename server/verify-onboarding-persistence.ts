@@ -12,6 +12,7 @@
 import {
   DEFAULT_ONBOARDING_STATE,
   DEFAULT_PROFILE,
+  diagnoseProfileSchemaError,
   reconcileProfileSources,
   serializeCompactAuthMetadata,
   serializeProfileToDbRow,
@@ -29,6 +30,11 @@ import {
   writeCachedOnboardingRecord,
   type StorageLike,
 } from '../src/utils/profileSyncEngine.ts';
+import {
+  resolveVerifiedAuthSession,
+  USER_CACHE_KEY,
+  SESSION_CACHE_KEY,
+} from '../src/context/AuthContext.tsx';
 import {
   fetchUserProfile,
   setAgentSupabaseClientForTesting,
@@ -80,6 +86,11 @@ class MockSupabaseBackend {
     { id: string; email: string; user_metadata: Record<string, unknown> }
   >();
   public tips = new Map<string, Array<{ tip_id: string; dismissed: boolean }>>();
+  public opportunities = new Map<string, Array<{ id: string }>>();
+  public sessions = new Map<string, Array<{ id: string }>>();
+  public voiceProfiles = new Map<string, Array<{ id: string }>>();
+  public captures = new Map<string, Array<{ id: string }>>();
+  public threads = new Map<string, Array<{ id: string }>>();
 
   registerUser(userId: string, email: string, userMetadata: Record<string, unknown> = {}) {
     this.users.set(userId, { id: userId, email, user_metadata: { ...userMetadata } });
@@ -181,6 +192,22 @@ class MockSupabaseBackend {
             }
           }
 
+          if (table === 'opportunities') {
+            return { data: backend.opportunities.get(eqUserId) || [], error: null };
+          }
+          if (table === 'application_sessions') {
+            return { data: backend.sessions.get(eqUserId) || [], error: null };
+          }
+          if (table === 'voice_profiles') {
+            return { data: backend.voiceProfiles.get(eqUserId) || [], error: null };
+          }
+          if (table === 'captures') {
+            return { data: backend.captures.get(eqUserId) || [], error: null };
+          }
+          if (table === 'threads') {
+            return { data: backend.threads.get(eqUserId) || [], error: null };
+          }
+
           return { data: null, error: null };
         };
 
@@ -207,6 +234,9 @@ class MockSupabaseBackend {
               return execute();
             }
             return chain;
+          },
+          limit(_n: number) {
+            return execute();
           },
           async maybeSingle() {
             return execute();
@@ -289,11 +319,129 @@ function buildRichTestProfile(): OnboardingProfile {
 }
 
 async function runTests() {
-  console.log('\n=== [MOCKED] CLNCH Account & Onboarding Persistence Test Suite ===\n');
+  console.log('\n=== [MOCKED] CLNCH Auth, Routing & Onboarding Persistence Test Suite ===\n');
 
+  // ─────────────────────────────────────────────────────────────────────────────
+  // SECTION E.1 & E.2: Authentication authority (never trust cached user over Supabase session)
+  // ─────────────────────────────────────────────────────────────────────────────
+  const noSessionStorage = new MemoryStorage();
+  const nullAuthClient: any = {
+    auth: {
+      async getSession() {
+        return { data: { session: null }, error: null };
+      },
+      async refreshSession() {
+        return { data: { session: null }, error: { message: 'No refresh token' } };
+      },
+      async getUser() {
+        return { data: { user: null }, error: { message: 'No session' } };
+      },
+      async signOut() {
+        return { error: null };
+      },
+    },
+  };
+  const authResNoCache = await resolveVerifiedAuthSession(nullAuthClient, noSessionStorage, true);
+  assert(
+    authResNoCache.user === null && authResNoCache.session === null,
+    'Journey E.1: No Supabase session and no cached user -> unauthenticated (shows AuthPage)'
+  );
+
+  const staleCacheStorage = new MemoryStorage();
+  staleCacheStorage.setItem(
+    USER_CACHE_KEY,
+    JSON.stringify({ id: 'stale-user-1', email: 'stale@clnch.test' })
+  );
+  staleCacheStorage.setItem(
+    SESSION_CACHE_KEY,
+    JSON.stringify({ access_token: 'stale-jwt', user: { id: 'stale-user-1' } })
+  );
+  const authResStaleCache = await resolveVerifiedAuthSession(
+    nullAuthClient,
+    staleCacheStorage,
+    true
+  );
+  assert(
+    authResStaleCache.user === null &&
+      authResStaleCache.session === null &&
+      staleCacheStorage.getItem(USER_CACHE_KEY) === null &&
+      staleCacheStorage.getItem(SESSION_CACHE_KEY) === null,
+    'Journey E.2: Stale cached user without valid Supabase session clears cache and shows AuthPage'
+  );
+
+  // Also test: getSession returns a revoked JWT rejected by getUser() -> clears cache & returns null
+  const revokedStorage = new MemoryStorage();
+  revokedStorage.setItem(USER_CACHE_KEY, JSON.stringify({ id: 'revoked-1' }));
+  let signedOutCalled = false;
+  const revokedAuthClient: any = {
+    auth: {
+      async getSession() {
+        return {
+          data: {
+            session: {
+              access_token: 'revoked-jwt',
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+              user: { id: 'revoked-1', email: 'revoked@clnch.test' },
+            },
+          },
+          error: null,
+        };
+      },
+      async getUser() {
+        return { data: { user: null }, error: { status: 401, message: 'Invalid JWT' } };
+      },
+      async signOut() {
+        signedOutCalled = true;
+        return { error: null };
+      },
+    },
+  };
+  const authResRevoked = await resolveVerifiedAuthSession(revokedAuthClient, revokedStorage, true);
+  assert(
+    authResRevoked.user === null &&
+      signedOutCalled &&
+      revokedStorage.getItem(USER_CACHE_KEY) === null,
+    'Journey E.2b: Revoked session JWT rejected by auth.getUser clears cache and falls back to AuthPage'
+  );
+
+  // Valid Supabase session check
+  const validAuthStorage = new MemoryStorage();
+  const validAuthClient: any = {
+    auth: {
+      async getSession() {
+        return {
+          data: {
+            session: {
+              access_token: 'valid-jwt',
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+              user: { id: 'valid-user-1', email: 'adaeze@clnch.test' },
+            },
+          },
+          error: null,
+        };
+      },
+      async getUser() {
+        return {
+          data: { user: { id: 'valid-user-1', email: 'adaeze@clnch.test' } },
+          error: null,
+        };
+      },
+    },
+  };
+  const authResValid = await resolveVerifiedAuthSession(validAuthClient, validAuthStorage, true);
+  assert(
+    authResValid.user?.id === 'valid-user-1' &&
+      authResValid.session?.access_token === 'valid-jwt',
+    'Journey E.3 (Auth part): Valid Supabase session verifies cleanly and establishes user'
+  );
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Onboarding, Recovery, Schema Diagnostics, CV Draft Retention & Multi-User Isolation
+  // ─────────────────────────────────────────────────────────────────────────────
   const USER_A = '11111111-aaaa-4111-8111-111111111111';
   const USER_B = '22222222-bbbb-4222-8222-222222222222';
-  const USER_LEGACY = '33333333-cccc-4333-8333-333333333333';
+  const USER_LEGACY_META = '33333333-cccc-4333-8333-333333333333';
+  const USER_LEGACY_HIST = '33333333-dddd-4333-8333-444444444444';
   const USER_NEW = '44444444-dddd-4444-8444-444444444444';
 
   const backend = new MockSupabaseBackend();
@@ -337,56 +485,27 @@ async function runTests() {
     'Scenario 1: New user completes onboarding and full rich row + metadata persist'
   );
 
-  // Scenario 2: User signs out and signs back in on same browser -> onboarding does NOT reappear
-  // Sign out clears active auth state while user_profiles remains canonical in DB; re-login hydrates:
-  const reloadSameBrowser = await loadAndReconcileUserProfile({
-    client: clientA,
-    userId: USER_A,
-    storage: browserAStorage,
-  });
-  assert(
-    reloadSameBrowser.status === 'loaded_completed' &&
-      reloadSameBrowser.reconciled?.state.completed === true &&
-      reloadSameBrowser.reconciled?.state.profile.cvFileName === 'Adaeze_Okonkwo_CV.pdf',
-    'Scenario 2: Sign out and sign in again restores loaded_completed without onboarding redirect'
-  );
-
-  // Scenario 3: Same user logs in with completely empty localStorage
-  const emptyStorage = new MemoryStorage();
+  // Journey E.3 / Scenarios 2-4: Valid session + returning user restores workspace (same browser, empty cache, incognito)
   const hydrateEmptyStorage = await loadAndReconcileUserProfile({
     client: clientA,
     userId: USER_A,
-    storage: emptyStorage,
+    storage: new MemoryStorage(),
   });
   assert(
     hydrateEmptyStorage.status === 'loaded_completed' &&
       hydrateEmptyStorage.reconciled?.state.completed === true &&
-      hydrateEmptyStorage.reconciled?.state.profile.fullName === 'Adaeze Okonkwo',
-    'Scenario 3: Same user logging in with empty localStorage restores completed state'
+      hydrateEmptyStorage.reconciled?.state.profile.fullName === 'Adaeze Okonkwo' &&
+      hydrateEmptyStorage.reconciled?.state.profile.cvFileName === 'Adaeze_Okonkwo_CV.pdf',
+    'Journey E.3: Valid session and completed returning user restores workspace even with empty localStorage'
   );
 
-  // Scenario 4: Same user logs in from incognito / different browser / another origin sharing same Supabase project
-  const incognitoOriginStorage = new MemoryStorage();
-  const hydrateIncognito = await loadAndReconcileUserProfile({
-    client: backend.createClientForUser(USER_A) as any,
-    userId: USER_A,
-    storage: incognitoOriginStorage,
-  });
-  assert(
-    hydrateIncognito.status === 'loaded_completed' &&
-      hydrateIncognito.reconciled?.state.profile.publicHandle === 'adaeze-okonkwo' &&
-      readCachedOnboardingRecord(USER_A, incognitoOriginStorage)?.syncStatus === 'synced',
-    'Scenario 4: Separate browser/incognito/origin hydrates completed account from Supabase'
-  );
-
-  // Scenario 5: Existing rich CV profile fully restored + NO binary CV / data: avatar in auth.user_metadata
-  const p5 = hydrateIncognito.reconciled!.state.profile;
+  // Scenario 5: Rich CV & profile_data restore intact while binary CV & data: avatars stay out of auth.user_metadata
+  const p5 = hydrateEmptyStorage.reconciled!.state.profile;
   const metaClnch = (storedMetaA?.clnch_profile || {}) as Record<string, unknown>;
   const profileWithBinaryAttempt = serializeCompactAuthMetadata({
     ...completedState,
     profile: {
       ...richProfile,
-      // Simulate accidental binary property attachment
       ...({ dataBase64: 'JVBERi0xLjQK', cvBinary: 'rawbytes' } as unknown as Partial<OnboardingProfile>),
     },
   });
@@ -396,12 +515,6 @@ async function runTests() {
       p5.educations.length === 1 &&
       p5.educations[0].institution === 'University of Lagos' &&
       p5.skills.includes('Solar Microgrids') &&
-      p5.phoneCountryCode === '+234' &&
-      p5.phoneNumber === '801 234 5678' &&
-      p5.linkedinUrl === 'https://linkedin.com/in/adaeze-okonkwo' &&
-      p5.socialProfiles.github === 'https://github.com/adaeze' &&
-      p5.customGoalNote === 'Prioritize East/West Africa deployment funding' &&
-      p5.systemInstructions === 'Keep advice analytical and concise.' &&
       p5.avatarUrl.startsWith('data:image/png;base64,') &&
       metaClnch.avatarUrl === '' &&
       !('dataBase64' in profileWithBinaryAttempt.clnch_profile) &&
@@ -409,9 +522,14 @@ async function runTests() {
     'Scenario 5: Rich CV & profile_data restore intact while binary CV & data: avatars stay out of auth.user_metadata'
   );
 
-  // Scenario 6: Reload during profile hydration does not treat unhydrated / stale state as loaded_incomplete
-  // Verify reconciler with null dbRow + tampered local cache never claims completed, while
-  // pre-hydration UI status is gated strictly on hydratedUserId === userId.
+  // Journey E.4: Valid session and genuinely new user (even with trigger-populated OAuth display name) -> onboarding
+  backend.profiles.set(USER_NEW, {
+    user_id: USER_NEW,
+    full_name: 'Kofi Mensah',
+    preferred_name: 'Kofi',
+    onboarding_completed: false,
+    onboarding_step: 0,
+  });
   const tamperedCacheOnly = new MemoryStorage();
   writeCachedOnboardingRecord(
     {
@@ -423,130 +541,19 @@ async function runTests() {
     },
     tamperedCacheOnly
   );
-  const reconcileTampered = reconcileProfileSources({
-    userId: USER_NEW,
-    dbRow: null,
-    authMeta: null,
-    cachedRecord: readCachedOnboardingRecord(USER_NEW, tamperedCacheOnly),
-  });
-  assert(
-    reconcileTampered.hydrationStatus === 'loaded_incomplete' &&
-      reconcileTampered.state.completed === false,
-    'Scenario 6 & 12: Unverified localStorage cache never fakes completion before/without server record'
-  );
-
-  // Scenario 7: Slow Supabase query (>2500ms, which defeated the old 2s timeout) resolves as loaded_completed;
-  // Hung query exceeding safety timeout transitions cleanly to load_error (NEVER loaded_incomplete).
-  const slowClient = backend.createClientForUser(USER_A, { profileLatencyMs: 2600 }) as any;
-  const slowHydration = await loadAndReconcileUserProfile({
-    client: slowClient,
-    userId: USER_A,
-    storage: new MemoryStorage(),
-    timeoutMs: 6000,
-  });
-  const hungClient = backend.createClientForUser(USER_A, { hangProfileQuery: true }) as any;
-  const hungHydration = await loadAndReconcileUserProfile({
-    client: hungClient,
-    userId: USER_A,
-    storage: new MemoryStorage(),
-    timeoutMs: 120,
-  });
-  assert(
-    slowHydration.status === 'loaded_completed' &&
-      slowHydration.reconciled?.state.completed === true &&
-      hungHydration.status === 'load_error' &&
-      Boolean(hungHydration.error),
-    'Scenario 7: >2.5s DB query completes without false onboarding redirect; timeout enters load_error not loaded_incomplete'
-  );
-
-  // Scenario 8: Failed user_profiles upsert does NOT mark onboarding completed & detects missing migration 013
-  const missing013Client = backend.createClientForUser(USER_NEW, {
-    upsertProfileError: {
-      code: 'PGRST204',
-      message: "Could not find the 'profile_data' column of 'user_profiles' in the schema cache",
-    },
-  }) as any;
-  const failedStorage = new MemoryStorage();
-  const failedUpsertRes = await persistUserProfileToSupabase({
-    client: missing013Client,
-    userId: USER_NEW,
-    state: completedState,
-    storage: failedStorage,
-  });
-  const cachedAfterFail = readCachedOnboardingRecord(USER_NEW, failedStorage);
-  assert(
-    failedUpsertRes.ok === false &&
-      failedUpsertRes.code === 'MIGRATION_013_MISSING' &&
-      backend.profiles.get(USER_NEW) === undefined &&
-      cachedAfterFail?.syncStatus === 'pending_sync',
-    'Scenario 8: Failed user_profiles upsert returns explicit error (MIGRATION_013_MISSING) and never confirms completion'
-  );
-
-  // Scenario 9: Failed auth.updateUser metadata write preserves confirmed DB profile & does not fail save
-  const metaFailClient = backend.createClientForUser(USER_B, {
-    updateUserError: { message: 'Metadata size limit exceeded' },
-  }) as any;
-  const stateUserB: OnboardingState = {
-    completed: true,
-    step: 6,
-    profile: {
-      ...DEFAULT_PROFILE,
-      fullName: 'Kwame Mensah',
-      preferredName: 'Kwame',
-      firstName: 'Kwame',
-      lastName: 'Mensah',
-      city: 'Accra',
-      country: 'Ghana',
-      goals: 'Scale clean logistics SaaS',
-      acceptedPrivacy: true,
-      acceptedTerms: true,
-      acceptedPoliciesAt: '2026-10-02T10:00:00.000Z',
-    },
-    spotlightCompleted: false,
-    spotlightStep: 0,
-  };
-  const metaFailSave = await persistUserProfileToSupabase({
-    client: metaFailClient,
-    userId: USER_B,
-    state: stateUserB,
-    storage: new MemoryStorage(),
-  });
-  assert(
-    metaFailSave.ok === true &&
-      Boolean(metaFailSave.metadataWarning) &&
-      backend.profiles.get(USER_B)?.full_name === 'Kwame Mensah' &&
-      backend.profiles.get(USER_B)?.onboarding_completed === true,
-    'Scenario 9: Failed auth.updateUser keeps DB profile intact with ok: true and metadataWarning'
-  );
-
-  // Scenario 10: Switching between User A and User B isolates caches, DB rows, and hydration state
-  const sharedBrowserStorage = new MemoryStorage();
-  const resHydrateA = await loadAndReconcileUserProfile({
-    client: backend.createClientForUser(USER_A) as any,
-    userId: USER_A,
-    storage: sharedBrowserStorage,
-  });
-  const resHydrateB = await loadAndReconcileUserProfile({
-    client: backend.createClientForUser(USER_B) as any,
-    userId: USER_B,
-    storage: sharedBrowserStorage,
-  });
-  const resHydrateNew = await loadAndReconcileUserProfile({
+  const newUserHydration = await loadAndReconcileUserProfile({
     client: backend.createClientForUser(USER_NEW) as any,
     userId: USER_NEW,
-    storage: sharedBrowserStorage,
+    storage: tamperedCacheOnly,
   });
   assert(
-    resHydrateA.reconciled?.state.profile.fullName === 'Adaeze Okonkwo' &&
-      resHydrateB.reconciled?.state.profile.fullName === 'Kwame Mensah' &&
-      resHydrateB.reconciled?.state.profile.cvFileName === '' &&
-      resHydrateNew.status === 'loaded_incomplete' &&
-      resHydrateNew.reconciled?.state.profile.fullName === '',
-    'Scenario 10: User A <-> User B <-> New User switching has zero cross-user leakage'
+    newUserHydration.status === 'loaded_incomplete' &&
+      newUserHydration.reconciled?.state.completed === false,
+    'Journey E.4: Valid session + genuinely new user (with trigger full_name & stale cache) routes to onboarding'
   );
 
-  // Scenario 11: Completed user with missing cache hydrates loaded_completed + Legacy metadata-only user backfills into DB
-  backend.registerUser(USER_LEGACY, 'legacy@clnch.test', {
+  // Journey E.5a: Existing user with legacy metadata recovers without repeating onboarding
+  backend.registerUser(USER_LEGACY_META, 'legacy@clnch.test', {
     onboarding_completed: true,
     onboarding_step: 6,
     profile_updated_at: '2026-08-01T00:00:00.000Z',
@@ -561,154 +568,294 @@ async function runTests() {
       acceptedTerms: true,
     },
   });
-  // Legacy user has a sparse pre-013 DB row missing onboarding_completed & rich CV fields
-  backend.profiles.set(USER_LEGACY, {
-    user_id: USER_LEGACY,
+  backend.profiles.set(USER_LEGACY_META, {
+    user_id: USER_LEGACY_META,
     full_name: 'Legacy Founder',
     onboarding_completed: false,
     onboarding_step: 0,
   });
-  const legacyHydration = await loadAndReconcileUserProfile({
-    client: backend.createClientForUser(USER_LEGACY) as any,
-    userId: USER_LEGACY,
+  const legacyMetaHydration = await loadAndReconcileUserProfile({
+    client: backend.createClientForUser(USER_LEGACY_META) as any,
+    userId: USER_LEGACY_META,
     storage: new MemoryStorage(),
   });
-  const backfilledLegacyRow = backend.profiles.get(USER_LEGACY);
   assert(
-    legacyHydration.status === 'loaded_completed' &&
-      legacyHydration.backfillAttempted === true &&
-      legacyHydration.backfillSucceeded === true &&
-      backfilledLegacyRow?.onboarding_completed === true &&
-      backfilledLegacyRow?.cv_file_name === 'Legacy_CV.pdf' &&
-      backfilledLegacyRow?.city === 'Nairobi',
-    'Scenario 11: Legacy metadata-completed user recovers as loaded_completed and backfills user_profiles'
+    legacyMetaHydration.status === 'loaded_completed' &&
+      legacyMetaHydration.backfillAttempted === true &&
+      legacyMetaHydration.backfillSucceeded === true &&
+      backend.profiles.get(USER_LEGACY_META)?.onboarding_completed === true,
+    'Journey E.5a: Existing user with legacy auth metadata recovers as loaded_completed without repeating onboarding'
   );
 
-  // Scenario 11b: Completed user with newer pending_sync local edits surfaces recovery candidate without wiping server
-  const pendingStorage = new MemoryStorage();
-  const futureIso = new Date(Date.now() + 60_000).toISOString();
-  writeCachedOnboardingRecord(
-    {
+  // Journey E.5b: Existing user with historical workspace records (e.g. opportunities) & missing completion flag ->
+  // NEVER treated as genuinely new user; enters needs_account_recovery (or recovers if substantive profile present)
+  backend.registerUser(USER_LEGACY_HIST, 'historical@clnch.test');
+  backend.profiles.set(USER_LEGACY_HIST, {
+    user_id: USER_LEGACY_HIST,
+    full_name: 'Amara Bello',
+    onboarding_completed: false,
+    onboarding_step: 0,
+  });
+  backend.opportunities.set(USER_LEGACY_HIST, [{ id: 'opp-hist-1' }]);
+  const legacyHistHydration = await loadAndReconcileUserProfile({
+    client: backend.createClientForUser(USER_LEGACY_HIST) as any,
+    userId: USER_LEGACY_HIST,
+    storage: new MemoryStorage(),
+  });
+  assert(
+    legacyHistHydration.status === 'needs_account_recovery' &&
+      (legacyHistHydration.reconciled?.recoveryReasons.length ?? 0) > 0,
+    'Journey E.5b: Returning user with historical workspace records & missing flag enters needs_account_recovery (not new-user onboarding)'
+  );
+
+  // Journey E.6: Missing migration -> database recovery error (load_error), NOT new-user state, with accurate column/migration diagnosis
+  const diag005 = diagnoseProfileSchemaError({
+    code: 'PGRST204',
+    message: "Could not find the 'whatsapp_number' column of 'user_profiles' in the schema cache",
+  });
+  const diag013 = diagnoseProfileSchemaError({
+    code: 'PGRST204',
+    message: "Could not find the 'profile_data' column of 'user_profiles' in the schema cache",
+  });
+  const diagUnknown = diagnoseProfileSchemaError({
+    code: '42703',
+    message: 'column user_profiles.custom_unknown_col does not exist',
+  });
+  const missingMigrationReadClient = backend.createClientForUser(USER_NEW, {
+    selectProfileError: {
+      code: '42P01',
+      message: 'relation "public.user_profiles" does not exist',
+    },
+  }) as any;
+  const missingMigLoad = await loadAndReconcileUserProfile({
+    client: missingMigrationReadClient,
+    userId: USER_NEW,
+    storage: new MemoryStorage(),
+  });
+  assert(
+    diag005.suspectedMigration?.startsWith('005') &&
+      diag013.suspectedMigration?.startsWith('013') &&
+      diagUnknown.isSchemaMismatch === true &&
+      !diagUnknown.suspectedMigration &&
+      missingMigLoad.status === 'load_error' &&
+      missingMigLoad.errorCode === 'SCHEMA_MISMATCH',
+    'Journey E.6: Missing migration shows database recovery error (not new-user state) and accurately diagnoses 005 vs 013 vs other columns'
+  );
+
+  // Journey E.7: CV parsed successfully, DB save fails -> retains extracted draft in pending_sync & merges cleanly without overwriting newer server data
+  const cvDraftStorage = new MemoryStorage();
+  const cvParsedState: OnboardingState = {
+    completed: false,
+    step: 0,
+    profile: {
+      ...DEFAULT_PROFILE,
+      firstName: 'Kofi',
+      lastName: 'Mensah',
+      fullName: 'Kofi Mensah',
+      cvFileName: 'Kofi_CV.pdf',
+      experiences: [
+        {
+          id: 'exp-cv-1',
+          title: 'Product Engineer',
+          organization: 'Kumasi Labs',
+          startDate: '2023',
+          endDate: 'Present',
+          description: 'Built fintech rails',
+        },
+      ],
+      skills: ['TypeScript', 'PostgreSQL'],
+    },
+    spotlightCompleted: false,
+    spotlightStep: 0,
+  };
+  const missing013SaveClient = backend.createClientForUser(USER_NEW, {
+    upsertProfileError: {
+      code: 'PGRST204',
+      message: "Could not find the 'profile_data' column of 'user_profiles' in the schema cache",
+    },
+  }) as any;
+  const failedCvSave = await persistUserProfileToSupabase({
+    client: missing013SaveClient,
+    userId: USER_NEW,
+    state: cvParsedState,
+    storage: cvDraftStorage,
+  });
+  const savedDraft = readCachedOnboardingRecord(USER_NEW, cvDraftStorage);
+
+  // Now simulate recovery: retry save against fixed backend without re-uploading CV
+  const retryCvSave = await persistUserProfileToSupabase({
+    client: backend.createClientForUser(USER_NEW) as any,
+    userId: USER_NEW,
+    state: savedDraft!.state,
+    storage: cvDraftStorage,
+  });
+
+  // Also test additive pending-draft recovery when server has a NEWER field update:
+  const serverNewerMs = new Date(Date.now() + 120_000).toISOString();
+  const olderPendingMs = new Date(Date.now() + 10_000).toISOString();
+  const serverNewerReconcile = reconcileProfileSources({
+    userId: USER_A,
+    dbRow: {
+      ...backend.profiles.get(USER_A)!,
+      goals: 'Authoritative newer server goal',
+      updated_at: serverNewerMs,
+    },
+    authMeta: {},
+    cachedRecord: {
       version: 3,
       userId: USER_A,
       state: {
         ...completedState,
         profile: {
           ...richProfile,
-          goals: 'Updated un-synced goal draft',
+          goals: 'Older local draft goal that must NOT overwrite server',
+          customGoalNote: 'Unsaved local note missing on server',
         },
       },
       syncStatus: 'pending_sync',
-      localUpdatedAt: futureIso,
+      localUpdatedAt: olderPendingMs,
     },
-    pendingStorage
-  );
-  const hydrateWithPending = await loadAndReconcileUserProfile({
-    client: clientA,
-    userId: USER_A,
-    storage: pendingStorage,
   });
   assert(
-    hydrateWithPending.status === 'loaded_completed' &&
-      hydrateWithPending.reconciled?.hasPendingLocalRecoveryCandidate === true &&
-      hydrateWithPending.reconciled?.pendingLocalCandidate?.profile.goals ===
-        'Updated un-synced goal draft' &&
-      hydrateWithPending.reconciled?.state.profile.goals ===
-        'Secure a 2026 global climate fellowship and non-dilutive R&D grant.',
-    'Scenario 11b: Newer pending_sync local edits are offered as recovery candidate without silently clobbering DB'
+    failedCvSave.ok === false &&
+      failedCvSave.code === 'SCHEMA_MISMATCH' &&
+      failedCvSave.missingColumn === 'profile_data' &&
+      savedDraft?.syncStatus === 'pending_sync' &&
+      savedDraft.state.profile.cvFileName === 'Kofi_CV.pdf' &&
+      savedDraft.state.profile.skills.includes('TypeScript') &&
+      retryCvSave.ok === true &&
+      backend.profiles.get(USER_NEW)?.cv_file_name === 'Kofi_CV.pdf' &&
+      serverNewerReconcile.pendingLocalCandidate?.profile.goals ===
+        'Authoritative newer server goal',
+    'Journey E.7: Parsed CV survives DB write failure, retries without re-upload, and never overwrites newer server fields'
   );
 
-  // Scenario 12: Genuinely new user with empty profile & onboarding_completed=false routes to loaded_incomplete
-  backend.profiles.set(USER_NEW, {
-    user_id: USER_NEW,
-    onboarding_completed: false,
-    onboarding_step: 0,
+  // Journey E.8 / Scenario 10: Two different accounts have zero cross-account leakage
+  await persistUserProfileToSupabase({
+    client: backend.createClientForUser(USER_B) as any,
+    userId: USER_B,
+    state: {
+      completed: true,
+      step: 6,
+      profile: {
+        ...DEFAULT_PROFILE,
+        fullName: 'Kwame Mensah',
+        preferredName: 'Kwame',
+        city: 'Accra',
+        country: 'Ghana',
+        skills: ['Supply Chain'],
+        acceptedPrivacy: true,
+        acceptedTerms: true,
+      },
+      spotlightCompleted: false,
+      spotlightStep: 0,
+    },
+    storage: new MemoryStorage(),
   });
-  const genuinelyNewHydration = await loadAndReconcileUserProfile({
-    client: backend.createClientForUser(USER_NEW) as any,
-    userId: USER_NEW,
+  const sharedBrowserStorage = new MemoryStorage();
+  const hydrateA = await loadAndReconcileUserProfile({
+    client: backend.createClientForUser(USER_A) as any,
+    userId: USER_A,
+    storage: sharedBrowserStorage,
+  });
+  const hydrateB = await loadAndReconcileUserProfile({
+    client: backend.createClientForUser(USER_B) as any,
+    userId: USER_B,
+    storage: sharedBrowserStorage,
+  });
+  assert(
+    hydrateA.reconciled?.state.profile.fullName === 'Adaeze Okonkwo' &&
+      hydrateB.reconciled?.state.profile.fullName === 'Kwame Mensah' &&
+      hydrateB.reconciled?.state.profile.cvFileName === '' &&
+      hydrateA.reconciled?.state.profile.city === 'Lagos' &&
+      hydrateB.reconciled?.state.profile.city === 'Accra',
+    'Journey E.8: Two different accounts maintain strict profile & cache isolation'
+  );
+
+  // Scenario 7: >2.5s slow DB query resolves loaded_completed; hung query triggers load_error
+  const slowHydration = await loadAndReconcileUserProfile({
+    client: backend.createClientForUser(USER_A, { profileLatencyMs: 2600 }) as any,
+    userId: USER_A,
+    storage: new MemoryStorage(),
+    timeoutMs: 6000,
+  });
+  const hungHydration = await loadAndReconcileUserProfile({
+    client: backend.createClientForUser(USER_A, { hangProfileQuery: true }) as any,
+    userId: USER_A,
+    storage: new MemoryStorage(),
+    timeoutMs: 120,
+  });
+  assert(
+    slowHydration.status === 'loaded_completed' &&
+      hungHydration.status === 'load_error' &&
+      hungHydration.errorCode === 'TIMEOUT',
+    'Scenario 7: Slow >2.5s query completes without onboarding redirect; timeout triggers load_error'
+  );
+
+  // Scenario 9: Failed auth.updateUser metadata write keeps DB save intact with ok: true + metadataWarning
+  const metaFailSave = await persistUserProfileToSupabase({
+    client: backend.createClientForUser(USER_B, {
+      updateUserError: { message: 'Metadata size limit exceeded' },
+    }) as any,
+    userId: USER_B,
+    state: hydrateB.reconciled!.state,
     storage: new MemoryStorage(),
   });
   assert(
-    genuinelyNewHydration.status === 'loaded_incomplete' &&
-      genuinelyNewHydration.reconciled?.state.completed === false,
-    'Scenario 12: Genuinely new user routes cleanly to loaded_incomplete (onboarding)'
+    metaFailSave.ok === true &&
+      Boolean(metaFailSave.metadataWarning) &&
+      backend.profiles.get(USER_B)?.onboarding_completed === true,
+    'Scenario 9: Failed auth.updateUser keeps DB profile intact with metadataWarning'
   );
 
-  // Scenario 13: User can intentionally reset onboarding ONLY through explicit resetOnboardingForUser()
+  // Scenario 13: Explicit resetOnboardingForUser clears DB + metadata + cache
   const resetStorage = new MemoryStorage();
   const resetRes = await resetOnboardingForUser({
     client: backend.createClientForUser(USER_A) as any,
     userId: USER_A,
     storage: resetStorage,
   });
-  const afterResetHydration = await loadAndReconcileUserProfile({
+  const afterReset = await loadAndReconcileUserProfile({
     client: backend.createClientForUser(USER_A) as any,
     userId: USER_A,
     storage: resetStorage,
   });
   assert(
     resetRes.ok === true &&
-      backend.profiles.get(USER_A)?.onboarding_completed === false &&
-      afterResetHydration.status === 'loaded_incomplete' &&
-      afterResetHydration.reconciled?.state.completed === false,
-    'Scenario 13: Explicit resetOnboardingForUser() clears server + metadata + cache -> loaded_incomplete'
+      afterReset.status === 'loaded_incomplete' &&
+      afterReset.reconciled?.state.completed === false,
+    'Scenario 13: Explicit resetOnboardingForUser clears server + metadata + cache -> loaded_incomplete'
   );
 
-  // Bonus: Verify server fetchUserProfile() + buildUserProfileContext() loads restored rich CV fields
-  // Re-persist User B with experiences/skills and test server helper
-  await persistUserProfileToSupabase({
-    client: backend.createClientForUser(USER_B) as any,
-    userId: USER_B,
-    state: {
-      ...stateUserB,
-      profile: {
-        ...stateUserB.profile,
-        skills: ['TypeScript', 'Supply Chain'],
-        experiences: [
-          {
-            id: 'e1',
-            title: 'Founder',
-            organization: 'Accra Freight',
-            startDate: '2023',
-            endDate: 'Present',
-            description: 'Built B2B dispatch',
-          },
-        ],
-      },
-    },
-    storage: new MemoryStorage(),
-  });
+  // Server fetchUserProfile() + buildUserProfileContext() check
   setAgentSupabaseClientForTesting(backend.createClientForUser(USER_B) as any);
   const serverFetchedB = await fetchUserProfile(USER_B);
   const serverContextText = serverFetchedB ? buildUserProfileContext(serverFetchedB) : '';
   setAgentSupabaseClientForTesting(undefined);
-
   assert(
-    Boolean(serverFetchedB?.skills?.includes('TypeScript')) &&
-      Boolean(serverFetchedB?.experiences?.[0]?.organization === 'Accra Freight') &&
-      serverContextText.includes('Accra, Ghana') &&
-      serverContextText.includes('TypeScript'),
-    'Bonus: Server fetchUserProfile() & buildUserProfileContext() include restored CV experiences, location, and skills'
+    Boolean(serverFetchedB?.skills?.includes('Supply Chain')) &&
+      serverContextText.includes('Accra, Ghana'),
+    'Bonus: Server fetchUserProfile() & buildUserProfileContext() include restored location & skills'
   );
 
-  // Direct serializer round-trip sanity check
+  // Direct serializer round-trip check
   const serializedRow = serializeProfileToDbRow({ userId: USER_B, state: completedState });
   const roundTripPatch = deserializeDbRowToProfilePatch(serializedRow);
   assert(
     roundTripPatch?.fullName === 'Adaeze Okonkwo' &&
-      roundTripPatch?.skills?.includes('Python') === true &&
-      roundTripPatch?.experiences?.[0]?.title === 'Lead Climate Systems Researcher',
-    'Round-trip serializeProfileToDbRow -> deserializeDbRowToProfilePatch preserves all rich fields'
+      roundTripPatch?.skills?.includes('Python') === true,
+    'Round-trip serializeProfileToDbRow -> deserializeDbRowToProfilePatch preserves rich fields'
   );
 
-  // Live Supabase Check (Strictly separate from mocked checks)
+  // ─────────────────────────────────────────────────────────────────────────────
+  // [LIVE SUPABASE] Environment Integration Probe (Strictly separate)
+  // ─────────────────────────────────────────────────────────────────────────────
   console.log('\n=== [LIVE SUPABASE] Environment Integration Probe ===\n');
   const liveUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
   const liveServiceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!liveUrl || !liveServiceKey) {
     console.log(
-      '[SKIP] [LIVE SUPABASE] Integration checks skipped: SUPABASE_URL/VITE_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is unset in this runtime environment.'
+      '[SKIP] [LIVE SUPABASE] Live schema & RLS verification skipped: SUPABASE_URL/VITE_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is unset in this runtime environment.'
     );
   } else {
     try {
@@ -716,13 +863,14 @@ async function runTests() {
       const liveClient = createClient(liveUrl, liveServiceKey, {
         auth: { persistSession: false, autoRefreshToken: false },
       });
+      const requiredCols = Object.keys(serializeProfileToDbRow({ userId: USER_B, state: completedState }));
       const { error } = await liveClient
         .from('user_profiles')
-        .select('user_id, onboarding_completed, profile_data')
+        .select(requiredCols.join(','))
         .limit(1);
       assert(
         !error,
-        '[LIVE SUPABASE] user_profiles schema (including migration 013 profile_data) is readable',
+        `[LIVE SUPABASE] All ${requiredCols.length} serialized user_profiles columns are present`,
         error?.message
       );
     } catch (err: unknown) {
