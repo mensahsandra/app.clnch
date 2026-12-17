@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getValidAccessToken, supabase } from './supabase';
 import type { OpportunityCategory, OpportunityStatus, UrgencyLevel, MonitorStatus } from '../types';
 
 export interface Opportunity {
@@ -43,21 +43,24 @@ export interface ExtractionResult {
   source?: string;
 }
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
-const EXTRACT_URL = `${SUPABASE_URL}/functions/v1/extract`;
-
 export async function processOpportunityUrl(url: string): Promise<ExtractionResult> {
-  const response = await fetch(EXTRACT_URL, {
+  const accessToken = await getValidAccessToken();
+  if (!accessToken) {
+    throw new Error('Authentication required to extract opportunity data.');
+  }
+
+  const response = await fetch('/api/extract', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+      Authorization: `Bearer ${accessToken}`,
     },
     body: JSON.stringify({ url }),
   });
 
   if (!response.ok) {
-    throw new Error('Failed to extract opportunity data');
+    const errPayload = await response.json().catch(() => ({}));
+    throw new Error(errPayload.error || 'Failed to extract opportunity data');
   }
 
   return response.json();

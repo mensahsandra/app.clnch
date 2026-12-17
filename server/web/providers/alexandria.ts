@@ -1,4 +1,4 @@
-import type { UsageLedgerStore } from '../../usage';
+import { UsageStoreUnavailableError, type UsageLedgerStore } from '../../usage';
 import {
   logWebEvent,
   recordAlexandriaDiscovery,
@@ -6,7 +6,7 @@ import {
   recordProviderOutcome,
 } from '../health';
 import { inspectAndBoundUntrustedContent, redactSecrets } from '../security';
-import { emitProviderUsage, extractNumericField } from '../usage-hook';
+import { emitProviderUsage, ensureUsageAccountingReady, extractNumericField } from '../usage-hook';
 import type {
   AlexandriaDiscoveredTool,
   AlexandriaPricingInfo,
@@ -433,6 +433,7 @@ export class AlexandriaService {
     }
 
     const timeoutMs = options?.timeoutMs ?? DEFAULT_ALEXANDRIA_TIMEOUT_MS;
+    await ensureUsageAccountingReady(this.usageStore);
     recordAlexandriaDiscovery();
 
     try {
@@ -619,6 +620,9 @@ export class AlexandriaService {
         tools,
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const durationMs = Date.now() - startedAt;
       const errName = err instanceof Error ? err.name : '';
       const safeMessage = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -771,6 +775,8 @@ export class AlexandriaService {
     }
 
     const timeoutMs = params.timeoutMs ?? DEFAULT_ALEXANDRIA_TIMEOUT_MS;
+
+    await ensureUsageAccountingReady(this.usageStore);
 
     try {
       const response = await this.fetchFn(FIRECRAWL_V2_SCRAPE_ENDPOINT, {
@@ -1061,6 +1067,9 @@ export class AlexandriaService {
         },
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const durationMs = Date.now() - startedAt;
       const errName = err instanceof Error ? err.name : '';
       const safeMessage = redactSecrets(err instanceof Error ? err.message : String(err));

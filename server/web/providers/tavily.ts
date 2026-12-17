@@ -1,7 +1,7 @@
-import type { UsageLedgerStore } from '../../usage';
+import { UsageStoreUnavailableError, type UsageLedgerStore } from '../../usage';
 import { inspectAndBoundUntrustedContent, redactSecrets } from '../security';
 import { logWebEvent, recordProviderOutcome } from '../health';
-import { emitProviderUsage, extractNumericField } from '../usage-hook';
+import { emitProviderUsage, ensureUsageAccountingReady, extractNumericField } from '../usage-hook';
 import type {
   FetchLike,
   RetrievalFailureCode,
@@ -108,6 +108,8 @@ export class TavilyDiscoveryAdapter implements WebProviderAdapter {
 
     const timeoutMs = request.timeoutMs ?? DEFAULT_TAVILY_TIMEOUT_MS;
     const maxResults = Math.min(10, Math.max(1, request.maxResults ?? 5));
+
+    await ensureUsageAccountingReady(this.usageStore);
 
     try {
       const body: Record<string, unknown> = {
@@ -368,6 +370,9 @@ export class TavilyDiscoveryAdapter implements WebProviderAdapter {
         },
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const durationMs = Date.now() - startedAt;
       const errName = err instanceof Error ? err.name : '';
       const safeMessage = redactSecrets(err instanceof Error ? err.message : String(err));

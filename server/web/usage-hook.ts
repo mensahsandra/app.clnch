@@ -2,6 +2,7 @@ import {
   posthogTelemetry,
   sharedUsageLedgerStore,
   UsageLedgerStore,
+  UsageStoreUnavailableError,
   type NativeUsageUnits,
   type UsageAttributionSummary,
   type UsageEventInput,
@@ -30,6 +31,11 @@ export interface TelemetryEmissionInput {
   errorCode?: string;
   errorMessage?: string;
   metadata?: Record<string, unknown>;
+}
+
+export async function ensureUsageAccountingReady(usageStore?: UsageLedgerStore): Promise<void> {
+  const store = usageStore ?? sharedUsageLedgerStore;
+  await store.ensureUsageAccountingReady();
 }
 
 /**
@@ -126,10 +132,14 @@ export async function emitProviderUsage(
     });
     return recorded.summary;
   } catch (err: unknown) {
-    console.error(
-      '[CLNCH Usage Telemetry Error]',
-      redactSecrets(err instanceof Error ? err.message : String(err))
-    );
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Usage Telemetry Error]', safeMsg);
+    if (err instanceof UsageStoreUnavailableError) {
+      throw err;
+    }
+    if (store.isStrictProductionAccounting()) {
+      throw new UsageStoreUnavailableError(`Failed recording provider usage event: ${safeMsg}`);
+    }
     return undefined;
   }
 }

@@ -17,6 +17,25 @@ import {
   SafeFetchError,
   validatePublicHostname,
 } from './web/security.ts';
+import { createWebRetrievalRouter, FIRECRAWL_V2_SCRAPE_ENDPOINT } from './web/index.ts';
+import {
+  setAgentSupabaseClientForTesting,
+  getPrivilegedSupabaseClient,
+  requirePrivilegedSupabaseClient,
+  getServerSupabaseClient,
+  PrivilegedSupabaseConfigError,
+  fetchUserSession,
+  fetchSessionAnswers,
+  fetchOpportunity,
+  adminRecoverLegacyNullOwnerRecord,
+} from './agent/supabase-client.ts';
+import { getContextTool } from './agent/tools/get-context.tool.ts';
+import {
+  extractOpportunityFromContent,
+  assessOpportunityEligibility,
+  setAiUsageStoreForTesting,
+  setGeminiClientForTesting,
+} from './ai-service.ts';
 import { setRuntimeComposioKey } from './integrations/composio.ts';
 
 process.env.CLNCH_NO_LISTEN = 'true';
@@ -172,7 +191,7 @@ async function run(): Promise<void> {
   console.log('=== CLNCH Stage 0 Security, Auth, SSRF & Persistence Verification ===\n');
 
   const serverMod = await import('../server.ts');
-  const { app, setSupabaseClientForTesting, resetRateLimitersForTesting } = serverMod;
+  const { app, setSupabaseClientForTesting, setNodeEnvForTesting, resetRateLimitersForTesting } = serverMod;
 
   const localFetch = globalThis.fetch.bind(globalThis);
   const originalComposioKey = process.env.COMPOSIO_API_KEY;
@@ -741,7 +760,7 @@ async function run(): Promise<void> {
       extBg.includes('supabase.auth.getUser()') &&
         extBg.includes(".eq('user_id', authenticatedUser.id)") &&
         extBg.includes('liveContext.sessionOwnerId === authenticatedUserId') &&
-        extBg.includes('headers.Authorization = `Bearer ${storedSession.access_token}`') &&
+        extBg.includes('Authorization: `Bearer ${activeAccessToken}`') &&
         extBg.includes('user_id: authenticatedUserId'),
       'Chrome extension verifies auth user, scopes DB reads/writes to user_id, and attaches Bearer token to refine'
     );
@@ -752,13 +771,523 @@ async function run(): Promise<void> {
       'server.ts contains zero silent fallback to "anonymous" userId or accountId'
     );
 
+    // -------------------------------------------------------------------------
+    // GROUP F: Production Client Separation & Zero Silent Anon Fallback
+    // -------------------------------------------------------------------------
+    const savedSupabaseUrl = process.env.SUPABASE_URL;
+    const savedViteSupabaseUrl = process.env.VITE_SUPABASE_URL;
+    const savedServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const savedAnonKey = process.env.SUPABASE_ANON_KEY;
+    const savedViteAnonKey = process.env.VITE_SUPABASE_ANON_KEY;
+
+    try {
+      setAgentSupabaseClientForTesting(undefined);
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      delete process.env.SUPABASE_ANON_KEY;
+      process.env.VITE_SUPABASE_URL = 'https://clnch-test.supabase.co';
+      process.env.VITE_SUPABASE_ANON_KEY = 'anon-key-must-never-be-privileged';
+
+      assert(
+        getPrivilegedSupabaseClient() === null && getServerSupabaseClient() === null,
+        'getPrivilegedSupabaseClient() returns null when SUPABASE_SERVICE_ROLE_KEY is missing (ignores VITE_SUPABASE_ANON_KEY)'
+      );
+
+      let threwPrivConfig = false;
+      try {
+        requirePrivilegedSupabaseClient();
+      } catch (err) {
+        threwPrivConfig = err instanceof PrivilegedSupabaseConfigError;
+      }
+      assert(threwPrivConfig, 'requirePrivilegedSupabaseClient() throws PrivilegedSupabaseConfigError when unconfigured');
+
+      setSupabaseClientForTesting(undefined);
+      setNodeEnvForTesting('production');
+      const prodUnauthRes = await localFetch(`${baseUrl}/api/agent/inquiry`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer token_user_alpha',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ inquiry: 'test fail closed' }),
+      });
+      const prodUnauthJson = (await prodUnauthRes.json()) as { code?: string };
+      assert(
+        prodUnauthRes.status === 503 && prodUnauthJson.code === 'AUTH_UNCONFIGURED',
+        'Production server fails closed (503 AUTH_UNCONFIGURED) without SUPABASE_SERVICE_ROLE_KEY even when VITE_SUPABASE_ANON_KEY is present',
+        `status=${prodUnauthRes.status}, code=${prodUnauthJson.code}`
+      );
+    } finally {
+      setNodeEnvForTesting(undefined);
+      setSupabaseClientForTesting(mockAuthClient);
+      setAgentSupabaseClientForTesting(undefined);
+      if (savedSupabaseUrl !== undefined) process.env.SUPABASE_URL = savedSupabaseUrl;
+      else delete process.env.SUPABASE_URL;
+      if (savedViteSupabaseUrl !== undefined) process.env.VITE_SUPABASE_URL = savedViteSupabaseUrl;
+      else delete process.env.VITE_SUPABASE_URL;
+      if (savedServiceRoleKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = savedServiceRoleKey;
+      else delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (savedAnonKey !== undefined) process.env.SUPABASE_ANON_KEY = savedAnonKey;
+      else delete process.env.SUPABASE_ANON_KEY;
+      if (savedViteAnonKey !== undefined) process.env.VITE_SUPABASE_ANON_KEY = savedViteAnonKey;
+      else delete process.env.VITE_SUPABASE_ANON_KEY;
+    }
+
+    assert(
+      !serverSrc.includes('SUPABASE_ANON_KEY') ||
+        !/SUPABASE_SERVICE_ROLE_KEY[\s\S]{0,80}SUPABASE_ANON_KEY/.test(serverSrc),
+      'server.ts never falls back from SUPABASE_SERVICE_ROLE_KEY to SUPABASE_ANON_KEY'
+    );
+
+    // -------------------------------------------------------------------------
+    // GROUP G: Legacy NULL-Owner & Cross-User Access Controls (4 Cases + Admin)
+    // -------------------------------------------------------------------------
+    const userA = '11111111-1111-4111-8111-111111111111';
+    const userB = '22222222-2222-4222-8222-222222222222';
+    const legacySessions: Array<Record<string, any>> = [
+      { id: 'sess_alpha', user_id: userA, opportunity_id: 'opp_alpha', opportunity_title: 'Alpha Opp' },
+      { id: 'sess_beta', user_id: userB, opportunity_id: 'opp_beta', opportunity_title: 'Beta Opp' },
+      { id: 'sess_legacy_null', user_id: null, opportunity_id: 'opp_legacy_null', opportunity_title: 'Legacy Null Opp' },
+    ];
+    const legacyOpps: Array<Record<string, any>> = [
+      { id: 'opp_alpha', user_id: userA, title: 'Alpha Grant' },
+      { id: 'opp_beta', user_id: userB, title: 'Beta Grant' },
+      { id: 'opp_legacy_null', user_id: null, title: 'Legacy Null Grant' },
+    ];
+    const legacyAnswers: Array<Record<string, any>> = [
+      { id: 'ans_a1', session_id: 'sess_alpha', user_id: userA, role: 'user', content: 'Alpha own message', created_at: '2026-12-01T00:00:00Z' },
+      { id: 'ans_a_foreign', session_id: 'sess_alpha', user_id: userB, role: 'assistant', content: 'Foreign leak attempt', created_at: '2026-12-01T00:01:00Z' },
+      { id: 'ans_a_null', session_id: 'sess_alpha', user_id: null, role: 'assistant', content: 'Null-owner leak attempt', created_at: '2026-12-01T00:02:00Z' },
+      { id: 'ans_b1', session_id: 'sess_beta', user_id: userB, role: 'user', content: 'Beta secret', created_at: '2026-12-01T00:00:00Z' },
+      { id: 'ans_null1', session_id: 'sess_legacy_null', user_id: null, role: 'user', content: 'Legacy null answer', created_at: '2026-12-01T00:00:00Z' },
+    ];
+
+    const ownershipMockClient = {
+      from(table: string) {
+        const filters: Array<(row: Record<string, any>) => boolean> = [];
+        let pendingUpdate: Record<string, any> | null = null;
+        const getRows = () =>
+          table === 'application_sessions'
+            ? legacySessions
+            : table === 'opportunities'
+              ? legacyOpps
+              : table === 'application_answers'
+                ? legacyAnswers
+                : [];
+        const applyFilters = () => getRows().filter((r) => filters.every((f) => f(r)));
+        const executeMutationOrQuery = () => {
+          const matched = applyFilters();
+          if (pendingUpdate) {
+            for (const row of matched) {
+              Object.assign(row, pendingUpdate);
+            }
+            return { data: matched, error: null };
+          }
+          return { data: matched, error: null };
+        };
+        const builder: any = {
+          select() {
+            return builder;
+          },
+          eq(col: string, val: unknown) {
+            filters.push((r) => r[col] === val);
+            return builder;
+          },
+          is(col: string, val: unknown) {
+            filters.push((r) => (val === null ? r[col] === null || r[col] === undefined : r[col] === val));
+            return builder;
+          },
+          order() {
+            return builder;
+          },
+          update(vals: Record<string, any>) {
+            pendingUpdate = vals;
+            return builder;
+          },
+          async maybeSingle() {
+            const matched = applyFilters();
+            return { data: matched[0] ? { ...matched[0] } : null, error: null };
+          },
+          then(resolve: (val: unknown) => unknown, reject?: (err: unknown) => unknown) {
+            return Promise.resolve(executeMutationOrQuery()).then(resolve, reject);
+          },
+        };
+        return builder;
+      },
+    };
+
+    try {
+      setAgentSupabaseClientForTesting(ownershipMockClient as any);
+
+      // Case 1: Authenticated User A reads own session/answers/opportunity -> allowed
+      const ownSessionRes = await fetchUserSession('sess_alpha', userA);
+      const ownAnswersRes = await fetchSessionAnswers('sess_alpha', userA);
+      const ownOppRes = await fetchOpportunity('opp_alpha', userA);
+      assert(
+        Boolean(ownSessionRes.session) &&
+          !ownSessionRes.unauthorized &&
+          ownAnswersRes.length === 1 &&
+          ownAnswersRes[0]?.id === 'ans_a1' &&
+          ownOppRes?.id === 'opp_alpha',
+        'Ownership Case 1: Authenticated user reads own session, answers (filtering out null/foreign rows), and opportunity'
+      );
+
+      // Case 2: User A tries to read User B session/answers/opportunity -> denied
+      const foreignSessionRes = await fetchUserSession('sess_beta', userA);
+      const foreignAnswersRes = await fetchSessionAnswers('sess_beta', userA);
+      const foreignOppRes = await fetchOpportunity('opp_beta', userA);
+      assert(
+        foreignSessionRes.session === null &&
+          foreignSessionRes.unauthorized === true &&
+          foreignAnswersRes.length === 0 &&
+          foreignOppRes === null,
+        'Ownership Case 2: Cross-user reads denied across sessions, answers, and opportunities'
+      );
+
+      // Case 3: User A tries to read legacy NULL-owner rows -> denied non-destructively (rows remain intact)
+      const nullSessionRes = await fetchUserSession('sess_legacy_null', userA);
+      const nullAnswersRes = await fetchSessionAnswers('sess_legacy_null', userA);
+      const nullOppRes = await fetchOpportunity('opp_legacy_null', userA);
+      assert(
+        nullSessionRes.session === null &&
+          nullSessionRes.unauthorized === true &&
+          nullAnswersRes.length === 0 &&
+          nullOppRes === null &&
+          legacySessions[2].user_id === null &&
+          legacyOpps[2].user_id === null,
+        'Ownership Case 3: Legacy NULL-owner rows are denied to ordinary users and preserved non-destructively'
+      );
+
+      // Case 4: getContextTool enforces ownership against foreign, null-owner, and anonymous contexts
+      const ctxBase = { userId: userA, sessionId: 'sess_alpha', conversationHistory: [], currentStage: 'inquiry' as const, metadata: {} };
+      const ctxForeign = await getContextTool.execute({ sessionId: 'sess_beta' }, ctxBase);
+      const ctxNull = await getContextTool.execute({ sessionId: 'sess_legacy_null' }, ctxBase);
+      const ctxAnon = await getContextTool.execute(
+        { sessionId: 'sess_alpha' },
+        { userId: 'anonymous', sessionId: 'sess_alpha', conversationHistory: [], currentStage: 'inquiry', metadata: {} }
+      );
+      assert(
+        !ctxForeign.success && !ctxNull.success && !ctxAnon.success,
+        'Ownership Case 4: get_context tool blocks cross-user, legacy NULL-owner, and anonymous session access'
+      );
+
+      // Operator-only recovery preserves existing owners and prevents non-admin reassignment
+      const nonAdminRecover = await adminRecoverLegacyNullOwnerRecord({
+        table: 'application_sessions',
+        recordId: 'sess_legacy_null',
+        targetUserId: userA,
+        isAdmin: false,
+      });
+      const adminReassignOwned = await adminRecoverLegacyNullOwnerRecord({
+        table: 'application_sessions',
+        recordId: 'sess_alpha',
+        targetUserId: userB,
+        isAdmin: true,
+      });
+      const adminRecoverNull = await adminRecoverLegacyNullOwnerRecord({
+        table: 'application_sessions',
+        recordId: 'sess_legacy_null',
+        targetUserId: userA,
+        isAdmin: true,
+      });
+      assert(
+        !nonAdminRecover.success &&
+          !adminReassignOwned.success &&
+          adminRecoverNull.success &&
+          legacySessions[2].user_id === userA,
+        'adminRecoverLegacyNullOwnerRecord enforces admin privilege, refuses overwriting existing owners, and recovers NULL-owner rows cleanly'
+      );
+    } finally {
+      setAgentSupabaseClientForTesting(undefined);
+    }
+
+    // -------------------------------------------------------------------------
+    // GROUP H: Paid Usage Accounting Pre-Flight & Mid-Flight Reliability
+    // -------------------------------------------------------------------------
+    const createPreAndMidFlightMockClient = (opts: { selectError?: unknown; insertErrors?: unknown[] }) => {
+      let insertIndex = 0;
+      return {
+        selectCalls: 0,
+        insertCalls: 0,
+        client: {
+          from(_table: string) {
+            const builder: any = {
+              select() {
+                return builder;
+              },
+              order() {
+                return builder;
+              },
+              limit() {
+                return builder;
+              },
+              gte() {
+                return builder;
+              },
+              lte() {
+                return builder;
+              },
+              eq() {
+                return builder;
+              },
+              insert: async () => {
+                return { data: null, error: opts.insertErrors?.[Math.min(insertIndex++, (opts.insertErrors?.length ?? 1) - 1)] ?? null };
+              },
+              then(resolve: (val: unknown) => unknown, reject?: (err: unknown) => unknown) {
+                return Promise.resolve({ data: opts.selectError ? null : [], error: opts.selectError ?? null }).then(resolve, reject);
+              },
+            };
+            return builder;
+          },
+        },
+      };
+    };
+
+    // H1: WebRetrievalRouter pre-flight blocks Firecrawl network call when usage_events is missing (PGRST205)
+    let webUpstreamCalls = 0;
+    const preflightBlockedStore = new UsageLedgerStore({
+      supabaseClient: createMockUsageSupabaseClient('pgrst205') as any,
+      enforceProdDatabase: true,
+      allowLocalFileFallback: false,
+    });
+    const blockedRouter = createWebRetrievalRouter({
+      usageStore: preflightBlockedStore,
+      retryDelayMs: 0,
+      dnsLookupFn: { failClosedOnDnsError: true, lookupFn: (async () => [{ address: '93.184.216.34', family: 4 }]) as any },
+      keys: { firecrawl: 'fc-key-never-called', tinyfish: 'tf-key-never-called', tavily: 'tv-key-never-called' },
+      fetchFn: async () => {
+        webUpstreamCalls += 1;
+        return makeJsonResponse({ success: true, data: { markdown: 'Should never be fetched', metadata: { statusCode: 200 } } });
+      },
+    });
+    await expectUsageUnavailable(
+      () => blockedRouter.retrieve({ url: 'https://example.org/scholarship', userId: userA, accountId: userA }),
+      'Pre-flight WebRetrievalRouter throws UsageStoreUnavailableError when usage_events missing in prod'
+    );
+    assert(
+      webUpstreamCalls === 0,
+      'Zero upstream web provider requests fired when pre-flight usage ledger check fails',
+      `webUpstreamCalls=${webUpstreamCalls}`
+    );
+
+    // H2: WebRetrievalRouter mid-flight usage persistence failure propagates cleanly (retries once on transient error, zero silent swallow)
+    let midFlightInsertAttempts = 0;
+    let midFlightUpstreamCalls = 0;
+    const midFlightStore = new UsageLedgerStore({
+      supabaseClient: {
+        from(table: string) {
+          const builder: any = {
+            select() { return builder; },
+            order() { return builder; },
+            limit() { return builder; },
+            insert: async () => {
+              if (table === 'usage_events') {
+                midFlightInsertAttempts += 1;
+                return { data: null, error: { code: '503', message: 'Transient usage DB failure' } };
+              }
+              return { data: null, error: null };
+            },
+            then(resolve: (val: unknown) => unknown, reject?: (err: unknown) => unknown) {
+              return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+            },
+          };
+          return builder;
+        },
+      } as any,
+      enforceProdDatabase: true,
+      allowLocalFileFallback: false,
+    });
+    const midFlightRouter = createWebRetrievalRouter({
+      usageStore: midFlightStore,
+      retryDelayMs: 0,
+      dnsLookupFn: { failClosedOnDnsError: true, lookupFn: (async () => [{ address: '93.184.216.34', family: 4 }]) as any },
+      keys: { firecrawl: 'fc-key-midflight' },
+      fetchFn: async (input) => {
+        midFlightUpstreamCalls += 1;
+        if (String(input) === FIRECRAWL_V2_SCRAPE_ENDPOINT) {
+          return makeJsonResponse({
+            success: true,
+            data: {
+              markdown: 'Valid fellowship content longer than 40 characters for mid-flight persistence test.',
+              metadata: { statusCode: 200, sourceURL: 'https://example.org/grant' },
+            },
+          });
+        }
+        return makeJsonResponse({}, 404);
+      },
+    });
+    await expectUsageUnavailable(
+      () => midFlightRouter.retrieve({ url: 'https://example.org/grant', userId: userA, accountId: userA }),
+      'Mid-flight web usage persistence failure propagates UsageStoreUnavailableError without masking into PROVIDER_UNAVAILABLE'
+    );
+    assert(
+      midFlightUpstreamCalls === 1 && midFlightInsertAttempts === 2,
+      'Mid-flight web failure performed 1 upstream call, retried transient usage insert once (2 attempts), and propagated error cleanly',
+      `upstream=${midFlightUpstreamCalls}, insertAttempts=${midFlightInsertAttempts}`
+    );
+
+    // H3: Gemini AI service pre-flight & mid-flight usage reliability (never falls back to heuristic when accounting fails)
+    let geminiGenerateCalls = 0;
+    try {
+      setGeminiClientForTesting({
+        models: {
+          async generateContent() {
+            geminiGenerateCalls += 1;
+            return {
+              text: JSON.stringify({
+                fit_rating: 'strong',
+                summary: 'Mock AI fit result',
+                matching_criteria: ['Match'],
+                missing_criteria: [],
+                recommendations: ['Apply'],
+              }),
+              usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10, totalTokenCount: 20 },
+            } as any;
+          },
+        } as any,
+      });
+
+      setAiUsageStoreForTesting(
+        new UsageLedgerStore({
+          supabaseClient: createMockUsageSupabaseClient('pgrst205') as any,
+          enforceProdDatabase: true,
+          allowLocalFileFallback: false,
+        })
+      );
+
+      await expectUsageUnavailable(
+        () =>
+          extractOpportunityFromContent(
+            'https://example.org/fellowship',
+            'Valid webpage markdown content for extraction',
+            { title: 'Test Fellowship' },
+            undefined,
+            { userId: userA, accountId: userA, sessionId: 'sess_ai_1' }
+          ),
+        'Pre-flight Gemini extraction throws UsageStoreUnavailableError instead of heuristic fallback when usage DB is unavailable'
+      );
+      assert(
+        geminiGenerateCalls === 0,
+        'Zero Gemini generateContent calls executed when pre-flight usage ledger check fails',
+        `geminiGenerateCalls=${geminiGenerateCalls}`
+      );
+
+      // Mid-flight RLS 42501 failure after Gemini returns output must propagate cleanly
+      const midFlightAiClient = createPreAndMidFlightMockClient({
+        insertErrors: [{ code: '42501', message: 'RLS denied usage_events insert' }],
+      });
+      setAiUsageStoreForTesting(
+        new UsageLedgerStore({
+          supabaseClient: midFlightAiClient.client as any,
+          enforceProdDatabase: true,
+          allowLocalFileFallback: false,
+        })
+      );
+
+      await expectUsageUnavailable(
+        () =>
+          assessOpportunityEligibility(
+            { title: 'Test Fellowship', category: 'fellowship', requirements: ['PhD'] },
+            { fullName: 'Alpha User' },
+            { userId: userA, accountId: userA, sessionId: 'sess_ai_2' }
+          ),
+        'Mid-flight Gemini assessOpportunityEligibility propagates UsageStoreUnavailableError cleanly'
+      );
+      assert(
+        geminiGenerateCalls === 1,
+        'Gemini generateContent called once before mid-flight RLS accounting error surfaced cleanly',
+        `geminiGenerateCalls=${geminiGenerateCalls}`
+      );
+
+      // End-to-end HTTP /api/agent/inquiry returns 503 USAGE_STORE_UNAVAILABLE when ClnchAgent hits UsageStoreUnavailableError
+      const agent503Res = await localFetch(`${baseUrl}/api/agent/inquiry`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer token_user_alpha',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          inquiry: 'Assess my fit for this fellowship opportunity',
+          opportunityContext: { title: 'Test Fellowship', category: 'fellowship', requirements: ['PhD'] },
+        }),
+      });
+      const agent503Json = (await agent503Res.json()) as { code?: string };
+      assert(
+        agent503Res.status === 503 && agent503Json.code === 'USAGE_STORE_UNAVAILABLE',
+        'POST /api/agent/inquiry returns HTTP 503 USAGE_STORE_UNAVAILABLE when usage accounting fails in production',
+        `status=${agent503Res.status}, code=${agent503Json.code}`
+      );
+    } finally {
+      setAiUsageStoreForTesting(undefined);
+      setGeminiClientForTesting(undefined);
+    }
+
+    // -------------------------------------------------------------------------
+    // GROUP I: Edge Functions, Callers, Extension Hygiene & Migration 015
+    // -------------------------------------------------------------------------
+    const supabaseToml = fs.readFileSync(path.join(process.cwd(), 'supabase/config.toml'), 'utf-8');
+    const edgeAuthHelper = fs.readFileSync(path.join(process.cwd(), 'supabase/functions/_shared/auth.ts'), 'utf-8');
+    const voiceSvcSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/voiceProfileService.ts'), 'utf-8');
+    const oppSvcSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/opportunityService.ts'), 'utf-8');
+    const sessionSvcSrc = fs.readFileSync(path.join(process.cwd(), 'src/services/sessionService.ts'), 'utf-8');
+    const extConfigSrc = fs.readFileSync(path.join(process.cwd(), 'extension/config.js'), 'utf-8');
+
+    const edgeFunctionNames = ['extract', 'refine', 'profile-voice', 'chat', 'assess'] as const;
+    const allJwtEnforcedInToml = edgeFunctionNames.every((fnName) => {
+      const sectionRe = new RegExp(`\\[functions\\.${fnName}\\][\\s\\S]*?verify_jwt\\s*=\\s*true`, 'm');
+      return sectionRe.test(supabaseToml);
+    });
+    assert(
+      allJwtEnforcedInToml,
+      'supabase/config.toml enforces verify_jwt = true on all 5 Edge Functions (extract, refine, profile-voice, chat, assess)'
+    );
+
+    const allEdgeFunctionsVerifyUser = edgeFunctionNames.every((fnName) => {
+      const fnSrc = fs.readFileSync(path.join(process.cwd(), `supabase/functions/${fnName}/index.ts`), 'utf-8');
+      return fnSrc.includes('requireVerifiedEdgeUser') && fnSrc.includes('assertNoForgedUserId');
+    });
+    assert(
+      edgeAuthHelper.includes('auth.getUser(') &&
+        edgeAuthHelper.includes('401') &&
+        edgeAuthHelper.includes('403') &&
+        allEdgeFunctionsVerifyUser,
+      'All 5 Edge Functions validate Supabase JWTs and reject forged body.userId before provider or DB operations'
+    );
+
+    assert(
+      voiceSvcSrc.includes('getValidAccessToken') &&
+        voiceSvcSrc.includes('Bearer ${accessToken}') &&
+        !voiceSvcSrc.includes('import.meta.env.VITE_SUPABASE_ANON_KEY') &&
+        oppSvcSrc.includes('getValidAccessToken') &&
+        !oppSvcSrc.includes('/functions/v1/extract'),
+      'Frontend voiceProfileService and opportunityService enforce authenticated JWTs without falling back to anon key or unauthenticated Edge extract'
+    );
+
+    assert(
+      extBg.includes('authenticatedUserId') &&
+        extBg.includes('activeAccessToken') &&
+        extBg.includes('/functions/v1/refine') &&
+        !/service_role|FIRECRAWL_|OPENAI_|GEMINI_|TAVILY_|ANTHROPIC_/i.test(extConfigSrc),
+      'Chrome extension checks authenticated session before refine calls and contains zero private/service-role secrets in extension/config.js'
+    );
+
+    assert(
+      sessionSvcSrc.includes('isLocalOnlySessionId') &&
+        mig015.includes('CREATE POLICY "delete_own_answers"') &&
+        mig015.includes('s.id = application_answers.session_id'),
+      'sessionService guards against local sess_/http_ DB UUID queries and migration 015 enforces parent session ownership on delete_own_answers'
+    );
+
     console.log(`\n=== Stage 0 Verification Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) {
       process.exitCode = 1;
     }
   } finally {
     globalThis.fetch = localFetch;
+    setNodeEnvForTesting(undefined);
     setSupabaseClientForTesting(undefined);
+    setAgentSupabaseClientForTesting(undefined);
+    setAiUsageStoreForTesting(undefined);
+    setGeminiClientForTesting(undefined);
     resetRateLimitersForTesting();
     setRuntimeComposioKey('');
     if (originalComposioKey !== undefined) {

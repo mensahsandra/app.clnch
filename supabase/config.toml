@@ -2,21 +2,21 @@
 id = ""
 
 [functions.extract]
-verify_jwt = false
+verify_jwt = true
 entrypoint = "./functions/extract/index.ts"
 
 [functions.refine]
-verify_jwt = false
+verify_jwt = true
 entrypoint = "./functions/refine/index.ts"
 
 [functions.profile-voice]
-verify_jwt = false
+verify_jwt = true
 entrypoint = "./functions/profile-voice/index.ts"
 
 [functions.chat]
-verify_jwt = false
+verify_jwt = true
 entrypoint = "./functions/chat/index.ts"
 
 [functions.assess]
-verify_jwt = false
+verify_jwt = true
 entrypoint = "./functions/assess/index.ts"

@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { handleOptions, errorResponse, jsonResponse, callClaude } from "../_shared/ai-provider.ts";
+import { assertNoForgedUserId, requireVerifiedEdgeUser } from "../_shared/auth.ts";
 
 interface RefinementRequest {
   opportunityUrl?: string;
@@ -10,7 +11,7 @@ interface RefinementRequest {
 }
 
 async function getUserVoiceProfile(
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
   userId: string
 ): Promise<string | null> {
   const { data, error } = await supabase
@@ -43,14 +44,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return errorResponse(405, "Method not allowed");
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !supabaseServiceKey) {
-    return errorResponse(500, "Supabase environment configuration missing");
-  }
+  const auth = await requireVerifiedEdgeUser(req);
+  if (auth instanceof Response) return auth;
 
   try {
-    const body: RefinementRequest = await req.json();
+    let body: RefinementRequest;
+    try {
+      body = await req.json();
+    } catch {
+      return errorResponse(400, "Invalid JSON payload");
+    }
+
+    const forgedCheck = assertNoForgedUserId(body.userId, auth.userId);
+    if (forgedCheck) return forgedCheck;
 
     if (!body.rawTextDataPayload?.trim()) {
       return errorResponse(400, "No text provided for refinement");
@@ -59,19 +65,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const rawText = body.rawTextDataPayload.trim();
     const fieldLabel = body.fieldLabel || "Response";
 
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-
-    let userId: string | null = body.userId || null;
-    const authHeader = req.headers.get("Authorization");
-    if (authHeader && !userId) {
-      const { data } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
-      userId = data.user?.id ?? null;
-    }
-
-    let voiceProfile: string | null = null;
-    if (userId) {
-      voiceProfile = await getUserVoiceProfile(supabase, userId);
-    }
+    const voiceProfile = await getUserVoiceProfile(auth.supabaseAdmin, auth.userId);
 
     const systemPrompt = voiceProfile
       ? `You are an expert application essay coach. The user has provided their voice profile below. Refine their draft to be more polished and professional while MAINTAINING their unique voice, sentence structure patterns, and communication style exactly as described in the profile.\n\nVoice Profile:\n${voiceProfile}\n\nReturn ONLY the refined text, no explanations or meta-commentary.`

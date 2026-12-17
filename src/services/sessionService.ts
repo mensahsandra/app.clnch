@@ -43,8 +43,12 @@ export function getSessionMetadata(sessionId: string): LocalSessionMetadata {
   return map[sessionId] || {};
 }
 
+function isLocalOnlySessionId(sessionId: string): boolean {
+  return !sessionId || sessionId.startsWith('sess_') || sessionId.startsWith('http_');
+}
+
 function persistMetadataToSupabase(sessionId: string, merged: LocalSessionMetadata): void {
-  if (!sessionId || sessionId.startsWith('sess_') || sessionId.startsWith('http_')) return;
+  if (isLocalOnlySessionId(sessionId)) return;
   void supabase
     .from('application_sessions')
     .update({
@@ -54,7 +58,7 @@ function persistMetadataToSupabase(sessionId: string, merged: LocalSessionMetada
     .eq('id', sessionId)
     .then(({ error }) => {
       if (error) {
-        console.debug('[sessionService] Skipping DB metadata sync:', error.message);
+        console.warn('[sessionService] Failed DB metadata sync:', error.message);
       }
     });
 }
@@ -156,6 +160,24 @@ export async function createConversationSession(params: {
  * Loads a conversation session by its ID
  */
 export async function getConversationSession(sessionId: string): Promise<ApplicationSession | null> {
+  if (isLocalOnlySessionId(sessionId)) {
+    const meta = getSessionMetadata(sessionId);
+    if (meta.inquiryQuery) {
+      return {
+        id: sessionId,
+        opportunity_title: meta.inquiryQuery,
+        opportunity_org: 'General Inquiry',
+        status: 'active',
+        inquiry_query: meta.inquiryQuery,
+        current_stage: meta.stage || 'inquiry',
+        last_message_preview: meta.inquiryQuery.slice(0, 120),
+        last_active_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+      };
+    }
+    return null;
+  }
+
   const { data, error } = await supabase
     .from('application_sessions')
     .select('*')
@@ -217,6 +239,10 @@ export async function getConversationSession(sessionId: string): Promise<Applica
  * Load all messages for a session
  */
 export async function getSessionAnswers(sessionId: string): Promise<ApplicationAnswer[]> {
+  if (isLocalOnlySessionId(sessionId)) {
+    return [];
+  }
+
   const { data, error } = await supabase
     .from('application_answers')
     .select('*')
@@ -238,26 +264,36 @@ export async function appendSessionMessage(
   role: 'user' | 'assistant',
   content: string
 ): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-
-  const insertData: Record<string, unknown> = {
-    session_id: sessionId,
-    role,
-    content,
-  };
-  if (user?.id) {
-    insertData.user_id = user.id;
+  if (isLocalOnlySessionId(sessionId)) {
+    return;
   }
 
-  await supabase.from('application_answers').insert(insertData);
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user?.id) {
+    console.warn('[sessionService] Skipping appendSessionMessage: no authenticated Supabase user.');
+    return;
+  }
 
-  await supabase
+  const { error: insertError } = await supabase.from('application_answers').insert({
+    session_id: sessionId,
+    user_id: user.id,
+    role,
+    content,
+  });
+  if (insertError) {
+    console.warn('[sessionService] Failed to persist application_answers message:', insertError.message);
+  }
+
+  const { error: sessionErr } = await supabase
     .from('application_sessions')
     .update({
       last_message_preview: content.slice(0, 120),
       last_active_at: new Date().toISOString(),
     })
     .eq('id', sessionId);
+  if (sessionErr) {
+    console.warn('[sessionService] Failed to update session preview:', sessionErr.message);
+  }
 }
 
 /**
@@ -273,13 +309,18 @@ export async function updateSessionStage(
     ...additionalMeta,
   });
 
+  if (isLocalOnlySessionId(sessionId)) return;
+
   try {
-    await supabase
+    const { error } = await supabase
       .from('application_sessions')
       .update({
         last_active_at: new Date().toISOString(),
       })
       .eq('id', sessionId);
+    if (error) {
+      console.warn('[sessionService] Failed to touch session in DB:', error.message);
+    }
   } catch (err) {
     console.warn('Failed to touch session in DB:', err);
   }
@@ -338,6 +379,7 @@ export async function updateSessionTitle(sessionId: string, newTitle: string): P
   if (!cleanTitle) return false;
 
   saveSessionMetadata(sessionId, { inquiryQuery: cleanTitle });
+  if (isLocalOnlySessionId(sessionId)) return true;
 
   try {
     const { error } = await supabase
@@ -362,6 +404,8 @@ export async function updateSessionStatus(
   sessionId: string,
   status: 'active' | 'archived' | 'filed'
 ): Promise<boolean> {
+  if (isLocalOnlySessionId(sessionId)) return true;
+
   try {
     const { error } = await supabase
       .from('application_sessions')
@@ -383,16 +427,18 @@ export async function updateSessionStatus(
  */
 export async function deleteConversationSession(sessionId: string): Promise<boolean> {
   try {
-    // 1. Delete answers
-    await supabase.from('application_answers').delete().eq('session_id', sessionId);
-    // 2. Delete session
-    const { error } = await supabase.from('application_sessions').delete().eq('id', sessionId);
-    // 3. Remove pin & lock if present
+    let deleteSucceeded = true;
+    if (!isLocalOnlySessionId(sessionId)) {
+      await supabase.from('application_answers').delete().eq('session_id', sessionId);
+      const { error } = await supabase.from('application_sessions').delete().eq('id', sessionId);
+      deleteSucceeded = !error;
+    }
+    // Remove pin & lock if present
     const pinned = getPinnedSessionIds().filter((id) => id !== sessionId);
     localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(pinned));
     const locked = getLockedSessionIds().filter((id) => id !== sessionId);
     localStorage.setItem(LOCKED_STORAGE_KEY, JSON.stringify(locked));
-    return !error;
+    return deleteSucceeded;
   } catch (err) {
     console.warn('Failed to delete session in DB:', err);
     return false;

@@ -1,4 +1,5 @@
 import type { UsageLedgerStore } from '../usage';
+import { ensureUsageAccountingReady } from './usage-hook';
 import {
   getWebIntelligenceHealth,
   logWebEvent,
@@ -66,12 +67,14 @@ export class WebRetrievalRouter {
   private readonly exa: ExaDiscoveryAdapter;
   private readonly jina: JinaReaderAdapter;
   private readonly alexandria: AlexandriaService;
+  private readonly usageStore?: UsageLedgerStore;
   private readonly retryDelayMs: number;
 
   constructor(deps?: WebRetrievalRouterDeps) {
     const fetchFn = deps?.fetchFn;
     const keys = deps?.keys;
     const usageStore = deps?.usageStore;
+    this.usageStore = usageStore;
 
     this.firecrawl = new FirecrawlV2Adapter({
       fetchFn,
@@ -233,6 +236,7 @@ export class WebRetrievalRouter {
     requestId?: string;
     timeoutMs?: number;
   }): Promise<WebRetrievalResult> {
+    await ensureUsageAccountingReady(this.usageStore);
     return this.alexandria.executeTool(params);
   }
 
@@ -282,6 +286,8 @@ export class WebRetrievalRouter {
         };
       }
     }
+
+    await ensureUsageAccountingReady(this.usageStore);
 
     const classification = this.classifyIntent(enrichedRequest);
     const attemptedProviders: WebProviderId[] = [];

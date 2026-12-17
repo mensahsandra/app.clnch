@@ -1,28 +1,113 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfileContext, VoiceProfileContext } from '../context-builder';
 
-let serverSupabaseClient: SupabaseClient | null = null;
-
-export function getServerSupabaseClient(): SupabaseClient | null {
-  if (!serverSupabaseClient) {
-    const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-    const supabaseKey = (
-      process.env.SUPABASE_SERVICE_ROLE_KEY ||
-      process.env.SUPABASE_ANON_KEY ||
-      process.env.VITE_SUPABASE_ANON_KEY ||
-      ''
-    ).trim();
-    if (supabaseUrl && supabaseKey) {
-      serverSupabaseClient = createClient(supabaseUrl, supabaseKey);
-    }
+export class PrivilegedSupabaseConfigError extends Error {
+  public readonly code = 'PRIVILEGED_SUPABASE_UNCONFIGURED';
+  constructor(message = 'Privileged Supabase client requires SUPABASE_SERVICE_ROLE_KEY.') {
+    super(message);
+    this.name = 'PrivilegedSupabaseConfigError';
   }
-  return serverSupabaseClient;
+}
+
+let privilegedSupabaseClient: SupabaseClient | null = null;
+let cachedPrivilegedKeyFingerprint = '';
+let agentSupabaseClientOverride: SupabaseClient | null | undefined = undefined;
+
+export function setAgentSupabaseClientForTesting(client?: SupabaseClient | null): void {
+  agentSupabaseClientOverride = client;
+}
+
+function getConfiguredSupabaseUrl(): string {
+  return (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+}
+
+function getConfiguredServiceRoleKey(): string {
+  return (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+}
+
+function getConfiguredAnonKey(): string {
+  return (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
 }
 
 export function hasServerServiceRoleSupabase(): boolean {
-  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  return Boolean(supabaseUrl && serviceRoleKey);
+  return Boolean(getConfiguredSupabaseUrl() && getConfiguredServiceRoleKey());
+}
+
+/**
+ * Returns the privileged service-role Supabase client ONLY when SUPABASE_SERVICE_ROLE_KEY
+ * is explicitly configured. NEVER falls back to SUPABASE_ANON_KEY or VITE_SUPABASE_ANON_KEY.
+ */
+export function getPrivilegedSupabaseClient(): SupabaseClient | null {
+  if (agentSupabaseClientOverride !== undefined) {
+    return agentSupabaseClientOverride;
+  }
+
+  const supabaseUrl = getConfiguredSupabaseUrl();
+  const serviceRoleKey = getConfiguredServiceRoleKey();
+  if (!supabaseUrl || !serviceRoleKey) {
+    privilegedSupabaseClient = null;
+    cachedPrivilegedKeyFingerprint = '';
+    return null;
+  }
+
+  const fingerprint = `${supabaseUrl}::${serviceRoleKey}`;
+  if (!privilegedSupabaseClient || cachedPrivilegedKeyFingerprint !== fingerprint) {
+    privilegedSupabaseClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+    cachedPrivilegedKeyFingerprint = fingerprint;
+  }
+
+  return privilegedSupabaseClient;
+}
+
+export function requirePrivilegedSupabaseClient(): SupabaseClient {
+  const client = getPrivilegedSupabaseClient();
+  if (!client) {
+    throw new PrivilegedSupabaseConfigError(
+      'Privileged Supabase operations require SUPABASE_URL (or VITE_SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY.'
+    );
+  }
+  return client;
+}
+
+/**
+ * Creates a strictly user-scoped Supabase client using the caller's Bearer JWT + anon key.
+ * Enforces Supabase RLS and must NEVER be used as a substitute for privileged service-role operations.
+ */
+export function createUserScopedSupabaseClient(accessToken: string): SupabaseClient | null {
+  const supabaseUrl = getConfiguredSupabaseUrl();
+  const anonKey = getConfiguredAnonKey();
+  const token = (accessToken || '').trim();
+  if (!supabaseUrl || !anonKey || !token) {
+    return null;
+  }
+
+  return createClient(supabaseUrl, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+    global: {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  });
+}
+
+/**
+ * Server-side privileged Supabase accessor. Strictly returns the service-role client (or null).
+ */
+export function getServerSupabaseClient(): SupabaseClient | null {
+  return getPrivilegedSupabaseClient();
+}
+
+function isAuthenticatedUserId(userId?: string | null): userId is string {
+  return typeof userId === 'string' && userId.trim().length > 0 && userId.trim() !== 'anonymous';
 }
 
 /**
@@ -31,8 +116,8 @@ export function hasServerServiceRoleSupabase(): boolean {
 export async function fetchUserProfile(
   userId: string
 ): Promise<UserProfileContext | null> {
-  const supabase = getServerSupabaseClient();
-  if (!supabase || !userId) return null;
+  const supabase = getPrivilegedSupabaseClient();
+  if (!supabase || !isAuthenticatedUserId(userId)) return null;
 
   try {
     const { data: profile, error } = await supabase
@@ -63,8 +148,8 @@ export async function fetchUserProfile(
 export async function fetchVoiceProfile(
   userId: string
 ): Promise<VoiceProfileContext | null> {
-  const supabase = getServerSupabaseClient();
-  if (!supabase || !userId) return null;
+  const supabase = getPrivilegedSupabaseClient();
+  if (!supabase || !isAuthenticatedUserId(userId)) return null;
 
   try {
     const { data: voice, error } = await supabase
@@ -91,13 +176,22 @@ export interface SessionQueryResult {
 }
 
 /**
- * Fetch an application session and enforce authenticated user boundaries.
+ * Fetch an application session and enforce authenticated user ownership.
+ * Denies both cross-user records and legacy NULL-owner records to ordinary users.
  */
 export async function fetchUserSession(
   sessionId: string,
   requestingUserId?: string
 ): Promise<SessionQueryResult> {
-  const supabase = getServerSupabaseClient();
+  if (!isAuthenticatedUserId(requestingUserId)) {
+    return {
+      session: null,
+      unauthorized: true,
+      error: 'Unauthorized: Authenticated user ID is required.',
+    };
+  }
+
+  const supabase = getPrivilegedSupabaseClient();
   if (!supabase || !sessionId) {
     return { session: null, error: 'Database unconfigured or sessionId missing.' };
   }
@@ -116,15 +210,14 @@ export async function fetchUserSession(
       return { session: null, error: `Session not found with ID "${sessionId}".` };
     }
 
-    // Security check: User isolation
-    if (session.user_id) {
-      if (!requestingUserId || session.user_id !== requestingUserId) {
-        return {
-          session: null,
-          unauthorized: true,
-          error: 'Unauthorized: Session belongs to a different authenticated user.',
-        };
-      }
+    if (!session.user_id || session.user_id !== requestingUserId) {
+      return {
+        session: null,
+        unauthorized: true,
+        error: !session.user_id
+          ? 'Unauthorized: Legacy unowned session cannot be accessed without admin recovery.'
+          : 'Unauthorized: Session belongs to a different authenticated user.',
+      };
     }
 
     return { session };
@@ -135,37 +228,53 @@ export async function fetchUserSession(
 }
 
 /**
- * Fetch answers/messages for a session.
+ * Fetch answers/messages for a session only after verifying parent session ownership
+ * and filtering rows to the requesting user's own user_id (denying null-owner/foreign rows).
  */
 export async function fetchSessionAnswers(
-  sessionId: string
+  sessionId: string,
+  requestingUserId?: string
 ): Promise<Array<{ id: string; role: 'user' | 'assistant'; content: string; created_at: string }>> {
-  const supabase = getServerSupabaseClient();
-  if (!supabase || !sessionId) return [];
+  const supabase = getPrivilegedSupabaseClient();
+  if (!supabase || !sessionId || !isAuthenticatedUserId(requestingUserId)) return [];
+
+  const parentOwnership = await fetchUserSession(sessionId, requestingUserId);
+  if (parentOwnership.unauthorized || !parentOwnership.session) {
+    return [];
+  }
 
   try {
     const { data, error } = await supabase
       .from('application_answers')
-      .select('id, role, content, created_at')
+      .select('id, role, content, created_at, user_id')
       .eq('session_id', sessionId)
+      .eq('user_id', requestingUserId)
       .order('created_at', { ascending: true });
 
-    if (error || !data) return [];
-    return data as Array<{ id: string; role: 'user' | 'assistant'; content: string; created_at: string }>;
+    if (error || !Array.isArray(data)) return [];
+    return data
+      .filter((row: Record<string, unknown>) => !('user_id' in row) ? false : row.user_id === requestingUserId)
+      .map((row: Record<string, unknown>) => ({
+        id: String(row.id),
+        role: (row.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+        content: String(row.content ?? ''),
+        created_at: String(row.created_at ?? ''),
+      }));
   } catch {
     return [];
   }
 }
 
 /**
- * Fetch opportunity by ID while checking authorization if user-owned.
+ * Fetch opportunity by ID while enforcing strict authenticated ownership.
+ * Denies both cross-user records and legacy NULL-owner records to ordinary users.
  */
 export async function fetchOpportunity(
   opportunityId: string,
   requestingUserId?: string
 ): Promise<Record<string, unknown> | null> {
-  const supabase = getServerSupabaseClient();
-  if (!supabase || !opportunityId) return null;
+  const supabase = getPrivilegedSupabaseClient();
+  if (!supabase || !opportunityId || !isAuthenticatedUserId(requestingUserId)) return null;
 
   try {
     const { data, error } = await supabase
@@ -176,8 +285,7 @@ export async function fetchOpportunity(
 
     if (error || !data) return null;
 
-    if (data.user_id && requestingUserId && data.user_id !== requestingUserId) {
-      // Belongs to another user
+    if (!data.user_id || data.user_id !== requestingUserId) {
       return null;
     }
 
@@ -186,3 +294,67 @@ export async function fetchOpportunity(
     return null;
   }
 }
+
+export type LegacyRecoverableTable =
+  | 'application_sessions'
+  | 'opportunities'
+  | 'application_answers'
+  | 'voice_profiles';
+
+/**
+ * Controlled operator-only recovery for legacy NULL-owner rows.
+ * Never reassigns rows that already have a non-null owner.
+ */
+export async function adminRecoverLegacyNullOwnerRecord(params: {
+  table: LegacyRecoverableTable;
+  recordId: string;
+  targetUserId: string;
+  isAdmin: boolean;
+}): Promise<{ success: boolean; error?: string }> {
+  if (!params.isAdmin) {
+    return {
+      success: false,
+      error: 'Forbidden: operator privileges required for legacy NULL-owner record recovery.',
+    };
+  }
+  if (!params.recordId?.trim() || !isAuthenticatedUserId(params.targetUserId)) {
+    return { success: false, error: 'Valid recordId and targetUserId are required.' };
+  }
+
+  const supabase = getPrivilegedSupabaseClient();
+  if (!supabase) {
+    return { success: false, error: 'Privileged Supabase client is not configured.' };
+  }
+
+  const { data: existing, error: fetchErr } = await supabase
+    .from(params.table)
+    .select('id, user_id')
+    .eq('id', params.recordId.trim())
+    .maybeSingle();
+
+  if (fetchErr) {
+    return { success: false, error: fetchErr.message };
+  }
+  if (!existing) {
+    return { success: false, error: 'Legacy record not found.' };
+  }
+  if (existing.user_id !== null && existing.user_id !== undefined) {
+    return {
+      success: false,
+      error: 'Conflict: record already has an owner and cannot be reassigned.',
+    };
+  }
+
+  const { error: updateErr } = await supabase
+    .from(params.table)
+    .update({ user_id: params.targetUserId.trim() })
+    .eq('id', params.recordId.trim())
+    .is('user_id', null);
+
+  if (updateErr) {
+    return { success: false, error: updateErr.message };
+  }
+
+  return { success: true };
+}
+

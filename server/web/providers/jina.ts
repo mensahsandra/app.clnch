@@ -1,4 +1,4 @@
-import type { UsageLedgerStore } from '../../usage';
+import { UsageStoreUnavailableError, type UsageLedgerStore } from '../../usage';
 import {
   inspectAndBoundUntrustedContent,
   redactSecrets,
@@ -6,7 +6,7 @@ import {
   verifyPublicDnsResolution,
 } from '../security';
 import { recordProviderOutcome } from '../health';
-import { emitProviderUsage } from '../usage-hook';
+import { emitProviderUsage, ensureUsageAccountingReady } from '../usage-hook';
 import type {
   FetchLike,
   WebProviderAdapter,
@@ -98,6 +98,8 @@ export class JinaReaderAdapter implements WebProviderAdapter {
         },
       };
     }
+
+    await ensureUsageAccountingReady(this.usageStore);
 
     try {
       const response = await this.fetchFn(`https://r.jina.ai/${check.normalizedUrl}`, {
@@ -195,6 +197,9 @@ export class JinaReaderAdapter implements WebProviderAdapter {
         },
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const durationMs = Date.now() - startedAt;
       const message = redactSecrets(err instanceof Error ? err.message : String(err));
       recordProviderOutcome({ provider: 'jina', status: 'failed', durationMs, errorCode: 'PROVIDER_UNAVAILABLE' });

@@ -18,7 +18,7 @@ import {
   buildNaturalInitialResponse,
 } from './inquiry-context';
 import type { RetrieveWebOutput } from './tools/retrieve-web.tool';
-import { posthogTelemetry } from '../usage';
+import { posthogTelemetry, UsageStoreUnavailableError } from '../usage';
 
 export interface AgentDependencies {
   registry: ToolRegistry;
@@ -516,6 +516,9 @@ export class ClnchAgent {
 
         state.complete(coachResponse.reply);
       } catch (coachErr: unknown) {
+        if (coachErr instanceof UsageStoreUnavailableError) {
+          throw coachErr;
+        }
         console.warn('[ClnchAgent] Conversational synthesis fallback:', coachErr);
         state.complete(
           `Context resolved for "${state.conversationTitle || input.inquiry}". Ready to explore further details or answer your questions.`
@@ -524,6 +527,9 @@ export class ClnchAgent {
 
       return state.toResult();
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const errorMessage = err instanceof Error ? err.message : String(err);
       state.fail(errorMessage);
       return state.toResult();

@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
 import { handleOptions, errorResponse, jsonResponse, callClaude } from "../_shared/ai-provider.ts";
+import { assertNoForgedUserId, requireVerifiedEdgeUser } from "../_shared/auth.ts";
 
 const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
 
@@ -53,11 +53,8 @@ Deno.serve(async (req: Request) => {
     return errorResponse(405, "Method not allowed");
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !supabaseServiceKey) {
-    return errorResponse(500, "Supabase environment configuration missing");
-  }
+  const auth = await requireVerifiedEdgeUser(req);
+  if (auth instanceof Response) return auth;
 
   try {
     const contentType = req.headers.get("content-type") ?? "";
@@ -66,6 +63,9 @@ Deno.serve(async (req: Request) => {
     }
 
     const formData = await req.formData();
+    const forgedCheck = assertNoForgedUserId(formData.get("userId"), auth.userId);
+    if (forgedCheck) return forgedCheck;
+
     const voiceSample = formData.get("voiceSample") as File | null;
     const durationStr = formData.get("duration") as string | null;
 
@@ -84,27 +84,19 @@ Deno.serve(async (req: Request) => {
       toneProfileSchema = await buildToneProfile(transcript);
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
-      if (message.includes("ANTHROPIC_API_KEY")) {
+      if (message.includes("ANTHROPIC_API_KEY") || message.includes("GEMINI_API_KEY")) {
         toneProfileSchema = "STYLING PROMPT SCHEMA: Write in a direct, data-first style that leads with evidence before assertions. Use structured sentences with clear subject-verb-object order, and favor concrete professional language over abstract descriptors. Maintain a confident yet collaborative tone, referencing cross-domain impact and quantifiable outcomes where possible.";
       } else {
         throw err;
       }
     }
 
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-
-    const authHeader = req.headers.get("Authorization");
-    let userId: string | null = null;
-    if (authHeader) {
-      const { data } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
-      userId = data.user?.id ?? null;
-    }
-
-    const { error: dbError } = await supabase.from("voice_profiles").insert({
-      user_id: userId,
+    const parsedDuration = durationStr ? parseInt(durationStr, 10) : null;
+    const { error: dbError } = await auth.supabaseAdmin.from("voice_profiles").insert({
+      user_id: auth.userId,
       transcript,
       tone_schema: toneProfileSchema,
-      duration_seconds: durationStr ? parseInt(durationStr) : null,
+      duration_seconds: parsedDuration !== null && Number.isFinite(parsedDuration) ? parsedDuration : null,
     });
 
     if (dbError) {

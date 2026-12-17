@@ -1,4 +1,4 @@
-import type { UsageLedgerStore } from '../../usage';
+import { UsageStoreUnavailableError, type UsageLedgerStore } from '../../usage';
 import {
   assertReadOnlyBrowserGoal,
   inspectAndBoundUntrustedContent,
@@ -7,7 +7,7 @@ import {
   verifyPublicDnsResolution,
 } from '../security';
 import { logWebEvent, recordProviderOutcome } from '../health';
-import { emitProviderUsage, extractNumericField } from '../usage-hook';
+import { emitProviderUsage, ensureUsageAccountingReady, extractNumericField } from '../usage-hook';
 import type {
   FetchLike,
   RetrievalFailureCode,
@@ -196,6 +196,8 @@ export class TinyFishInteractionAdapter implements WebProviderAdapter {
     const boundedGoal = request.humanApprovedAction
       ? rawGoal
       : `READ-ONLY INFORMATION RETRIEVAL ONLY. Do NOT submit forms, log in, click purchase/submit buttons, or modify any state. Extract visible factual details cleanly: ${rawGoal}`;
+
+    await ensureUsageAccountingReady(this.usageStore);
 
     try {
       const response = await this.fetchFn(TINYFISH_RUN_ENDPOINT, {
@@ -452,6 +454,9 @@ export class TinyFishInteractionAdapter implements WebProviderAdapter {
         },
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const durationMs = Date.now() - startedAt;
       const errName = err instanceof Error ? err.name : '';
       const safeMessage = redactSecrets(err instanceof Error ? err.message : String(err));

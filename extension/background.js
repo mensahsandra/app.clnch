@@ -244,65 +244,75 @@ async function executeRefinementPipeline(fieldLabel, rawInputText, sender) {
 
   let refinedAnswer = null;
   const storedSession = await getStoredSession();
+  const supabase = await getSupabaseClient();
+  let authenticatedUserId = null;
+  let activeAccessToken = storedSession?.access_token || null;
 
-  try {
-    const config = await getConfig();
-    const supabaseUrl = config.supabaseUrl || 'https://xispzcvivovknwcwivjk.supabase.co';
-    const refineEndpoint = `${supabaseUrl}/functions/v1/refine`;
-    const headers = { 'Content-Type': 'application/json' };
-    if (storedSession?.access_token) {
-      headers.Authorization = `Bearer ${storedSession.access_token}`;
+  if (supabase && activeAccessToken) {
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (!userError && userData?.user?.id) {
+      authenticatedUserId = userData.user.id;
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (sessionData?.session?.access_token) {
+        activeAccessToken = sessionData.session.access_token;
+      }
     }
+  }
 
-    const apiResponse = await fetch(refineEndpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        opportunityUrl: sender?.tab?.url || liveContext.pageUrl,
-        fieldLabel,
-        rawTextDataPayload: rawInputText,
-      }),
-    });
+  if (authenticatedUserId && activeAccessToken) {
+    try {
+      const config = await getConfig();
+      const refineEndpoint = `${config.supabaseUrl}/functions/v1/refine`;
+      const apiResponse = await fetch(refineEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeAccessToken}`,
+        },
+        body: JSON.stringify({
+          opportunityUrl: sender?.tab?.url || liveContext.pageUrl,
+          fieldLabel,
+          rawTextDataPayload: rawInputText,
+        }),
+      });
 
-    if (apiResponse.ok) {
-      const responseData = await apiResponse.json();
-      refinedAnswer =
-        responseData.refinedAnswer ||
-        responseData.extractedFields?.refined_answer ||
-        null;
+      if (apiResponse.ok) {
+        const responseData = await apiResponse.json();
+        refinedAnswer =
+          responseData.refinedAnswer ||
+          responseData.extractedFields?.refined_answer ||
+          null;
+      }
+    } catch {
+      // Fall through to local refinement when remote refine fails
     }
-  } catch {
-    // Fall through to local refinement
+  } else {
+    console.warn('[CLNCH] Skipping remote /functions/v1/refine call: user is not authenticated.');
   }
 
   if (!refinedAnswer) {
     refinedAnswer = buildLocalRefinement(fieldLabel, rawInputText);
   }
 
-  if (liveContext.sessionId) {
-    const supabase = await getSupabaseClient();
-    if (supabase) {
-      const { data: userData, error: userError } = await supabase.auth.getUser();
-      const authenticatedUserId = !userError && userData?.user?.id ? userData.user.id : null;
-      if (
-        authenticatedUserId &&
-        (!liveContext.sessionOwnerId || liveContext.sessionOwnerId === authenticatedUserId)
-      ) {
-        const { error: insertError } = await supabase.from('application_answers').insert({
-          session_id: liveContext.sessionId,
-          user_id: authenticatedUserId,
-          field_name: fieldLabel,
-          raw_answer: rawInputText,
-          refined_answer: refinedAnswer,
-          role: 'assistant',
-          content: refinedAnswer,
-        });
-        if (insertError) {
-          console.warn('[CLNCH] Failed to save coached answer:', insertError.message);
-        }
-      } else {
-        console.warn('[CLNCH] Blocked unauthenticated or foreign-session application_answers insert.');
+  if (liveContext.sessionId && supabase) {
+    if (
+      authenticatedUserId &&
+      (!liveContext.sessionOwnerId || liveContext.sessionOwnerId === authenticatedUserId)
+    ) {
+      const { error: insertError } = await supabase.from('application_answers').insert({
+        session_id: liveContext.sessionId,
+        user_id: authenticatedUserId,
+        field_name: fieldLabel,
+        raw_answer: rawInputText,
+        refined_answer: refinedAnswer,
+        role: 'assistant',
+        content: refinedAnswer,
+      });
+      if (insertError) {
+        console.warn('[CLNCH] Failed to save coached answer:', insertError.message);
       }
+    } else {
+      console.warn('[CLNCH] Blocked unauthenticated or foreign-session application_answers insert.');
     }
   }
 

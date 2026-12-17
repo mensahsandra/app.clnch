@@ -1,3 +1,4 @@
+import { UsageStoreUnavailableError } from '../../usage';
 import {
   webRouter,
   validateTargetUrl,
@@ -194,6 +195,9 @@ export const retrieveWebTool: ToolDefinition<RetrieveWebInput, RetrieveWebOutput
         },
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const message = err instanceof Error ? err.message : String(err);
       return {
         success: false,

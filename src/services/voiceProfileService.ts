@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { getValidAccessToken, supabase } from './supabase';
 
 export interface VoiceProfileResult {
   success: boolean;
@@ -15,19 +15,20 @@ export async function uploadVoiceProfile(
   audioBlob: Blob,
   durationSeconds: number
 ): Promise<VoiceProfileResult> {
+  const accessToken = await getValidAccessToken();
+  if (!accessToken) {
+    throw new Error('Authentication required. Please sign in to record your voice profile.');
+  }
+
   const formData = new FormData();
   formData.append('voiceSample', audioBlob, 'profile-voice.wav');
   formData.append('duration', String(durationSeconds));
 
-  const { data: { session } } = await supabase.auth.getSession();
-  const headers: Record<string, string> = {};
-  if (session?.access_token) {
-    headers['Authorization'] = `Bearer ${session.access_token}`;
-  }
-
   const response = await fetch(EDGE_FN_URL, {
     method: 'POST',
-    headers,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
     body: formData,
   });
 

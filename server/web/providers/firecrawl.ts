@@ -1,4 +1,4 @@
-import type { UsageLedgerStore } from '../../usage';
+import { UsageStoreUnavailableError, type UsageLedgerStore } from '../../usage';
 import {
   inspectAndBoundUntrustedContent,
   redactSecrets,
@@ -6,7 +6,7 @@ import {
   verifyPublicDnsResolution,
 } from '../security';
 import { logWebEvent, recordProviderOutcome } from '../health';
-import { emitProviderUsage, extractNumericField } from '../usage-hook';
+import { emitProviderUsage, ensureUsageAccountingReady, extractNumericField } from '../usage-hook';
 import type {
   FetchLike,
   RetrievalFailureCode,
@@ -155,6 +155,8 @@ export class FirecrawlV2Adapter implements WebProviderAdapter {
 
     const timeoutMs = request.timeoutMs ?? DEFAULT_FIRECRAWL_TIMEOUT_MS;
     const host = urlCheck.parsedUrl.hostname;
+
+    await ensureUsageAccountingReady(this.usageStore);
 
     try {
       const requestBody: Record<string, unknown> = {
@@ -489,6 +491,9 @@ export class FirecrawlV2Adapter implements WebProviderAdapter {
         },
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const durationMs = Date.now() - startedAt;
       const errName = err instanceof Error ? err.name : '';
       const rawMessage = err instanceof Error ? err.message : String(err);

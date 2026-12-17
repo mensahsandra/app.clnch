@@ -11,7 +11,11 @@ if (!process.env.COMPOSIO_LOGGING_LEVEL) {
 
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
-import { createClient } from '@supabase/supabase-js';
+import {
+  getPrivilegedSupabaseClient,
+  hasServerServiceRoleSupabase,
+  createUserScopedSupabaseClient,
+} from './server/agent/supabase-client.ts';
 import {
   scrapeUrl,
   routeWebIntelligence,
@@ -113,23 +117,28 @@ for (const tool of composioTools) {
 
 const clnchAgent = new ClnchAgent({ registry: agentRegistry });
 
-// Supabase setup for server-side profile enrichment
-const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-const supabaseKey = (
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  process.env.VITE_SUPABASE_ANON_KEY ||
-  ''
-).trim();
-const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-let supabaseClientOverrideForTesting: typeof supabase | undefined;
+// Supabase setup for server-side profile enrichment (strict separation of privileged vs user-scoped clients)
+type ServerSupabaseClient = ReturnType<typeof getPrivilegedSupabaseClient>;
+let supabaseClientOverrideForTesting: ServerSupabaseClient | undefined;
+let nodeEnvOverrideForTesting: string | undefined;
 
-export function setSupabaseClientForTesting(client?: typeof supabase): void {
+export function setSupabaseClientForTesting(client?: ServerSupabaseClient): void {
   supabaseClientOverrideForTesting = client;
 }
 
-function getAuthSupabaseClient(): typeof supabase {
-  return supabaseClientOverrideForTesting !== undefined ? supabaseClientOverrideForTesting : supabase;
+export function setNodeEnvForTesting(env?: string): void {
+  nodeEnvOverrideForTesting = env;
+}
+
+function isProductionDeployment(): boolean {
+  const activeEnv = nodeEnvOverrideForTesting !== undefined ? nodeEnvOverrideForTesting : process.env.NODE_ENV;
+  return activeEnv === 'production';
+}
+
+function hasAnyUserScopedSupabaseConfig(): boolean {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  return Boolean(url && anonKey);
 }
 
 interface ResolvedAuthContext {
@@ -152,7 +161,16 @@ async function resolveUserProfile(authHeader?: string): Promise<ResolvedAuthCont
     return { isAdmin: false, authFailureReason: 'missing_token' };
   }
 
-  const activeSupabase = getAuthSupabaseClient();
+  let activeSupabase: ServerSupabaseClient = null;
+  if (supabaseClientOverrideForTesting !== undefined) {
+    activeSupabase = supabaseClientOverrideForTesting;
+  } else if (hasServerServiceRoleSupabase()) {
+    activeSupabase = getPrivilegedSupabaseClient();
+  } else if (!isProductionDeployment()) {
+    // Non-production local development only: verify caller JWT with a strictly user-scoped RLS client.
+    activeSupabase = createUserScopedSupabaseClient(token);
+  }
+
   if (!activeSupabase) {
     return { isAdmin: false, authFailureReason: 'supabase_unconfigured' };
   }
@@ -330,6 +348,9 @@ async function requireAdminOperator(
 }
 
 function mapRetrievalHttpStatus(err: unknown): number {
+  if (err instanceof UsageStoreUnavailableError) {
+    return 503;
+  }
   if (err instanceof WebRetrievalErrorWithCode) {
     switch (err.code) {
       case 'INVALID_URL':
@@ -355,10 +376,43 @@ function mapRetrievalHttpStatus(err: unknown): number {
   return 500;
 }
 
+function sendPaidEndpointError(
+  res: Response,
+  err: unknown,
+  fallbackCode: string,
+  logPrefix: string,
+  extra?: Record<string, unknown>
+): void {
+  const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+  console.error(logPrefix, safeMsg);
+  if (err instanceof UsageStoreUnavailableError) {
+    res.status(503).json({
+      ...(extra || {}),
+      error: safeMsg,
+      code: err.code,
+    });
+    return;
+  }
+  if (err instanceof WebRetrievalErrorWithCode) {
+    res.status(mapRetrievalHttpStatus(err)).json({
+      ...(extra || {}),
+      error: safeMsg,
+      code: err.code,
+    });
+    return;
+  }
+  res.status(500).json({
+    ...(extra || {}),
+    error: safeMsg,
+    code: fallbackCode,
+  });
+}
+
 // 1. Health check endpoint (public, rate-limited, never exposes secrets or keys)
 app.get('/api/health', publicHealthLimiter, async (_req: Request, res: Response): Promise<void> => {
   try {
     const webIntelligence = await getWebHealthSnapshotAsync();
+    const privilegedSupabaseConfigured = hasServerServiceRoleSupabase();
     res.json({
       status: 'ok',
       firecrawlConfigured: webIntelligence.providers.firecrawl?.configured ?? false,
@@ -366,7 +420,8 @@ app.get('/api/health', publicHealthLimiter, async (_req: Request, res: Response)
       tinyfishConfigured: webIntelligence.providers.tinyfish?.configured ?? false,
       exaConfigured: webIntelligence.providers.exa?.configured ?? false,
       geminiConfigured: isGeminiAvailable(),
-      supabaseConfigured: !!supabase,
+      supabaseConfigured: privilegedSupabaseConfigured || (!isProductionDeployment() && hasAnyUserScopedSupabaseConfig()),
+      privilegedSupabaseConfigured,
       posthogConfigured: posthogTelemetry.isConfigured(),
       usagePersistenceBackend: sharedUsageLedgerStore.getPersistenceBackend(),
       posthogHealth: posthogTelemetry.getHealth(),
@@ -761,12 +816,7 @@ app.post('/api/extract/retrieve', async (req: Request, res: Response): Promise<v
       throw scrapeErr;
     }
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH Pipeline] Source retrieval failed:', safeMsg);
-    res.status(mapRetrievalHttpStatus(err)).json({
-      error: safeMsg,
-      code: err instanceof WebRetrievalErrorWithCode ? err.code : 'EXTRACTION_FAILED',
-    });
+    sendPaidEndpointError(res, err, 'EXTRACTION_FAILED', '[CLNCH Pipeline] Source retrieval failed:');
   }
 });
 
@@ -817,12 +867,7 @@ app.post('/api/extract/analyze', async (req: Request, res: Response): Promise<vo
       retrievalMetadata,
     });
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH Pipeline] Source analysis failed:', safeMsg);
-    res.status(500).json({
-      error: safeMsg,
-      code: 'ANALYSIS_FAILED',
-    });
+    sendPaidEndpointError(res, err, 'ANALYSIS_FAILED', '[CLNCH Pipeline] Source analysis failed:');
   }
 });
 
@@ -891,12 +936,7 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
         : undefined,
     });
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH Pipeline] Extraction failed:', safeMsg);
-    res.status(mapRetrievalHttpStatus(err)).json({
-      error: safeMsg,
-      code: err instanceof WebRetrievalErrorWithCode ? err.code : 'EXTRACTION_FAILED',
-    });
+    sendPaidEndpointError(res, err, 'EXTRACTION_FAILED', '[CLNCH Pipeline] Extraction failed:');
   }
 });
 
@@ -945,9 +985,7 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
 
     res.json(result);
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH Chat] Chat failed:', safeMsg);
-    res.status(500).json({ error: safeMsg });
+    sendPaidEndpointError(res, err, 'CHAT_FAILED', '[CLNCH Chat] Chat failed:');
   }
 });
 
@@ -978,9 +1016,7 @@ app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
     });
     res.json(result);
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH Assess] Assessment failed:', safeMsg);
-    res.status(500).json({ error: safeMsg });
+    sendPaidEndpointError(res, err, 'ASSESSMENT_FAILED', '[CLNCH Assess] Assessment failed:');
   }
 });
 
@@ -1026,9 +1062,7 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
 
     res.json(result);
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH PrepareAction] Preparation failed:', safeMsg);
-    res.status(500).json({ error: safeMsg });
+    sendPaidEndpointError(res, err, 'ACTION_PREP_FAILED', '[CLNCH PrepareAction] Preparation failed:');
   }
 });
 
@@ -1093,9 +1127,7 @@ app.post('/api/profile/parse-cv', async (req: Request, res: Response): Promise<v
       data: result.data,
     });
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH ParseCV] CV parsing failed:', safeMsg);
-    res.status(500).json({ success: false, error: safeMsg });
+    sendPaidEndpointError(res, err, 'CV_PARSE_FAILED', '[CLNCH ParseCV] CV parsing failed:', { success: false });
   }
 });
 
@@ -1505,9 +1537,7 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
 
     res.status(400).json({ error: `Unsupported intent kind: ${intent.kind}` });
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH Intelligence Gateway] Request failed:', safeMsg);
-    res.status(500).json({ error: safeMsg });
+    sendPaidEndpointError(res, err, 'INTELLIGENCE_FAILED', '[CLNCH Intelligence Gateway] Request failed:');
   }
 });
 
@@ -1560,9 +1590,7 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
 
     res.json(result);
   } catch (err: unknown) {
-    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
-    console.error('[CLNCH Agent API] Inquiry execution failed:', safeMsg);
-    res.status(500).json({ error: safeMsg });
+    sendPaidEndpointError(res, err, 'AGENT_INQUIRY_FAILED', '[CLNCH Agent API] Inquiry execution failed:');
   }
 });
 
@@ -1767,8 +1795,7 @@ app.post('/api/web/retrieve', async (req: Request, res: Response): Promise<void>
 
     res.json(result);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: message });
+    sendPaidEndpointError(res, err, 'WEB_RETRIEVAL_FAILED', '[CLNCH Web] Retrieval failed:');
   }
 });
 
@@ -1782,32 +1809,39 @@ app.post('/api/web/alexandria/discover', async (req: Request, res: Response): Pr
     return;
   }
 
-  const userId = auth.userId!;
-  const accountId = auth.accountId || userId;
-  const sessionId = resolveSessionId(req, bodySessionId);
+  try {
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
+    const sessionId = resolveSessionId(req, bodySessionId);
 
-  const discovery = await discoverAlexandriaTools(query.trim(), {
-    toolDetail: toolDetail === 'compact' || toolDetail === 'summary' || toolDetail === 'full' ? toolDetail : 'full',
-    limit: typeof limit === 'number' ? limit : 8,
-    userId,
-    accountId,
-    sessionId,
-  });
+    const discovery = await discoverAlexandriaTools(query.trim(), {
+      toolDetail: toolDetail === 'compact' || toolDetail === 'summary' || toolDetail === 'full' ? toolDetail : 'full',
+      limit: typeof limit === 'number' ? limit : 8,
+      userId,
+      accountId,
+      sessionId,
+    });
 
-  if (!discovery.success) {
-    const status =
-      discovery.error?.code === 'MISSING_CREDENTIALS'
-        ? 503
-        : discovery.error?.code === 'QUOTA_EXCEEDED'
-          ? 402
-          : discovery.error?.code === 'RATE_LIMIT'
-            ? 429
-            : 502;
-    res.status(status).json(discovery);
-    return;
+    if (!discovery.success) {
+      const status =
+        discovery.error?.code === 'MISSING_CREDENTIALS'
+          ? 503
+          : discovery.error?.code === 'QUOTA_EXCEEDED'
+            ? 402
+            : discovery.error?.code === 'RATE_LIMIT'
+              ? 429
+              : 502;
+      res.status(status).json(discovery);
+      return;
+    }
+
+    res.json(discovery);
+  } catch (err: unknown) {
+    sendPaidEndpointError(res, err, 'ALEXANDRIA_DISCOVERY_FAILED', '[CLNCH Web] Alexandria discovery failed:', {
+      success: false,
+      tools: [],
+    });
   }
-
-  res.json(discovery);
 });
 
 // 7c. Authenticated User-Scoped Usage Endpoints (strictly own usage only)

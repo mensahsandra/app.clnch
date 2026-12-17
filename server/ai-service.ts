@@ -14,6 +14,8 @@ import {
 import {
   posthogTelemetry,
   sharedUsageLedgerStore,
+  UsageLedgerStore,
+  UsageStoreUnavailableError,
   type UsageFeature,
 } from './usage/index.ts';
 import { redactSecrets } from './web/security.ts';
@@ -70,8 +72,25 @@ export function isGeminiAvailable(): boolean {
 
 let genAiClient: GoogleGenAI | null = null;
 let lastApiKeyUsed = '';
+let aiUsageStoreOverrideForTesting: UsageLedgerStore | undefined;
+let aiClientOverrideForTesting: Pick<GoogleGenAI, 'models'> | null | undefined;
 
-function getAiClient(): GoogleGenAI | null {
+export function setAiUsageStoreForTesting(store?: UsageLedgerStore): void {
+  aiUsageStoreOverrideForTesting = store;
+}
+
+export function setGeminiClientForTesting(client?: Pick<GoogleGenAI, 'models'> | null): void {
+  aiClientOverrideForTesting = client;
+}
+
+function getActiveAiUsageStore(): UsageLedgerStore {
+  return aiUsageStoreOverrideForTesting ?? sharedUsageLedgerStore;
+}
+
+function getAiClient(): Pick<GoogleGenAI, 'models'> | null {
+  if (aiClientOverrideForTesting !== undefined) {
+    return aiClientOverrideForTesting;
+  }
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
     return null;
@@ -140,8 +159,10 @@ async function emitGeminiUsage(params: {
       }
     | undefined;
 
+  const activeUsageStore = getActiveAiUsageStore();
+
   try {
-    attribution = await sharedUsageLedgerStore.previewCostAttribution({
+    attribution = await activeUsageStore.previewCostAttribution({
       provider: 'gemini',
       capabilityOrModel: params.model,
       operation: params.operation,
@@ -180,7 +201,7 @@ async function emitGeminiUsage(params: {
   });
 
   try {
-    await sharedUsageLedgerStore.recordUsageEvent({
+    await activeUsageStore.recordUsageEvent({
       requestId,
       traceId: ph.traceId,
       userId,
@@ -203,10 +224,14 @@ async function emitGeminiUsage(params: {
       observabilityDeliveryStatus: ph.deliveryStatus,
     });
   } catch (err: unknown) {
-    console.error(
-      '[CLNCH Gemini Usage Telemetry Error]',
-      redactSecrets(err instanceof Error ? err.message : String(err))
-    );
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    console.error('[CLNCH Gemini Usage Telemetry Error]', safeMsg);
+    if (err instanceof UsageStoreUnavailableError) {
+      throw err;
+    }
+    if (activeUsageStore.isStrictProductionAccounting()) {
+      throw new UsageStoreUnavailableError(`Failed recording Gemini usage event: ${safeMsg}`);
+    }
   }
 }
 
@@ -219,6 +244,9 @@ async function generateWithFallback(
   if (!ai) {
     return null;
   }
+
+  await getActiveAiUsageStore().ensureUsageAccountingReady();
+
   let lastError: unknown;
   let totalAttempts = 0;
 
@@ -257,6 +285,9 @@ async function generateWithFallback(
 
         if (text) return text;
       } catch (err: unknown) {
+        if (err instanceof UsageStoreUnavailableError) {
+          throw err;
+        }
         lastError = err;
         const status = (err as { status?: number })?.status;
         const errStr = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -447,9 +478,9 @@ export async function extractOpportunityFromContent(
   contextHints?: { description?: string; categoryHints?: string[] },
   tracking?: AiTrackingContext
 ): Promise<StructuredExtraction> {
-  const apiKey = getGeminiApiKey();
+  const hasAiClient = Boolean(getGeminiApiKey() || aiClientOverrideForTesting);
 
-  if (apiKey) {
+  if (hasAiClient) {
     try {
       const hintText = [
         contextHints?.description ? `User note: ${contextHints.description}` : '',
@@ -516,6 +547,9 @@ ${markdown.slice(0, 24000)}
         };
       }
     } catch (err) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       console.warn('[CLNCH Pipeline] Gemini extraction encountered an issue, using structural fallback:', err);
     }
   } else {

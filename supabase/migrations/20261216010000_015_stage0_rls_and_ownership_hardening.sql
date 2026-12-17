@@ -49,7 +49,7 @@ CREATE POLICY "select_own_answers"
     AND EXISTS (
       SELECT 1
       FROM public.application_sessions s
-      WHERE s.id = session_id
+      WHERE s.id = application_answers.session_id
         AND s.user_id = auth.uid()
     )
   );
@@ -64,7 +64,7 @@ CREATE POLICY "insert_own_answers"
     AND EXISTS (
       SELECT 1
       FROM public.application_sessions s
-      WHERE s.id = session_id
+      WHERE s.id = application_answers.session_id
         AND s.user_id = auth.uid()
     )
   );
@@ -79,7 +79,7 @@ CREATE POLICY "update_own_answers"
     AND EXISTS (
       SELECT 1
       FROM public.application_sessions s
-      WHERE s.id = session_id
+      WHERE s.id = application_answers.session_id
         AND s.user_id = auth.uid()
     )
   )
@@ -88,7 +88,22 @@ CREATE POLICY "update_own_answers"
     AND EXISTS (
       SELECT 1
       FROM public.application_sessions s
-      WHERE s.id = session_id
+      WHERE s.id = application_answers.session_id
+        AND s.user_id = auth.uid()
+    )
+  );
+
+DROP POLICY IF EXISTS "delete_own_answers" ON public.application_answers;
+CREATE POLICY "delete_own_answers"
+  ON public.application_answers
+  FOR DELETE
+  TO authenticated
+  USING (
+    auth.uid() = user_id
+    AND EXISTS (
+      SELECT 1
+      FROM public.application_sessions s
+      WHERE s.id = application_answers.session_id
         AND s.user_id = auth.uid()
     )
   );
@@ -115,5 +130,7 @@ DROP POLICY IF EXISTS "insert_own_answers" ON public.application_answers;
 CREATE POLICY "insert_own_answers" ON public.application_answers FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
 DROP POLICY IF EXISTS "update_own_answers" ON public.application_answers;
 CREATE POLICY "update_own_answers" ON public.application_answers FOR UPDATE TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+DROP POLICY IF EXISTS "delete_own_answers" ON public.application_answers;
+CREATE POLICY "delete_own_answers" ON public.application_answers FOR DELETE TO authenticated USING (auth.uid() = user_id);
 ================================================================================
 */

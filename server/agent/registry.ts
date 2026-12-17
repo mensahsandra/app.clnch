@@ -1,3 +1,4 @@
+import { UsageStoreUnavailableError } from '../usage';
 import type {
   AgentContext,
   CoreCapabilityName,
@@ -148,6 +149,9 @@ export class ToolRegistry {
       const result = await tool.execute(input, context);
       return result;
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const message = err instanceof Error ? err.message : String(err);
       return {
         success: false,

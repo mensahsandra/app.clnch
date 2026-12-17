@@ -121,6 +121,7 @@ export class UsageLedgerStore {
   private readonly allowLocalFileFallback: boolean;
   private readonly lockQueues = new Map<string, Promise<unknown>>();
   private supabaseSchemaMissingUntil = 0;
+  private supabaseSchemaVerifiedUntil = 0;
   private hasLoggedMissingSchemaWarning = false;
 
   constructor(options?: {
@@ -138,6 +139,10 @@ export class UsageLedgerStore {
     this.enforceProdDatabase = options?.enforceProdDatabase ?? process.env.NODE_ENV === 'production';
     this.allowLocalFileFallback =
       options?.allowLocalFileFallback ?? process.env.ALLOW_LOCAL_USAGE_FILE_FALLBACK === 'true';
+  }
+
+  public isStrictProductionAccounting(): boolean {
+    return this.enforceProdDatabase && !this.allowLocalFileFallback;
   }
 
   private getSupabase(): SupabaseClient | null {
@@ -163,6 +168,7 @@ export class UsageLedgerStore {
     tableName: string
   ): boolean {
     if (!isMissingUsageTableError(error)) return false;
+    this.supabaseSchemaVerifiedUntil = 0;
     this.supabaseSchemaMissingUntil = Date.now() + 5 * 60_000;
     if (!this.hasLoggedMissingSchemaWarning) {
       this.hasLoggedMissingSchemaWarning = true;
@@ -200,6 +206,55 @@ export class UsageLedgerStore {
       );
     }
     return backend;
+  }
+
+  /**
+   * Verifies usage ledger persistence readiness BEFORE executing paid upstream API calls.
+   * In non-production dev environments with local fallback enabled, allows local JSON persistence.
+   * In production without explicit local fallback, fails closed with UsageStoreUnavailableError.
+   */
+  public async ensureUsageAccountingReady(): Promise<void> {
+    if (!this.isStrictProductionAccounting()) {
+      return;
+    }
+
+    this.assertWriteBackendAvailable();
+    if (this.supabaseSchemaVerifiedUntil > Date.now()) {
+      return;
+    }
+
+    const supabase = this.getSupabase();
+    if (!supabase) {
+      throw new UsageStoreUnavailableError(
+        'Production usage ledger requires a privileged Supabase client (SUPABASE_SERVICE_ROLE_KEY).'
+      );
+    }
+
+    try {
+      const { error } = await supabase.from('usage_events').select('id').limit(1);
+      if (error) {
+        this.supabaseSchemaVerifiedUntil = 0;
+        const safeErrMsg = redactSecrets(error.message || String(error));
+        if (this.handleMissingSupabaseTable(error, 'usage_events')) {
+          throw new UsageStoreUnavailableError(
+            `Supabase usage_events table is missing from schema cache (${safeErrMsg}). Refusing paid execution without accounting.`
+          );
+        }
+        throw new UsageStoreUnavailableError(
+          `Usage ledger readiness check failed on Supabase usage_events: ${safeErrMsg}`
+        );
+      }
+      this.supabaseSchemaVerifiedUntil = Date.now() + 60_000;
+    } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
+      this.supabaseSchemaVerifiedUntil = 0;
+      const safeErrMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+      throw new UsageStoreUnavailableError(
+        `Usage ledger readiness check encountered an exception: ${safeErrMsg}`
+      );
+    }
   }
 
   private async withMutex<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -729,7 +784,7 @@ export class UsageLedgerStore {
 
     if (backend === 'supabase' && this.supabaseSchemaMissingUntil <= Date.now()) {
       const supabase = this.getSupabase()!;
-      const { error: insertErr } = await supabase.from('usage_events').insert({
+      const insertRow = {
         id: event.id,
         request_id: event.requestId,
         trace_id: event.traceId || null,
@@ -757,9 +812,22 @@ export class UsageLedgerStore {
         error_message: event.errorMessage || null,
         metadata: event.metadata || {},
         created_at: event.createdAt,
-      });
+      };
+
+      let { error: insertErr } = await supabase.from('usage_events').insert(insertRow);
+      if (insertErr) {
+        const errCode = String((insertErr as { code?: string }).code || '').toUpperCase();
+        const isDeterministicFailure =
+          isMissingUsageTableError(insertErr) || errCode === '42501' || errCode.startsWith('23');
+        if (!isDeterministicFailure) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          const retryRes = await supabase.from('usage_events').insert(insertRow);
+          insertErr = retryRes.error;
+        }
+      }
 
       if (insertErr) {
+        this.supabaseSchemaVerifiedUntil = 0;
         const safeErrMsg = redactSecrets(insertErr.message || String(insertErr));
         if (this.handleMissingSupabaseTable(insertErr, 'usage_events')) {
           this.assertLocalFallbackAllowedOrThrow(

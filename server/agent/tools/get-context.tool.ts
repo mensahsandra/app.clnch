@@ -49,6 +49,13 @@ export const getContextTool: ToolDefinition<GetContextInput, GetContextOutput> =
     requiresApproval: false,
   },
   async execute(input: GetContextInput, context: AgentContext): Promise<ToolResult<GetContextOutput>> {
+    if (!context.userId || context.userId === 'anonymous') {
+      return {
+        success: false,
+        error: 'Unauthorized: Authenticated user context is required.',
+      };
+    }
+
     const targetSessionId = input.sessionId || context.sessionId;
     if (!targetSessionId) {
       return {
@@ -96,11 +103,11 @@ export const getContextTool: ToolDefinition<GetContextInput, GetContextOutput> =
         };
       }
 
-      // 2. Fetch history if requested
+      // 2. Fetch history if requested (verifying parent session + answer ownership)
       const shouldIncludeHistory = input.includeHistory !== false;
       let history: ConversationMessage[] = [];
       if (shouldIncludeHistory) {
-        const rawAnswers = await fetchSessionAnswers(targetSessionId);
+        const rawAnswers = await fetchSessionAnswers(targetSessionId, context.userId);
         history = rawAnswers.map((a) => ({
           role: a.role,
           content: a.content,

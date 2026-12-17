@@ -1,9 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { handleOptions, errorResponse, jsonResponse, callClaude } from "../_shared/ai-provider.ts";
+import { assertNoForgedUserId, requireVerifiedEdgeUser, validateEdgeTargetUrl } from "../_shared/auth.ts";
 import { scrapeUrl } from "../_shared/web-intelligence.ts";
 
 interface ExtractionRequest {
   url: string;
+  userId?: string;
   contextHints?: {
     description?: string;
     categoryHints?: string[];
@@ -56,23 +58,34 @@ Deno.serve(async (req: Request) => {
     return errorResponse(405, "Method not allowed");
   }
 
-  try {
-    const body: ExtractionRequest = await req.json();
+  const auth = await requireVerifiedEdgeUser(req);
+  if (auth instanceof Response) return auth;
 
-    if (!body.url) {
+  try {
+    let body: ExtractionRequest;
+    try {
+      body = await req.json();
+    } catch {
+      return errorResponse(400, "Invalid JSON payload");
+    }
+
+    const forgedCheck = assertNoForgedUserId(body.userId, auth.userId);
+    if (forgedCheck) return forgedCheck;
+
+    if (!body.url || typeof body.url !== "string") {
       return errorResponse(400, "URL is required");
     }
 
-    try {
-      new URL(body.url);
-    } catch {
-      return errorResponse(400, "Invalid URL format");
+    const urlValidation = validateEdgeTargetUrl(body.url);
+    if (!urlValidation.valid || !urlValidation.normalizedUrl) {
+      return errorResponse(400, urlValidation.error || "Invalid or disallowed URL");
     }
+    const targetUrl = urlValidation.normalizedUrl;
 
     // Step 1: Scrape the page with Firecrawl
     let scraped;
     try {
-      scraped = await scrapeUrl(body.url);
+      scraped = await scrapeUrl(targetUrl);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       if (message.includes("FIRECRAWL_API_KEY")) {
