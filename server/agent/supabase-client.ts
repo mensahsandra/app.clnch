@@ -120,21 +120,80 @@ export async function fetchUserProfile(
   if (!supabase || !isAuthenticatedUserId(userId)) return null;
 
   try {
-    const { data: profile, error } = await supabase
+    let { data: profile, error } = await supabase
       .from('user_profiles')
-      .select('full_name, preferred_name, background, role_type, goals, opportunity_types')
+      .select(
+        'full_name, preferred_name, background, role_type, goals, opportunity_types, city, country, experiences, educations, profile_data'
+      )
       .eq('user_id', userId)
       .maybeSingle();
 
+    if (error) {
+      const code = String((error as { code?: string }).code || '').toUpperCase();
+      const msg = String(error.message || '').toLowerCase();
+      const isMissingCol =
+        code === 'PGRST204' ||
+        code === '42703' ||
+        msg.includes('profile_data') ||
+        (msg.includes('column') && msg.includes('does not exist'));
+      if (isMissingCol) {
+        const fallback = await supabase
+          .from('user_profiles')
+          .select('full_name, preferred_name, background, role_type, goals, opportunity_types')
+          .eq('user_id', userId)
+          .maybeSingle();
+        profile = fallback.data as typeof profile;
+        error = fallback.error;
+      }
+    }
+
     if (error || !profile) return null;
 
+    const record = profile as Record<string, unknown>;
+    const profileData =
+      record.profile_data && typeof record.profile_data === 'object'
+        ? (record.profile_data as Record<string, unknown>)
+        : {};
+    const snapshot =
+      profileData.richSnapshot && typeof profileData.richSnapshot === 'object'
+        ? (profileData.richSnapshot as Record<string, unknown>)
+        : {};
+
+    const skills = Array.isArray(profileData.skills)
+      ? profileData.skills.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : undefined;
+
+    const rawExps = Array.isArray(record.experiences)
+      ? record.experiences
+      : Array.isArray(snapshot.experiences)
+        ? snapshot.experiences
+        : undefined;
+
+    const rawEdus = Array.isArray(record.educations)
+      ? record.educations
+      : Array.isArray(snapshot.educations)
+        ? snapshot.educations
+        : undefined;
+
     return {
-      fullName: profile.full_name || undefined,
-      preferredName: profile.preferred_name || undefined,
-      background: profile.background || undefined,
-      roleType: profile.role_type || undefined,
-      goals: profile.goals || undefined,
-      opportunityTypes: profile.opportunity_types || undefined,
+      fullName: (record.full_name as string) || (snapshot.fullName as string) || undefined,
+      preferredName: (record.preferred_name as string) || (snapshot.preferredName as string) || undefined,
+      background: (record.background as string) || (snapshot.background as string) || undefined,
+      roleType: (record.role_type as string) || (snapshot.roleType as string) || undefined,
+      goals: (record.goals as string) || (snapshot.goals as string) || undefined,
+      opportunityTypes:
+        (record.opportunity_types as string[]) ||
+        (snapshot.opportunityTypes as string[]) ||
+        undefined,
+      city: (record.city as string) || (snapshot.city as string) || undefined,
+      country: (record.country as string) || (snapshot.country as string) || undefined,
+      skills: skills && skills.length > 0 ? skills : undefined,
+      experiences: Array.isArray(rawExps) && rawExps.length > 0 ? (rawExps as UserProfileContext['experiences']) : undefined,
+      educations: Array.isArray(rawEdus) && rawEdus.length > 0 ? (rawEdus as UserProfileContext['educations']) : undefined,
+      systemInstructions:
+        typeof profileData.systemInstructions === 'string' && profileData.systemInstructions.trim()
+          ? profileData.systemInstructions
+          : undefined,
     };
   } catch (err) {
     console.warn('[Agent Supabase] Error fetching user profile:', err);

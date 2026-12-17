@@ -112,7 +112,7 @@ type KnowledgeSectionId =
   | 'graph';
 
 export default function ProfilePage() {
-  const { profile, updateProfile, saveProfile } = useOnboarding();
+  const { profile, updateProfile, saveProfile, saveError, clearSaveError } = useOnboarding();
   const { user } = useAuth();
   const { facts, syntheses } = useMemory();
   const navigate = useNavigate();
@@ -142,6 +142,7 @@ export default function ProfilePage() {
   const [backgroundDraft, setBackgroundDraft] = useState(profile.background || '');
   const [systemDraft, setSystemDraft] = useState(profile.systemInstructions || '');
   const [savingNotice, setSavingNotice] = useState<string | null>(null);
+  const [localSaveError, setLocalSaveError] = useState<string | null>(null);
   const [parsingCv, setParsingCv] = useState(false);
   const [cvError, setCvError] = useState<string | null>(null);
   const cvInputRef = useRef<HTMLInputElement>(null);
@@ -171,8 +172,24 @@ export default function ProfilePage() {
   };
 
   const flashSaved = (msg = 'Saved') => {
+    setLocalSaveError(null);
+    clearSaveError();
     setSavingNotice(msg);
     window.setTimeout(() => setSavingNotice(null), 2200);
+  };
+
+  const persistAndReport = async (
+    args?: Parameters<typeof saveProfile>[0],
+    successMsg = 'Saved'
+  ): Promise<boolean> => {
+    setLocalSaveError(null);
+    const res = await saveProfile(args);
+    if (!res.ok) {
+      setLocalSaveError(res.error || 'Could not save changes to Supabase.');
+      return false;
+    }
+    flashSaved(successMsg);
+    return true;
   };
 
   const fullName =
@@ -296,8 +313,7 @@ export default function ProfilePage() {
         cvFileName: file.name,
         cvUploadedAt: new Date().toISOString(),
       };
-      await saveProfile({ profilePatch: patch });
-      flashSaved('Resume synced');
+      await persistAndReport({ profilePatch: patch }, 'Resume synced');
     } catch (err) {
       setCvError(err instanceof Error ? err.message : 'Failed to parse resume');
     } finally {
@@ -305,9 +321,23 @@ export default function ProfilePage() {
     }
   };
 
+  const activeError = localSaveError || saveError;
+
   return (
     <div className="h-full bg-cream overflow-y-auto scrollbar-thin">
       <div className="max-w-4xl mx-auto px-5 sm:px-8 py-8 pb-24 space-y-6">
+        {activeError && (
+          <div className="rounded-xl bg-[#fef2f2] border border-[#fecaca] px-4 py-3 text-xs text-[#991b1b] flex items-center justify-between gap-3">
+            <span>{activeError}</span>
+            <button
+              type="button"
+              onClick={() => void persistAndReport(undefined, 'Synced')}
+              className="shrink-0 font-semibold underline hover:no-underline cursor-pointer"
+            >
+              Retry save
+            </button>
+          </div>
+        )}
         {/* ── TOP HEADER ──────────────────────────────────── */}
         <input
           ref={photoInputRef}
@@ -320,8 +350,7 @@ export default function ProfilePage() {
             if (!file) return;
             try {
               const dataUrl = await resizeImageToDataUrl(file, 640, 0.86);
-              await saveProfile({ profilePatch: { avatarUrl: dataUrl } });
-              flashSaved('Photo updated');
+              await persistAndReport({ profilePatch: { avatarUrl: dataUrl } }, 'Photo updated');
             } catch {
               /* ignore invalid image */
             }
@@ -460,8 +489,7 @@ export default function ProfilePage() {
                           <button
                             type="button"
                             onClick={async () => {
-                              await saveProfile({ profilePatch: { avatarUrl: '' } });
-                              flashSaved('Photo removed');
+                              await persistAndReport({ profilePatch: { avatarUrl: '' } }, 'Photo removed');
                             }}
                             className="px-2.5 py-1.5 rounded-lg text-xs text-slate hover:bg-cream cursor-pointer"
                           >
@@ -613,8 +641,7 @@ export default function ProfilePage() {
                       <button
                         type="button"
                         onClick={async () => {
-                          await saveProfile();
-                          flashSaved('Identity updated');
+                          await persistAndReport(undefined, 'Identity updated');
                         }}
                         className="px-4 py-2 rounded-lg bg-[#082820] text-white text-xs font-semibold cursor-pointer"
                       >
@@ -718,13 +745,15 @@ export default function ProfilePage() {
                       <button
                         type="button"
                         onClick={async () => {
-                          await saveProfile({
-                            profilePatch: {
-                              background: backgroundDraft,
-                              systemInstructions: systemDraft,
+                          await persistAndReport(
+                            {
+                              profilePatch: {
+                                background: backgroundDraft,
+                                systemInstructions: systemDraft,
+                              },
                             },
-                          });
-                          flashSaved('Profile updated');
+                            'Profile updated'
+                          );
                         }}
                         className="px-4 py-2 rounded-lg bg-[#082820] text-white text-xs font-semibold cursor-pointer"
                       >
@@ -1317,8 +1346,7 @@ export default function ProfilePage() {
                 <button
                   type="button"
                   onClick={async () => {
-                    await saveProfile({ profilePatch: { notes: notesDraft } });
-                    flashSaved('Notes saved');
+                    await persistAndReport({ profilePatch: { notes: notesDraft } }, 'Notes saved');
                   }}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#082820] text-white text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                 >
@@ -1441,9 +1469,8 @@ export default function ProfilePage() {
                   ]
                     .filter(Boolean)
                     .join(' · ');
-                  await saveProfile({ profilePatch: { goals: synthesized } });
-                  setEditingGoals(false);
-                  flashSaved('Goals updated');
+                  const ok = await persistAndReport({ profilePatch: { goals: synthesized } }, 'Goals updated');
+                  if (ok) setEditingGoals(false);
                 }}
                 className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#082820] text-white cursor-pointer"
               >
@@ -1510,9 +1537,8 @@ export default function ProfilePage() {
               <button
                 type="button"
                 onClick={async () => {
-                  await saveProfile();
-                  setEditingHandles(false);
-                  flashSaved('Handles saved');
+                  const ok = await persistAndReport(undefined, 'Handles saved');
+                  if (ok) setEditingHandles(false);
                 }}
                 className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#082820] text-white cursor-pointer"
               >
@@ -1582,9 +1608,8 @@ export default function ProfilePage() {
                   type="button"
                   onClick={async () => {
                     const nextList = profile.experiences.filter((x) => x.id !== editingExp.id);
-                    await saveProfile({ profilePatch: { experiences: nextList } });
-                    setEditingExp(null);
-                    flashSaved('Removed');
+                    const ok = await persistAndReport({ profilePatch: { experiences: nextList } }, 'Removed');
+                    if (ok) setEditingExp(null);
                   }}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 cursor-pointer"
                 >
@@ -1609,9 +1634,8 @@ export default function ProfilePage() {
                     const nextList = isNewExp
                       ? [...profile.experiences, editingExp]
                       : profile.experiences.map((x) => (x.id === editingExp.id ? editingExp : x));
-                    await saveProfile({ profilePatch: { experiences: nextList } });
-                    setEditingExp(null);
-                    flashSaved('Experience saved');
+                    const ok = await persistAndReport({ profilePatch: { experiences: nextList } }, 'Experience saved');
+                    if (ok) setEditingExp(null);
                   }}
                   className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#082820] text-white disabled:opacity-50 cursor-pointer"
                 >
@@ -1682,9 +1706,8 @@ export default function ProfilePage() {
                   type="button"
                   onClick={async () => {
                     const nextList = profile.educations.filter((x) => x.id !== editingEdu.id);
-                    await saveProfile({ profilePatch: { educations: nextList } });
-                    setEditingEdu(null);
-                    flashSaved('Removed');
+                    const ok = await persistAndReport({ profilePatch: { educations: nextList } }, 'Removed');
+                    if (ok) setEditingEdu(null);
                   }}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 cursor-pointer"
                 >
@@ -1709,9 +1732,8 @@ export default function ProfilePage() {
                     const nextList = isNewEdu
                       ? [...profile.educations, editingEdu]
                       : profile.educations.map((x) => (x.id === editingEdu.id ? editingEdu : x));
-                    await saveProfile({ profilePatch: { educations: nextList } });
-                    setEditingEdu(null);
-                    flashSaved('Education saved');
+                    const ok = await persistAndReport({ profilePatch: { educations: nextList } }, 'Education saved');
+                    if (ok) setEditingEdu(null);
                   }}
                   className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#082820] text-white disabled:opacity-50 cursor-pointer"
                 >

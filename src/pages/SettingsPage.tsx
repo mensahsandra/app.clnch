@@ -215,7 +215,7 @@ export default function SettingsPage() {
   const navigate = useNavigate();
   const { enabled, setEnabled, monitors, removeMonitor } = useMonitoring();
   const { theme, setTheme, accent, setAccent } = useTheme();
-  const { profile, saveProfile } = useOnboarding();
+  const { profile, saveProfile, saveError, clearSaveError } = useOnboarding();
   const { user, signOut } = useAuth();
 
   const initialTabParam = searchParams.get('tab') || 'general';
@@ -279,6 +279,7 @@ export default function SettingsPage() {
   const [githubUrl, setGithubUrl] = useState(profile.socialProfiles?.github || '');
   const [savingGeneral, setSavingGeneral] = useState(false);
   const [savedGeneralToast, setSavedGeneralToast] = useState(false);
+  const [generalSaveError, setGeneralSaveError] = useState<string | null>(null);
   const [cvParsing, setCvParsing] = useState(false);
   const [cvUploadError, setCvUploadError] = useState<string | null>(null);
   const [language, setLanguage] = useState('English');
@@ -360,8 +361,11 @@ export default function SettingsPage() {
 
   const handleSaveGeneral = async () => {
     setSavingGeneral(true);
+    setGeneralSaveError(null);
+    setSavedGeneralToast(false);
+    clearSaveError();
     const parts = fullName.trim().split(/\s+/).filter(Boolean);
-    await saveProfile({
+    const saveRes = await saveProfile({
       profilePatch: {
         fullName: fullName.trim(),
         firstName: parts[0] || profile.firstName,
@@ -377,6 +381,12 @@ export default function SettingsPage() {
       },
     });
     setSavingGeneral(false);
+    if (!saveRes.ok) {
+      setGeneralSaveError(
+        saveRes.error || 'Could not save your profile changes. Please try again.'
+      );
+      return;
+    }
     setSavedGeneralToast(true);
     window.setTimeout(() => setSavedGeneralToast(false), 2200);
   };
@@ -421,7 +431,7 @@ export default function SettingsPage() {
       const payload = await res.json();
       if (!res.ok) throw new Error(payload?.error || 'Could not parse CV');
       const parsed = payload.data || payload.parsed || {};
-      await saveProfile({
+      const cvSaveRes = await saveProfile({
         profilePatch: {
           fullName: parsed.fullName || fullName,
           firstName: parsed.firstName || profile.firstName,
@@ -456,6 +466,15 @@ export default function SettingsPage() {
           cvUploadedAt: new Date().toISOString(),
         },
       });
+      if (!cvSaveRes.ok) {
+        setCvUploadError(
+          cvSaveRes.error ||
+            'Resume parsed, but could not be saved to your account. Click "Save profile changes" to retry.'
+        );
+      } else {
+        setSavedGeneralToast(true);
+        window.setTimeout(() => setSavedGeneralToast(false), 2200);
+      }
     } catch (err) {
       setCvUploadError(err instanceof Error ? err.message : 'Failed to parse resume');
     } finally {
@@ -682,6 +701,20 @@ export default function SettingsPage() {
                       )}
                     </div>
                   </SectionCard>
+
+                  {(generalSaveError || saveError) && (
+                    <div className="flex items-start justify-between gap-3 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                      <span>{generalSaveError || saveError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveGeneral()}
+                        disabled={savingGeneral}
+                        className="font-semibold underline whitespace-nowrap hover:text-red-900"
+                      >
+                        Retry save
+                      </button>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-end gap-3">
                     {savedGeneralToast && (

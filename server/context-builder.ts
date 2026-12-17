@@ -20,6 +20,24 @@ export interface UserProfileContext {
   roleType?: string;
   goals?: string;
   opportunityTypes?: string[];
+  city?: string;
+  country?: string;
+  skills?: string[];
+  experiences?: Array<{
+    title?: string;
+    organization?: string;
+    startDate?: string;
+    endDate?: string;
+    description?: string;
+  }>;
+  educations?: Array<{
+    degree?: string;
+    institution?: string;
+    startDate?: string;
+    endDate?: string;
+    description?: string;
+  }>;
+  systemInstructions?: string;
 }
 
 export interface VoiceProfileContext {
@@ -67,10 +85,40 @@ export function buildUserProfileContext(profile: UserProfileContext): string {
     parts.push(`Name: ${profile.preferredName || profile.fullName}`);
   }
   if (profile.roleType) parts.push(`Role / Title: ${profile.roleType}`);
-  if (profile.background) parts.push(`Background & Skills: ${profile.background}`);
+  const locationParts = [profile.city, profile.country].filter(Boolean);
+  if (locationParts.length > 0) {
+    parts.push(`Location: ${locationParts.join(', ')}`);
+  }
+  if (profile.background) parts.push(`Background & Summary: ${profile.background}`);
+  if (profile.skills?.length) {
+    parts.push(`Skills: ${profile.skills.join(', ')}`);
+  }
+  if (profile.experiences?.length) {
+    const expLines = profile.experiences
+      .slice(0, 6)
+      .map((e) => {
+        const header = [e.title, e.organization].filter(Boolean).join(' at ');
+        const dates = [e.startDate, e.endDate].filter(Boolean).join(' – ');
+        return `  - ${header || 'Experience'}${dates ? ` (${dates})` : ''}${e.description ? `: ${e.description.slice(0, 200)}` : ''}`;
+      });
+    parts.push(`Experience:\n${expLines.join('\n')}`);
+  }
+  if (profile.educations?.length) {
+    const eduLines = profile.educations
+      .slice(0, 5)
+      .map((ed) => {
+        const header = [ed.degree, ed.institution].filter(Boolean).join(', ');
+        const dates = [ed.startDate, ed.endDate].filter(Boolean).join(' – ');
+        return `  - ${header || 'Education'}${dates ? ` (${dates})` : ''}${ed.description ? `: ${ed.description.slice(0, 180)}` : ''}`;
+      });
+    parts.push(`Education:\n${eduLines.join('\n')}`);
+  }
   if (profile.goals) parts.push(`Current Goals: ${profile.goals}`);
   if (profile.opportunityTypes?.length) {
     parts.push(`Target Opportunity Categories: ${profile.opportunityTypes.join(', ')}`);
+  }
+  if (profile.systemInstructions) {
+    parts.push(`User Instructions: ${profile.systemInstructions}`);
   }
   return parts.join('\n');
 }

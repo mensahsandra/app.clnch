@@ -112,10 +112,22 @@ function resolveDocumentTitle(pathname: string, isAuthenticated: boolean): strin
 }
 
 function AppRoutes() {
-  const { user, loading } = useAuth();
-  const { completed, loading: onboardingLoading } = useOnboarding();
+  const { user, loading, signOut } = useAuth();
+  const {
+    completed,
+    loading: onboardingLoading,
+    hydrationStatus,
+    hydratedUserId,
+    hydrationError,
+    retryHydration,
+    hasPendingRecoveryCandidate,
+    applyPendingRecoveryCandidate,
+    dismissPendingRecoveryCandidate,
+  } = useOnboarding();
   const location = useLocation();
   const [showLaunchSplash, setShowLaunchSplash] = useState(true);
+  const [retryingHydration, setRetryingHydration] = useState(false);
+  const [syncingRecovery, setSyncingRecovery] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -138,7 +150,13 @@ function AppRoutes() {
     analytics.trackPageView(location.pathname, title);
   }, [location.pathname, user]);
 
-  if (loading || (user && onboardingLoading) || showLaunchSplash) {
+  const isHydratingForUser =
+    Boolean(user) &&
+    (onboardingLoading ||
+      hydrationStatus === 'loading' ||
+      hydratedUserId !== user?.id);
+
+  if (loading || isHydratingForUser || showLaunchSplash) {
     return (
       <div className="min-h-[100dvh] bg-cream flex flex-col items-center justify-center gap-3 px-6">
         <ClnchLogo
@@ -153,15 +171,95 @@ function AppRoutes() {
     );
   }
 
+  if (user && hydrationStatus === 'load_error') {
+    return (
+      <div className="min-h-[100dvh] bg-cream flex flex-col items-center justify-center px-6 py-10">
+        <div className="max-w-md w-full bg-card-white border border-card-border rounded-2xl p-6 shadow-xs space-y-4 text-center">
+          <ClnchLogo
+            variant="middle"
+            alt="CLNCH"
+            className="w-14 h-14 object-contain mx-auto"
+          />
+          <div className="space-y-1.5">
+            <h1 className="font-editorial text-2xl text-charcoal">
+              Could not load your profile
+            </h1>
+            <p className="text-xs text-slate leading-relaxed">
+              {hydrationError ||
+                'CLNCH could not verify your account status from Supabase. To protect your saved workspace, we paused before loading routes.'}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={retryingHydration}
+              onClick={async () => {
+                setRetryingHydration(true);
+                try {
+                  await retryHydration();
+                } finally {
+                  setRetryingHydration(false);
+                }
+              }}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-[#014870] hover:bg-[#013654] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {retryingHydration ? 'Retrying...' : 'Retry loading profile'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="py-2.5 px-4 rounded-xl border border-card-border bg-cream hover:bg-cream-fill text-charcoal text-xs font-semibold cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isCompletedUser = Boolean(user) && hydrationStatus === 'loaded_completed' && completed;
+
   return (
     <>
+      {user && isCompletedUser && hasPendingRecoveryCandidate && (
+        <div className="bg-[#faf6ea] border-b border-[#e5d9b6] px-4 py-2 text-xs text-[#4f3d16] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            You have unsynchronized profile edits from an earlier session on this device.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={syncingRecovery}
+              onClick={async () => {
+                setSyncingRecovery(true);
+                try {
+                  await applyPendingRecoveryCandidate();
+                } finally {
+                  setSyncingRecovery(false);
+                }
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#014870] text-white font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {syncingRecovery ? 'Syncing...' : 'Sync changes'}
+            </button>
+            <button
+              type="button"
+              onClick={dismissPendingRecoveryCandidate}
+              className="px-2 py-1 rounded-lg border border-[#d6c89d] hover:bg-[#f2ebd5] font-medium cursor-pointer"
+            >
+              Keep server version
+            </button>
+          </div>
+        </div>
+      )}
       <Routes>
         <Route
           path="/"
           element={
             !user ? (
               <AuthPage />
-            ) : !completed ? (
+            ) : !isCompletedUser ? (
               <Navigate to="/onboarding" replace />
             ) : (
               <Layout />
@@ -173,7 +271,7 @@ function AppRoutes() {
           element={
             !user ? (
               <AuthPage initialMode="login" />
-            ) : !completed ? (
+            ) : !isCompletedUser ? (
               <Navigate to="/onboarding" replace />
             ) : (
               <Navigate to="/" replace />
@@ -185,7 +283,7 @@ function AppRoutes() {
           element={
             !user ? (
               <AuthPage initialMode="signup" />
-            ) : !completed ? (
+            ) : !isCompletedUser ? (
               <Navigate to="/onboarding" replace />
             ) : (
               <Navigate to="/" replace />
@@ -196,7 +294,7 @@ function AppRoutes() {
           path="/auth"
           element={
             <Navigate
-              to={user ? (completed ? '/' : '/onboarding') : '/login'}
+              to={user ? (isCompletedUser ? '/' : '/onboarding') : '/login'}
               replace
             />
           }
@@ -206,7 +304,7 @@ function AppRoutes() {
           element={
             !user ? (
               <Navigate to="/login" replace />
-            ) : completed ? (
+            ) : isCompletedUser ? (
               <Navigate to="/" replace />
             ) : (
               <OnboardingWizard />
@@ -219,7 +317,7 @@ function AppRoutes() {
           element={
             !user ? (
               <Navigate to="/login" replace />
-            ) : !completed ? (
+            ) : !isCompletedUser ? (
               <Navigate to="/onboarding" replace />
             ) : (
               <Layout />
@@ -227,7 +325,7 @@ function AppRoutes() {
           }
         />
       </Routes>
-      {user && completed && <SpotlightTour />}
+      {user && isCompletedUser && <SpotlightTour />}
       <AnalyticsConsentBanner />
     </>
   );

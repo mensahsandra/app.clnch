@@ -253,7 +253,7 @@ const CONFETTI_PIECES = Array.from({ length: 34 }, (_, idx) => {
 });
 
 export default function OnboardingWizard() {
-  const { profile, step, setStep, setCompleted, updateProfile, saveProfile } = useOnboarding();
+  const { profile, step, setStep, updateProfile, saveProfile } = useOnboarding();
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -265,6 +265,8 @@ export default function OnboardingWizard() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [savingStep, setSavingStep] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  const [stepSyncWarning, setStepSyncWarning] = useState<string | null>(null);
 
   // Step 2: active social platform inputs
   const [openSocialKeys, setOpenSocialKeys] = useState<Array<keyof SocialProfiles>>(() => {
@@ -378,8 +380,14 @@ export default function OnboardingWizard() {
   const goToStep = useCallback(
     async (nextStep: number) => {
       setSavingStep(true);
+      setStepSyncWarning(null);
       setStep(nextStep);
-      await saveProfile({ step: nextStep });
+      const res = await saveProfile({ step: nextStep });
+      if (!res.ok) {
+        setStepSyncWarning(
+          res.error || 'Could not sync this step to your account yet. We will retry when you finish.'
+        );
+      }
       setSavingStep(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
@@ -506,7 +514,13 @@ export default function OnboardingWizard() {
       updateProfile(patch);
       setMemberRoleDraft(patch.roleType || mappedExperiences[0]?.title || '');
       setMemberOrgDraft(mappedExperiences[0]?.organization || '');
-      await saveProfile({ profilePatch: patch });
+      const saveRes = await saveProfile({ profilePatch: patch });
+      if (!saveRes.ok) {
+        setCvError(
+          saveRes.error ||
+            'Resume parsed locally, but syncing to your account failed. Please try saving again.'
+        );
+      }
     } catch (err) {
       setCvError(err instanceof Error ? err.message : 'Failed to parse resume');
     } finally {
@@ -626,24 +640,47 @@ export default function OnboardingWizard() {
   };
 
   const handleFinish = async () => {
+    setFinishError(null);
+    if (!profile.acceptedPrivacy || !profile.acceptedTerms) {
+      setFinishError('Please accept the Privacy Policy and Terms before finishing.');
+      return;
+    }
+
     setSavingStep(true);
-    analytics.trackOnboardingEvent('completed', {
-      steps_total: totalSteps,
-      opportunity_types_count: profile.opportunityTypes.length,
-      goal_categories_count: profile.goalCategories.length,
-      has_cv: Boolean(profile.cvFileName),
-    });
-    const finalProfile = {
-      ...profile,
-      acceptedPoliciesAt: profile.acceptedPoliciesAt || new Date().toISOString(),
-      goals:
-        profile.goals ||
-        synthesizeGoalsText(profile.goalCategories, profile.opportunityTypes, profile.customGoalNote),
-    };
-    setCompleted(true);
-    await saveProfile({ completed: true, step: totalSteps - 1, profile: finalProfile });
-    setSavingStep(false);
-    navigate('/');
+    try {
+      const finalProfile = {
+        ...profile,
+        acceptedPoliciesAt: profile.acceptedPoliciesAt || new Date().toISOString(),
+        goals:
+          profile.goals ||
+          synthesizeGoalsText(profile.goalCategories, profile.opportunityTypes, profile.customGoalNote),
+      };
+
+      const saveRes = await saveProfile({
+        completed: true,
+        step: totalSteps - 1,
+        profile: finalProfile,
+      });
+
+      if (!saveRes.ok || !saveRes.state?.completed) {
+        setFinishError(
+          saveRes.error ||
+            'Could not save and confirm your profile with Supabase. Your details are still here—please retry.'
+        );
+        return;
+      }
+
+      analytics.trackOnboardingEvent('completed', {
+        steps_total: totalSteps,
+        opportunity_types_count: finalProfile.opportunityTypes.length,
+        goal_categories_count: finalProfile.goalCategories.length,
+        has_cv: Boolean(finalProfile.cvFileName),
+      });
+
+      navigate('/');
+    } finally {
+      setSavingStep(false);
+    }
   };
 
   // ── Step 7: Confetti Completion Screen ──────────────────
@@ -730,14 +767,44 @@ export default function OnboardingWizard() {
             and work that fit your goals and your life.
           </p>
 
+          {finishError && (
+            <div className="w-full max-w-[360px] mb-4 rounded-xl bg-[#fef2f2] border border-[#fecaca] p-3.5 text-left text-xs text-[#991b1b] flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="flex-1 space-y-1">
+                <p className="font-semibold">Could not finish setup</p>
+                <p className="leading-relaxed">{finishError}</p>
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
-            onClick={handleFinish}
+            onClick={() => void handleFinish()}
             disabled={savingStep}
             className="w-full max-w-[320px] py-3.5 px-8 rounded-full bg-[#014870] hover:bg-[#013654] text-white font-semibold text-sm transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
           >
-            {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
+            {savingStep ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : finishError ? (
+              'Retry & Finish'
+            ) : (
+              'Continue'
+            )}
           </button>
+
+          {finishError && (
+            <button
+              type="button"
+              disabled={savingStep}
+              onClick={() => {
+                setFinishError(null);
+                setStep(5);
+              }}
+              className="mt-3 text-xs font-medium text-[#014870] underline hover:no-underline cursor-pointer"
+            >
+              Review my answers
+            </button>
+          )}
         </div>
       </div>
     );
@@ -809,6 +876,24 @@ export default function OnboardingWizard() {
             : 'max-w-[490px]'
         }`}
       >
+        {stepSyncWarning && (
+          <div className="mb-5 rounded-xl bg-[#fef3c7] border border-[#fcd34d] px-3.5 py-2.5 text-xs text-[#92400e] flex items-center justify-between gap-3">
+            <span className="leading-snug">{stepSyncWarning}</span>
+            <button
+              type="button"
+              disabled={savingStep}
+              onClick={async () => {
+                setSavingStep(true);
+                const res = await saveProfile({ step: safeStep });
+                setSavingStep(false);
+                if (res.ok) setStepSyncWarning(null);
+              }}
+              className="shrink-0 font-semibold underline hover:no-underline cursor-pointer"
+            >
+              Retry sync
+            </button>
+          </div>
+        )}
         {/* ── STEP 1: UPLOAD RESUME ───────────────────────────── */}
         {safeStep === 0 && (
           <div className="space-y-6 animate-fade-in">
