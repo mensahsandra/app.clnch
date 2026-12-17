@@ -124,7 +124,7 @@ export async function getComposioStatus(
   try {
     const query = new URLSearchParams();
     if (userId && userId.trim()) {
-      query.set('user_ids', `${userId.trim()},default`);
+      query.set('user_ids', userId.trim());
     }
     const qs = query.toString() ? `?${query.toString()}` : '';
     const res = await composioFetch(`/connected_accounts${qs}`, key, { method: 'GET' });

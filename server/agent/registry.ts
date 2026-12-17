@@ -1,14 +1,17 @@
 import type {
   AgentContext,
+  CoreCapabilityName,
   ToolDefinition,
   ToolResult,
 } from './types';
+
+export type { CoreCapabilityName };
 
 /**
  * Standard capability names identified in the Phase 3B Step 0 audit.
  * These will be wired to existing CLNCH services in Step 2.
  */
-export const CORE_CAPABILITY_NAMES = [
+export const CORE_CAPABILITY_NAMES: readonly CoreCapabilityName[] = [
   'retrieve_web',
   'get_context',
   'get_profile',
@@ -16,8 +19,6 @@ export const CORE_CAPABILITY_NAMES = [
   'prepare_action',
   'request_approval',
 ] as const;
-
-export type CoreCapabilityName = (typeof CORE_CAPABILITY_NAMES)[number];
 
 export class ToolRegistry {
   private tools: Map<string, ToolDefinition<any, any>> = new Map();

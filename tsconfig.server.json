@@ -3,19 +3,17 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2022"],
-    "types": ["node"],
+    "lib": ["ES2022", "DOM"],
+    "types": ["node", "vite/client"],
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
     "noEmit": true,
     "strict": false,
     "esModuleInterop": true
   },
   "include": [
-    "server/web-intelligence.ts",
-    "server/web/**/*.ts",
-    "server/ai-service.ts",
-    "server/context-builder.ts",
-    "server/agent/tools/retrieve-web.tool.ts"
+    "server.ts",
+    "server/**/*.ts"
   ]
 }

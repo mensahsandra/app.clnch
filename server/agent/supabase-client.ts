@@ -19,6 +19,12 @@ export function getServerSupabaseClient(): SupabaseClient | null {
   return serverSupabaseClient;
 }
 
+export function hasServerServiceRoleSupabase(): boolean {
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  return Boolean(supabaseUrl && serviceRoleKey);
+}
+
 /**
  * Fetch a user's profile while enforcing user isolation.
  */

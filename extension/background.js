@@ -9,6 +9,7 @@ import { urlsMatch, extractRefinedDraft, normalizeUrl } from './lib/url-utils.js
 
 let liveContext = {
   sessionId: null,
+  sessionOwnerId: null,
   activeFieldLabel: 'Cover Letter',
   lastProcessedRawInput: '',
   pageUrl: '',
@@ -35,6 +36,9 @@ async function handleMessage(message, sender) {
     case 'CLNCH_CLEAR_AUTH':
       await clearAuth();
       resetSupabaseClient();
+      liveContext.sessionId = null;
+      liveContext.sessionOwnerId = null;
+      liveContext.opportunity = null;
       return { success: true };
 
     case 'CLNCH_GET_AUTH_STATUS': {
@@ -52,6 +56,7 @@ async function handleMessage(message, sender) {
       const result = await lookupOpportunity(pageUrl);
       liveContext.opportunity = result.opportunity;
       liveContext.sessionId = result.session?.id ?? null;
+      liveContext.sessionOwnerId = result.session?.user_id ?? null;
       return result;
     }
 
@@ -111,13 +116,28 @@ async function lookupOpportunity(pageUrl) {
     };
   }
 
-  const session = await getStoredSession();
-  const authenticated = Boolean(session?.access_token);
   const config = await getConfig();
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  const authenticatedUser = !userError && userData?.user?.id ? userData.user : null;
+
+  if (!authenticatedUser) {
+    return {
+      success: false,
+      authenticated: false,
+      hasConfig: Boolean(config.supabaseUrl && config.supabaseAnonKey),
+      error: 'Authentication required. Sign in to CLNCH web app to sync your session.',
+      opportunity: null,
+      session: null,
+      coachedAnswers: [],
+    };
+  }
+
+  const authenticated = true;
 
   const { data: sessions, error: sessionsError } = await supabase
     .from('application_sessions')
     .select('*')
+    .eq('user_id', authenticatedUser.id)
     .order('last_active_at', { ascending: false })
     .limit(50);
 
@@ -130,6 +150,7 @@ async function lookupOpportunity(pageUrl) {
   const { data: opportunities, error: oppsError } = await supabase
     .from('opportunities')
     .select('*')
+    .eq('user_id', authenticatedUser.id)
     .order('updated_at', { ascending: false })
     .limit(50);
 
@@ -185,10 +206,14 @@ async function fetchCoachedAnswers(sessionId, fieldLabel) {
   const supabase = await getSupabaseClient();
   if (!supabase) return [];
 
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError || !userData?.user?.id) return [];
+
   const { data, error } = await supabase
     .from('application_answers')
     .select('*')
     .eq('session_id', sessionId)
+    .eq('user_id', userData.user.id)
     .eq('role', 'assistant')
     .order('created_at', { ascending: false })
     .limit(10);
@@ -218,15 +243,20 @@ async function executeRefinementPipeline(fieldLabel, rawInputText, sender) {
   broadcast({ type: 'CLNCH_REFINEMENT_STARTED', payload: { fieldLabel } });
 
   let refinedAnswer = null;
+  const storedSession = await getStoredSession();
 
   try {
     const config = await getConfig();
     const supabaseUrl = config.supabaseUrl || 'https://xispzcvivovknwcwivjk.supabase.co';
     const refineEndpoint = `${supabaseUrl}/functions/v1/refine`;
+    const headers = { 'Content-Type': 'application/json' };
+    if (storedSession?.access_token) {
+      headers.Authorization = `Bearer ${storedSession.access_token}`;
+    }
 
     const apiResponse = await fetch(refineEndpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         opportunityUrl: sender?.tab?.url || liveContext.pageUrl,
         fieldLabel,
@@ -252,14 +282,27 @@ async function executeRefinementPipeline(fieldLabel, rawInputText, sender) {
   if (liveContext.sessionId) {
     const supabase = await getSupabaseClient();
     if (supabase) {
-      await supabase.from('application_answers').insert({
-        session_id: liveContext.sessionId,
-        field_name: fieldLabel,
-        raw_answer: rawInputText,
-        refined_answer: refinedAnswer,
-        role: 'assistant',
-        content: refinedAnswer,
-      });
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      const authenticatedUserId = !userError && userData?.user?.id ? userData.user.id : null;
+      if (
+        authenticatedUserId &&
+        (!liveContext.sessionOwnerId || liveContext.sessionOwnerId === authenticatedUserId)
+      ) {
+        const { error: insertError } = await supabase.from('application_answers').insert({
+          session_id: liveContext.sessionId,
+          user_id: authenticatedUserId,
+          field_name: fieldLabel,
+          raw_answer: rawInputText,
+          refined_answer: refinedAnswer,
+          role: 'assistant',
+          content: refinedAnswer,
+        });
+        if (insertError) {
+          console.warn('[CLNCH] Failed to save coached answer:', insertError.message);
+        }
+      } else {
+        console.warn('[CLNCH] Blocked unauthenticated or foreign-session application_answers insert.');
+      }
     }
   }
 

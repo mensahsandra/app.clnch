@@ -8,6 +8,7 @@ import {
   type ChangeEvent,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getValidAccessToken } from '../services/supabase';
 import {
   Upload,
   Check,
@@ -417,9 +418,17 @@ export default function OnboardingWizard() {
         body.textContent = await file.text();
       }
 
+      const token = await getValidAccessToken();
+      if (!token) {
+        throw new Error('Please sign in again before uploading and parsing your resume.');
+      }
+
       const res = await fetch('/api/profile/parse-cv', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(body),
       });
 

@@ -24,6 +24,7 @@ import { useTheme, ACCENT_OPTIONS } from '../context/ThemeContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useAuth } from '../context/AuthContext';
 import { analytics } from '../services/analytics';
+import { getValidAccessToken } from '../services/supabase';
 import {
   getArchivedGoals,
   restoreArchivedGoal,
@@ -407,9 +408,14 @@ export default function SettingsPage() {
       } else {
         body.textContent = await file.text();
       }
+      const token = await getValidAccessToken();
+      if (!token) throw new Error('Please sign in again to upload and parse your resume.');
       const res = await fetch('/api/profile/parse-cv', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(body),
       });
       const payload = await res.json();

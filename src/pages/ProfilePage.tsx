@@ -36,6 +36,7 @@ import { useMemory } from '../context/MemoryContext';
 import OrgLogoBadge from '../components/OrgLogoBadge';
 import { resizeImageToDataUrl } from '../utils/imageResize';
 import { sanitizePublicHandle, resolvePublicHandle } from '../utils/publicProfile';
+import { getValidAccessToken } from '../services/supabase';
 
 const GOAL_TRACKS = [
   { id: 'career', label: 'Career & Work' },
@@ -248,9 +249,14 @@ export default function ProfilePage() {
       } else {
         body.textContent = await file.text();
       }
+      const token = await getValidAccessToken();
+      if (!token) throw new Error('Please sign in again to upload and parse your resume.');
       const res = await fetch('/api/profile/parse-cv', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(body),
       });
       const data = await res.json();

@@ -24,6 +24,9 @@ import {
   verifyPublicDnsResolution,
   assertReadOnlyBrowserGoal,
   redactSecrets,
+  SafeFetchError,
+  safePublicFetch,
+  validatePublicHostname,
 } from './server/web/security.ts';
 import {
   extractOpportunityFromContent,
@@ -113,6 +116,15 @@ const supabaseKey = (
   ''
 ).trim();
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+let supabaseClientOverrideForTesting: typeof supabase | undefined;
+
+export function setSupabaseClientForTesting(client?: typeof supabase): void {
+  supabaseClientOverrideForTesting = client;
+}
+
+function getAuthSupabaseClient(): typeof supabase {
+  return supabaseClientOverrideForTesting !== undefined ? supabaseClientOverrideForTesting : supabase;
+}
 
 interface ResolvedAuthContext {
   userId?: string;
@@ -125,9 +137,6 @@ interface ResolvedAuthContext {
 }
 
 async function resolveUserProfile(authHeader?: string): Promise<ResolvedAuthContext> {
-  if (!supabase) {
-    return { isAdmin: false, authFailureReason: 'supabase_unconfigured' };
-  }
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return { isAdmin: false, authFailureReason: 'missing_token' };
   }
@@ -137,8 +146,13 @@ async function resolveUserProfile(authHeader?: string): Promise<ResolvedAuthCont
     return { isAdmin: false, authFailureReason: 'missing_token' };
   }
 
+  const activeSupabase = getAuthSupabaseClient();
+  if (!activeSupabase) {
+    return { isAdmin: false, authFailureReason: 'supabase_unconfigured' };
+  }
+
   try {
-    const { data: userData, error: userError } = await supabase.auth.getUser(token);
+    const { data: userData, error: userError } = await activeSupabase.auth.getUser(token);
     if (userError || !userData?.user?.id) {
       if (userError) {
         console.warn('[CLNCH Server] Auth token verification rejected:', redactSecrets(userError.message));
@@ -152,14 +166,14 @@ async function resolveUserProfile(authHeader?: string): Promise<ResolvedAuthCont
     const isAdmin = isAuthorizedAdmin(userData.user);
 
     // Fetch user profile
-    const { data: profile } = await supabase
+    const { data: profile } = await activeSupabase
       .from('user_profiles')
       .select('full_name, preferred_name, background, role_type, goals, opportunity_types')
       .eq('user_id', userId)
       .maybeSingle();
 
     // Fetch latest voice profile
-    const { data: voice } = await supabase
+    const { data: voice } = await activeSupabase
       .from('voice_profiles')
       .select('tone_schema')
       .eq('user_id', userId)
@@ -190,10 +204,93 @@ async function resolveUserProfile(authHeader?: string): Promise<ResolvedAuthCont
 
     return { userId, accountId, email, isAdmin, userProfile, voiceProfile };
   } catch (err) {
-    console.warn('[CLNCH Server] Profile resolution error:', err);
-    return { isAdmin: false };
+    console.warn('[CLNCH Server] Profile resolution error:', redactSecrets(err instanceof Error ? err.message : String(err)));
+    return { isAdmin: false, authFailureReason: 'invalid_or_expired_token' };
   }
 }
+
+async function requireAuthenticatedUser(
+  req: Request,
+  res: Response
+): Promise<ResolvedAuthContext | null> {
+  const auth = await resolveUserProfile(req.headers.authorization);
+  if (auth.userId) {
+    return auth;
+  }
+  if (auth.authFailureReason === 'supabase_unconfigured') {
+    res.status(503).json({
+      error: 'Authentication service is not configured on this deployment.',
+      code: 'AUTH_UNCONFIGURED',
+    });
+    return null;
+  }
+  res.status(401).json({
+    error:
+      auth.authFailureReason === 'invalid_or_expired_token'
+        ? 'Your session expired or is invalid. Please sign in again.'
+        : 'Authentication required.',
+    code: 'AUTH_REQUIRED',
+  });
+  return null;
+}
+
+const rateLimitStores = new Map<string, Map<string, number[]>>();
+
+export function resetRateLimitersForTesting(): void {
+  for (const store of rateLimitStores.values()) {
+    store.clear();
+  }
+}
+
+function getClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function createRateLimiter(options: { keyPrefix: string; windowMs: number; maxRequests: number }) {
+  const hits = new Map<string, number[]>();
+  rateLimitStores.set(options.keyPrefix, hits);
+
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const now = Date.now();
+    const cutoff = now - options.windowMs;
+    const clientKey = `${options.keyPrefix}:${getClientIp(req)}`;
+    const recent = (hits.get(clientKey) || []).filter((ts) => ts > cutoff);
+
+    if (recent.length >= options.maxRequests) {
+      const oldest = recent[0] ?? now;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + options.windowMs - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: 'Too many requests. Please wait before trying again.',
+        code: 'RATE_LIMIT',
+      });
+      return;
+    }
+
+    recent.push(now);
+    hits.set(clientKey, recent);
+
+    if (hits.size > 5000) {
+      for (const [k, timestamps] of hits.entries()) {
+        const filtered = timestamps.filter((ts) => ts > cutoff);
+        if (filtered.length === 0) hits.delete(k);
+        else hits.set(k, filtered);
+      }
+    }
+
+    next();
+  };
+}
+
+const publicHealthLimiter = createRateLimiter({ keyPrefix: 'health', windowMs: 60_000, maxRequests: 120 });
+const publicMetadataLimiter = createRateLimiter({ keyPrefix: 'public_meta', windowMs: 60_000, maxRequests: 60 });
+const publicGeocodeLimiter = createRateLimiter({ keyPrefix: 'geocode', windowMs: 60_000, maxRequests: 45 });
+const publicOrgLogoLimiter = createRateLimiter({ keyPrefix: 'org_logo', windowMs: 60_000, maxRequests: 45 });
+const verifyAiKeyLimiter = createRateLimiter({ keyPrefix: 'ai_verify', windowMs: 60_000, maxRequests: 15 });
 
 function resolveSessionId(req: Request, bodySessionId?: unknown): string {
   const headerSession =
@@ -217,11 +314,8 @@ async function requireAdminOperator(
   req: Request,
   res: Response
 ): Promise<ResolvedAuthContext | null> {
-  const auth = await resolveUserProfile(req.headers.authorization);
-  if (!auth.userId) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return null;
-  }
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return null;
   if (!auth.isAdmin) {
     res.status(403).json({ error: 'Forbidden: operator privileges required.' });
     return null;
@@ -255,8 +349,8 @@ function mapRetrievalHttpStatus(err: unknown): number {
   return 500;
 }
 
-// 1. Health check endpoint (never exposes secrets or keys)
-app.get('/api/health', async (_req: Request, res: Response): Promise<void> => {
+// 1. Health check endpoint (public, rate-limited, never exposes secrets or keys)
+app.get('/api/health', publicHealthLimiter, async (_req: Request, res: Response): Promise<void> => {
   try {
     const webIntelligence = await getWebHealthSnapshotAsync();
     res.json({
@@ -356,6 +450,7 @@ async function fetchXOEmbedFast(rawUrl: string): Promise<{
     const endpoint = `https://publish.twitter.com/oembed?url=${encodeURIComponent(canonicalUrl)}&omit_script=1`;
     const response = await fetch(endpoint, {
       method: 'GET',
+      redirect: 'manual',
       headers: { Accept: 'application/json', 'User-Agent': 'CLNCH/1.0' },
       signal: AbortSignal.timeout(2500),
     });
@@ -410,26 +505,31 @@ function extractMetaTagContent(html: string, key: string): string | undefined {
 
 async function probeWebMetadataFast(normalizedUrl: string): Promise<{
   reachable: boolean;
+  blocked?: boolean;
+  blockReason?: string;
+  blockCode?: 'INVALID_URL' | 'SSRF_BLOCKED';
+  finalUrl?: string;
   httpStatus?: number;
   title?: string;
   siteName?: string;
   snippet?: string;
 }> {
   try {
-    const response = await fetch(normalizedUrl, {
+    const { response, finalUrl } = await safePublicFetch(normalizedUrl, {
       method: 'GET',
-      redirect: 'follow',
+      maxRedirects: 5,
+      timeoutMs: 2200,
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; CLNCH/1.0)',
         Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
       },
-      signal: AbortSignal.timeout(2200),
     });
 
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
       return {
         reachable: response.ok,
+        finalUrl,
         httpStatus: response.status,
       };
     }
@@ -461,18 +561,30 @@ async function probeWebMetadataFast(normalizedUrl: string): Promise<{
 
     return {
       reachable: response.ok || response.status < 500,
+      finalUrl,
       httpStatus: response.status,
       title: title || undefined,
       siteName: siteName || undefined,
       snippet: snippet || undefined,
     };
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof SafeFetchError) {
+      return {
+        reachable: false,
+        blocked: true,
+        blockReason: err.message,
+        blockCode: err.code,
+      };
+    }
     return { reachable: false };
   }
 }
 
 // 2a. Staged Capture Step 1: Fast URL validation, DNS check, and lightweight metadata probe
 app.post('/api/extract/check-url', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { url } = req.body || {};
 
   if (!url || typeof url !== 'string') {
@@ -529,9 +641,17 @@ app.post('/api/extract/check-url', async (req: Request, res: Response): Promise<
   }
 
   const probe = await probeWebMetadataFast(urlCheck.normalizedUrl);
+  if (probe.blocked) {
+    res.status(400).json({
+      error: probe.blockReason || 'Redirect chain targeted a restricted internal IP or disallowed URL.',
+      code: probe.blockCode || 'SSRF_BLOCKED',
+    });
+    return;
+  }
+
   res.json({
     valid: true,
-    normalizedUrl: urlCheck.normalizedUrl,
+    normalizedUrl: probe.finalUrl || urlCheck.normalizedUrl,
     hostname,
     reachable: probe.reachable,
     httpStatus: probe.httpStatus,
@@ -546,6 +666,9 @@ app.post('/api/extract/check-url', async (req: Request, res: Response): Promise<
 
 // 2b. Staged Capture Step 2: Retrieve full source content from URL
 app.post('/api/extract/retrieve', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const {
     url,
     requiresInteraction,
@@ -567,7 +690,8 @@ app.post('/api/extract/retrieve', async (req: Request, res: Response): Promise<v
   }
 
   try {
-    const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
     const sessionId = resolveSessionId(req, bodySessionId);
     const isX = isXStatusUrl(urlCheck.normalizedUrl);
     const hasPrefetched = typeof prefetchedMarkdown === 'string' && prefetchedMarkdown.trim().length > 20;
@@ -578,8 +702,8 @@ app.post('/api/extract/retrieve', async (req: Request, res: Response): Promise<v
         requiresJavascript: Boolean(requiresJavascript),
         allowFallback: !(isX && hasPrefetched),
         timeoutMs: isX ? 11_000 : 18_000,
-        userId: userId || 'anonymous',
-        accountId: accountId || userId || 'anonymous',
+        userId,
+        accountId,
         sessionId,
         feature: 'web_retrieval',
       });
@@ -642,6 +766,9 @@ app.post('/api/extract/retrieve', async (req: Request, res: Response): Promise<v
 
 // 2c. Staged Capture Step 3: Analyze retrieved source content into structured insight
 app.post('/api/extract/analyze', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { url, markdown, metadata, contextHints, sessionId: bodySessionId, retrievalMetadata } = req.body || {};
 
   if (!url || typeof url !== 'string') {
@@ -660,7 +787,8 @@ app.post('/api/extract/analyze', async (req: Request, res: Response): Promise<vo
   }
 
   try {
-    const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
     const sessionId = resolveSessionId(req, bodySessionId);
     const distinctId = resolveDistinctId(req, userId);
 
@@ -670,8 +798,8 @@ app.post('/api/extract/analyze', async (req: Request, res: Response): Promise<vo
       metadata && typeof metadata === 'object' ? metadata : {},
       contextHints,
       {
-        userId: userId || 'anonymous',
-        accountId: accountId || userId || 'anonymous',
+        userId,
+        accountId,
         sessionId,
         distinctId,
         feature: 'ai_extraction',
@@ -695,6 +823,9 @@ app.post('/api/extract/analyze', async (req: Request, res: Response): Promise<vo
 // 2. Web understanding & extraction pipeline
 // URL -> WebRetrievalRouter (Firecrawl v2 / TinyFish fallback) -> AI interpretation -> structured opportunity data
 app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { url, contextHints, requiresInteraction, requiresJavascript, sessionId: bodySessionId } = req.body || {};
 
   if (!url || typeof url !== 'string') {
@@ -709,7 +840,8 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
   }
 
   try {
-    const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
     const sessionId = resolveSessionId(req, bodySessionId);
     const distinctId = resolveDistinctId(req, userId);
 
@@ -717,8 +849,8 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
     const scraped = await scrapeUrl(urlCheck.normalizedUrl, {
       requiresInteraction: Boolean(requiresInteraction),
       requiresJavascript: Boolean(requiresJavascript),
-      userId: userId || 'anonymous',
-      accountId: accountId || userId || 'anonymous',
+      userId,
+      accountId,
       sessionId,
       feature: 'web_retrieval',
     });
@@ -730,8 +862,8 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
       scraped.metadata,
       contextHints,
       {
-        userId: userId || 'anonymous',
-        accountId: accountId || userId || 'anonymous',
+        userId,
+        accountId,
         sessionId,
         distinctId,
         feature: 'ai_extraction',
@@ -764,6 +896,9 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
 
 // 3. AI Assistant chat endpoint with full shared context (opportunity + profile + assessment)
 app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { message, opportunity, conversationHistory, pageContent, assessment, threadContext, sessionId: bodySessionId } = req.body || {};
 
   if (!message || typeof message !== 'string') {
@@ -777,8 +912,9 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
   }
 
   try {
-    const authHeader = req.headers.authorization;
-    const { userId, accountId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
+    const { userProfile, voiceProfile } = auth;
     const sessionId = resolveSessionId(req, bodySessionId);
     const distinctId = resolveDistinctId(req, userId);
 
@@ -792,8 +928,8 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
       assessment,
       undefined,
       {
-        userId: userId || 'anonymous',
-        accountId: accountId || userId || 'anonymous',
+        userId,
+        accountId,
         sessionId,
         distinctId,
         feature: 'ai_chat',
@@ -811,6 +947,9 @@ app.post('/api/chat', async (req: Request, res: Response): Promise<void> => {
 
 // 4. Eligibility and fit assessment endpoint
 app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { opportunity, sessionId: bodySessionId } = req.body || {};
 
   if (!opportunity || typeof opportunity !== 'object') {
@@ -819,14 +958,14 @@ app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
   }
 
   try {
-    const authHeader = req.headers.authorization;
-    const { userId, accountId, userProfile } = await resolveUserProfile(authHeader);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
     const sessionId = resolveSessionId(req, bodySessionId);
     const distinctId = resolveDistinctId(req, userId);
 
-    const result = await assessOpportunityEligibility(opportunity, userProfile, {
-      userId: userId || 'anonymous',
-      accountId: accountId || userId || 'anonymous',
+    const result = await assessOpportunityEligibility(opportunity, auth.userProfile, {
+      userId,
+      accountId,
       sessionId,
       distinctId,
       feature: 'ai_assessment',
@@ -841,6 +980,9 @@ app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
 
 // 5. Action preparation endpoint: "CLNCH CAN PREPARE. THE HUMAN DECIDES."
 app.post('/api/prepare-action', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { opportunity, actionType, userGoal, parameters, sessionId: bodySessionId } = req.body || {};
 
   if (!opportunity || typeof opportunity !== 'object') {
@@ -854,8 +996,9 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
   }
 
   try {
-    const authHeader = req.headers.authorization;
-    const { userId, accountId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
+    const { userProfile, voiceProfile } = auth;
     const sessionId = resolveSessionId(req, bodySessionId);
     const distinctId = resolveDistinctId(req, userId);
 
@@ -867,8 +1010,8 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
       voiceProfile,
       parameters,
       {
-        userId: userId || 'anonymous',
-        accountId: accountId || userId || 'anonymous',
+        userId,
+        accountId,
         sessionId,
         distinctId,
         feature: 'ai_action_prep',
@@ -885,6 +1028,9 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
 
 // 5b. CV / Resume parsing endpoint (PDF up to 10MB or text)
 app.post('/api/profile/parse-cv', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { fileName, mimeType, dataBase64, textContent, sessionId: bodySessionId } = req.body || {};
   if (!fileName || typeof fileName !== 'string') {
     res.status(400).json({ success: false, error: 'fileName is required.' });
@@ -905,9 +1051,10 @@ app.post('/api/profile/parse-cv', async (req: Request, res: Response): Promise<v
   }
 
   try {
-    const auth = await resolveUserProfile(req.headers.authorization);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
     const sessionId = resolveSessionId(req, bodySessionId);
-    const distinctId = resolveDistinctId(req, auth.userId);
+    const distinctId = resolveDistinctId(req, userId);
 
     const result = await parseResumeCv(
       {
@@ -917,8 +1064,8 @@ app.post('/api/profile/parse-cv', async (req: Request, res: Response): Promise<v
         textContent: typeof textContent === 'string' ? textContent : undefined,
       },
       {
-        userId: auth.userId || 'anonymous',
-        accountId: auth.accountId || auth.userId || 'anonymous',
+        userId,
+        accountId,
         sessionId,
         distinctId,
         feature: 'ai_extraction',
@@ -947,7 +1094,7 @@ app.post('/api/profile/parse-cv', async (req: Request, res: Response): Promise<v
 });
 
 // 5c. City / Town search powered by OpenStreetMap contributors (Photon + Nominatim fallback)
-app.get('/api/geocode/cities', async (req: Request, res: Response): Promise<void> => {
+app.get('/api/geocode/cities', publicGeocodeLimiter, async (req: Request, res: Response): Promise<void> => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   const country = typeof req.query.country === 'string' ? req.query.country.trim() : '';
   const countryCode = typeof req.query.countryCode === 'string' ? req.query.countryCode.trim().toLowerCase() : '';
@@ -987,6 +1134,7 @@ app.get('/api/geocode/cities', async (req: Request, res: Response): Promise<void
     photonUrl.searchParams.set('lang', 'en');
 
     const photonRes = await fetch(photonUrl.toString(), {
+      redirect: 'manual',
       headers: { Accept: 'application/json', 'User-Agent': 'CLNCH/1.0' },
       signal: AbortSignal.timeout(4500),
     });
@@ -1049,6 +1197,7 @@ app.get('/api/geocode/cities', async (req: Request, res: Response): Promise<void
     }
 
     const nomRes = await fetch(nomUrl.toString(), {
+      redirect: 'manual',
       headers: {
         Accept: 'application/json',
         'User-Agent': 'CLNCH-Workspace/1.0 (https://app.clnch.tech)',
@@ -1109,14 +1258,15 @@ app.get('/api/geocode/cities', async (req: Request, res: Response): Promise<void
 const orgLogoCache = new Map<string, { domain: string | null; logoUrl: string | null }>();
 
 async function checkFaviconAvailable(domain: string): Promise<string | null> {
-  const cleanDomain = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  if (!cleanDomain || !cleanDomain.includes('.')) return null;
+  const domainCheck = validatePublicHostname(domain);
+  if (!domainCheck.valid || !domainCheck.hostname) return null;
+  const cleanDomain = domainCheck.hostname;
   const url = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`;
   try {
-    const resp = await fetch(url, {
+    const { response: resp } = await safePublicFetch(url, {
       method: 'GET',
-      redirect: 'follow',
-      signal: AbortSignal.timeout(2500),
+      maxRedirects: 3,
+      timeoutMs: 2500,
     });
     if (!resp.ok) return null;
     const ctype = resp.headers.get('content-type') || '';
@@ -1127,7 +1277,7 @@ async function checkFaviconAvailable(domain: string): Promise<string | null> {
   }
 }
 
-app.get('/api/org-logo', async (req: Request, res: Response): Promise<void> => {
+app.get('/api/org-logo', publicOrgLogoLimiter, async (req: Request, res: Response): Promise<void> => {
   const rawName = typeof req.query.name === 'string' ? req.query.name.trim() : '';
   const rawDomain = typeof req.query.domain === 'string' ? req.query.domain.trim() : '';
 
@@ -1136,7 +1286,17 @@ app.get('/api/org-logo', async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
-  const cacheKey = `${rawDomain.toLowerCase()}::${rawName.toLowerCase()}`;
+  let validatedDomain: string | undefined;
+  if (rawDomain) {
+    const domainCheck = validatePublicHostname(rawDomain);
+    if (!domainCheck.valid || !domainCheck.hostname) {
+      res.status(400).json({ domain: null, logoUrl: null, error: domainCheck.error || 'Invalid domain parameter.' });
+      return;
+    }
+    validatedDomain = domainCheck.hostname;
+  }
+
+  const cacheKey = `${(validatedDomain || '').toLowerCase()}::${rawName.toLowerCase()}`;
   const cached = orgLogoCache.get(cacheKey);
   if (cached) {
     res.json(cached);
@@ -1144,10 +1304,10 @@ app.get('/api/org-logo', async (req: Request, res: Response): Promise<void> => {
   }
 
   try {
-    if (rawDomain) {
-      const logoUrl = await checkFaviconAvailable(rawDomain);
+    if (validatedDomain) {
+      const logoUrl = await checkFaviconAvailable(validatedDomain);
       if (logoUrl) {
-        const hit = { domain: rawDomain.toLowerCase(), logoUrl };
+        const hit = { domain: validatedDomain, logoUrl };
         orgLogoCache.set(cacheKey, hit);
         res.json(hit);
         return;
@@ -1166,6 +1326,7 @@ app.get('/api/org-logo', async (req: Request, res: Response): Promise<void> => {
     for (const q of candidatesToQuery) {
       const suggestUrl = `https://autocomplete.clearbit.com/v1/companies/suggest?query=${encodeURIComponent(q)}`;
       const suggestRes = await fetch(suggestUrl, {
+        redirect: 'manual',
         headers: { Accept: 'application/json', 'User-Agent': 'CLNCH/1.0' },
         signal: AbortSignal.timeout(3000),
       });
@@ -1194,7 +1355,9 @@ app.get('/api/org-logo', async (req: Request, res: Response): Promise<void> => {
         .map((x) => x.item);
 
       for (const item of ordered.slice(0, 4)) {
-        const candidateDomain = item.domain!.trim().toLowerCase();
+        const domainCheck = validatePublicHostname(item.domain!);
+        if (!domainCheck.valid || !domainCheck.hostname) continue;
+        const candidateDomain = domainCheck.hostname;
         const itemName = (item.name || '').toLowerCase();
         if (
           queryTokens.length > 0 &&
@@ -1223,6 +1386,9 @@ app.get('/api/org-logo', async (req: Request, res: Response): Promise<void> => {
 // 6. Unified Core Intelligence Contract endpoint
 // INPUT -> CONTEXT -> INTENT -> UNDERSTAND -> REASON -> RESULT -> HUMAN DECISION
 app.post('/api/intelligence', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { input, context, intent, sessionId: bodySessionId } = req.body || {};
 
   if (!intent || !intent.kind) {
@@ -1231,13 +1397,14 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
   }
 
   try {
-    const authHeader = req.headers.authorization;
-    const { userId, accountId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
+    const { userProfile, voiceProfile } = auth;
     const sessionId = resolveSessionId(req, bodySessionId || context?.sessionId);
     const distinctId = resolveDistinctId(req, userId);
     const effectiveTracking = {
-      userId: userId || 'anonymous',
-      accountId: accountId || userId || 'anonymous',
+      userId,
+      accountId,
       sessionId,
       distinctId,
     };
@@ -1341,6 +1508,9 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
 // 7. Intelligent Agent Inquiry endpoint (Phase 3B - Step 4)
 // USER INPUT -> CLNCH UNDERSTANDS -> INSPECTS CONTEXT -> NATURAL RESPONSE -> CONTEXTUAL ACTIONS -> ARTIFACTS
 app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { inquiry, sessionId, opportunityContext, conversationHistory, currentStage, taskMode, parameters } = req.body || {};
 
   if (!inquiry || typeof inquiry !== 'string') {
@@ -1363,8 +1533,9 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
       : 'auto';
 
   try {
-    const authHeader = req.headers.authorization;
-    const { userId, accountId, userProfile, voiceProfile } = await resolveUserProfile(authHeader);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
+    const { userProfile, voiceProfile } = auth;
     const resolvedSessionId = resolveSessionId(req, sessionId);
 
     const result = await clnchAgent.execute({
@@ -1391,6 +1562,9 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
 
 // 7b. Centralized Web Intelligence Retrieval & Alexandria Discovery endpoints
 app.post('/api/web/retrieve', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const body = req.body || {};
   const {
     url,
@@ -1432,7 +1606,8 @@ app.post('/api/web/retrieve', async (req: Request, res: Response): Promise<void>
   }
 
   try {
-    const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+    const userId = auth.userId!;
+    const accountId = auth.accountId || userId;
     const sessionId = resolveSessionId(req, bodySessionId);
 
     // Explicitly sanitize alexandriaTool
@@ -1454,8 +1629,8 @@ app.post('/api/web/retrieve', async (req: Request, res: Response): Promise<void>
     const result = await routeWebIntelligence({
       url: typeof url === 'string' ? url.trim() : undefined,
       query: typeof query === 'string' ? query.trim() : undefined,
-      userId: userId || 'anonymous',
-      accountId: accountId || userId || 'anonymous',
+      userId,
+      accountId,
       sessionId,
       feature: typeof feature === 'string' && feature.trim() ? feature.trim() : undefined,
       intent,
@@ -1504,20 +1679,24 @@ app.post('/api/web/retrieve', async (req: Request, res: Response): Promise<void>
 });
 
 app.post('/api/web/alexandria/discover', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { query, toolDetail, limit, sessionId: bodySessionId } = req.body || {};
   if (!query || typeof query !== 'string' || !query.trim()) {
     res.status(400).json({ error: 'A non-empty query string is required to discover Alexandria tools.' });
     return;
   }
 
-  const { userId, accountId } = await resolveUserProfile(req.headers.authorization);
+  const userId = auth.userId!;
+  const accountId = auth.accountId || userId;
   const sessionId = resolveSessionId(req, bodySessionId);
 
   const discovery = await discoverAlexandriaTools(query.trim(), {
     toolDetail: toolDetail === 'compact' || toolDetail === 'summary' || toolDetail === 'full' ? toolDetail : 'full',
     limit: typeof limit === 'number' ? limit : 8,
-    userId: userId || 'anonymous',
-    accountId: accountId || userId || 'anonymous',
+    userId,
+    accountId,
     sessionId,
   });
 
@@ -1539,16 +1718,13 @@ app.post('/api/web/alexandria/discover', async (req: Request, res: Response): Pr
 
 // 7c. Authenticated User-Scoped Usage Endpoints (strictly own usage only)
 app.get('/api/usage/me', async (req: Request, res: Response): Promise<void> => {
-  const auth = await resolveUserProfile(req.headers.authorization);
-  if (!auth.userId) {
-    res.status(401).json({ error: 'Authentication required to view your usage summary.' });
-    return;
-  }
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
 
   try {
     const summary = await sharedUsageLedgerStore.getUserUsageSummary(
-      auth.userId,
-      auth.accountId || auth.userId
+      auth.userId!,
+      auth.accountId || auth.userId!
     );
     res.json(summary);
   } catch (err: unknown) {
@@ -1558,11 +1734,8 @@ app.get('/api/usage/me', async (req: Request, res: Response): Promise<void> => {
 });
 
 app.post('/api/usage/feedback', async (req: Request, res: Response): Promise<void> => {
-  const auth = await resolveUserProfile(req.headers.authorization);
-  if (!auth.userId) {
-    res.status(401).json({ error: 'Authentication required to submit feedback.' });
-    return;
-  }
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
 
   const { traceId, name, value, comment } = req.body || {};
   if (!traceId || typeof traceId !== 'string' || !traceId.trim()) {
@@ -1586,7 +1759,7 @@ app.post('/api/usage/feedback', async (req: Request, res: Response): Promise<voi
 });
 
 // 7d. Operator-Restricted Admin Usage Intelligence Endpoints
-app.get('/api/admin/access', async (req: Request, res: Response): Promise<void> => {
+app.get('/api/admin/access', publicMetadataLimiter, async (req: Request, res: Response): Promise<void> => {
   const auth = await resolveUserProfile(req.headers.authorization);
   res.json({
     authenticated: Boolean(auth.userId),
@@ -1805,12 +1978,13 @@ app.post('/api/admin/reconcile', async (req: Request, res: Response): Promise<vo
 
 // 8. Composio & MCP Integration endpoints
 app.get('/api/composio/status', async (req: Request, res: Response): Promise<void> => {
-  const auth = await resolveUserProfile(req.headers.authorization);
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
   const status = await getComposioStatus(undefined, auth.userId);
   res.json(status);
 });
 
-app.get('/api/composio/apps', (_req: Request, res: Response): void => {
+app.get('/api/composio/apps', publicMetadataLimiter, (_req: Request, res: Response): void => {
   res.json({
     apps: [
       { id: 'googlecalendar', name: 'Google Calendar', category: 'Calendar & Scheduling', icon: 'calendar', description: 'Find free slots, check conflicts, and sync deadline events.' },
@@ -1826,6 +2000,9 @@ app.get('/api/composio/apps', (_req: Request, res: Response): void => {
 });
 
 app.post('/api/composio/connect', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { appName, redirectUrl } = req.body || {};
 
   if (!appName || typeof appName !== 'string') {
@@ -1833,11 +2010,26 @@ app.post('/api/composio/connect', async (req: Request, res: Response): Promise<v
     return;
   }
 
-  const auth = await resolveUserProfile(req.headers.authorization);
+  let validatedRedirectUrl: string | undefined;
+  if (redirectUrl !== undefined && redirectUrl !== null && String(redirectUrl).trim() !== '') {
+    const rawRedirect = String(redirectUrl).trim();
+    try {
+      const parsed = new URL(rawRedirect);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        res.status(400).json({ error: 'redirectUrl must use http:// or https://.' });
+        return;
+      }
+      validatedRedirectUrl = parsed.href;
+    } catch {
+      res.status(400).json({ error: 'redirectUrl must be a valid http(s) URL.' });
+      return;
+    }
+  }
+
   const result = await initiateAppConnection({
     appName,
-    redirectUrl,
-    userId: auth.userId,
+    redirectUrl: validatedRedirectUrl,
+    userId: auth.userId!,
   });
 
   if (result.error) {
@@ -1849,6 +2041,9 @@ app.post('/api/composio/connect', async (req: Request, res: Response): Promise<v
 });
 
 app.post('/api/composio/execute', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { actionName, parameters } = req.body || {};
 
   if (!actionName || typeof actionName !== 'string') {
@@ -1856,11 +2051,10 @@ app.post('/api/composio/execute', async (req: Request, res: Response): Promise<v
     return;
   }
 
-  const auth = await resolveUserProfile(req.headers.authorization);
   const result = await executeComposioAction({
     actionName,
     parameters: parameters || {},
-    userId: auth.userId,
+    userId: auth.userId!,
   });
 
   if (!result.success) {
@@ -1872,22 +2066,42 @@ app.post('/api/composio/execute', async (req: Request, res: Response): Promise<v
 });
 
 app.post('/api/composio/disconnect', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { connectionId } = req.body || {};
 
-  if (!connectionId || typeof connectionId !== 'string') {
+  if (!connectionId || typeof connectionId !== 'string' || !connectionId.trim()) {
     res.status(400).json({ error: 'connectionId is required.' });
     return;
   }
 
+  const trimmedId = connectionId.trim();
+  const status = await getComposioStatus(undefined, auth.userId!);
+  if (!status.configured && status.status === 'unconfigured') {
+    res.status(503).json({ success: false, error: 'Composio integration is not configured.' });
+    return;
+  }
+  if (!status.connectedAccounts.some((acc) => acc.id === trimmedId)) {
+    res.status(404).json({
+      success: false,
+      error: 'Connected account not found for the authenticated user.',
+    });
+    return;
+  }
+
   const result = await disconnectConnectedAccount({
-    connectionId,
+    connectionId: trimmedId,
   });
 
   res.json(result);
 });
 
 // Verify custom AI provider API key without storing or logging the secret
-app.post('/api/ai/providers/verify', async (req: Request, res: Response): Promise<void> => {
+app.post('/api/ai/providers/verify', verifyAiKeyLimiter, async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
   const { provider, apiKey } = req.body || {};
   const normalizedProvider = typeof provider === 'string' ? provider.trim().toLowerCase() : '';
   const key = typeof apiKey === 'string' ? apiKey.trim() : '';
@@ -1901,11 +2115,13 @@ app.post('/api/ai/providers/verify', async (req: Request, res: Response): Promis
     let verifyRes: globalThis.Response;
     if (normalizedProvider === 'openai') {
       verifyRes = await fetch('https://api.openai.com/v1/models', {
+        redirect: 'manual',
         headers: { Authorization: `Bearer ${key}` },
         signal: AbortSignal.timeout(8000),
       });
     } else if (normalizedProvider === 'anthropic') {
       verifyRes = await fetch('https://api.anthropic.com/v1/models', {
+        redirect: 'manual',
         headers: {
           'x-api-key': key,
           'anthropic-version': '2023-06-01',
@@ -1914,11 +2130,13 @@ app.post('/api/ai/providers/verify', async (req: Request, res: Response): Promis
       });
     } else if (normalizedProvider === 'openrouter') {
       verifyRes = await fetch('https://openrouter.ai/api/v1/auth/key', {
+        redirect: 'manual',
         headers: { Authorization: `Bearer ${key}` },
         signal: AbortSignal.timeout(8000),
       });
     } else if (normalizedProvider === 'gemini') {
       verifyRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+        redirect: 'manual',
         headers: { 'x-goog-api-key': key },
         signal: AbortSignal.timeout(8000),
       });
@@ -2139,9 +2357,10 @@ async function start() {
 }
 
 const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const disableAutoStart = process.env.CLNCH_NO_LISTEN === 'true';
 if (isServerlessRuntime) {
   posthogTelemetry.init();
-} else {
+} else if (!disableAutoStart) {
   start().catch((err) => {
     console.error('Failed to start CLNCH server:', err);
   });

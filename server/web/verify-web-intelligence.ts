@@ -63,10 +63,14 @@ async function run(): Promise<void> {
   // 1. Firecrawl v2 Scraping Tests
   // -------------------------------------------------------------------------
   console.log('--- 1. Firecrawl v2 Provider ---');
+  const mockedPublicDns = {
+    failClosedOnDnsError: true,
+    lookupFn: (async () => [{ address: '93.184.216.34', family: 4 }]) as any,
+  };
   let capturedFirecrawlCall: { url: string; headers: Record<string, string>; body: any } | null = null;
   const fcSuccess = new FirecrawlV2Adapter({
     getApiKey: () => 'fc-test-secret-12345',
-    dnsLookupFn: { failClosedOnDnsError: false, lookupFn: (async () => [{ address: '93.184.216.34', family: 4 }]) as any },
+    dnsLookupFn: mockedPublicDns,
     fetchFn: async (input, init) => {
       capturedFirecrawlCall = {
         url: String(input),
@@ -104,6 +108,7 @@ async function run(): Promise<void> {
   // Firecrawl auth failure (401)
   const fcAuthFail = new FirecrawlV2Adapter({
     getApiKey: () => 'fc-bad-key-99999',
+    dnsLookupFn: mockedPublicDns,
     fetchFn: async () => jsonResponse({ success: false, error: 'Unauthorized token fc-bad-key-99999' }, 401),
   });
   const fcAuthRes = await fcAuthFail.execute({ url: 'https://example.org/grant' });
@@ -114,6 +119,7 @@ async function run(): Promise<void> {
   // Firecrawl timeout
   const fcTimeout = new FirecrawlV2Adapter({
     getApiKey: () => 'fc-test-key-timeout',
+    dnsLookupFn: mockedPublicDns,
     fetchFn: async () => {
       const err = new Error('The operation timed out');
       err.name = 'TimeoutError';
@@ -127,6 +133,7 @@ async function run(): Promise<void> {
   // Firecrawl insufficient content + page 403 block
   const fcEmpty = new FirecrawlV2Adapter({
     getApiKey: () => 'fc-test-key',
+    dnsLookupFn: mockedPublicDns,
     fetchFn: async () => jsonResponse({ success: true, data: { markdown: 'Too short', metadata: { statusCode: 200 } } }),
   });
   const fcEmptyRes = await fcEmpty.execute({ url: 'https://example.org/spa' });
@@ -134,6 +141,7 @@ async function run(): Promise<void> {
 
   const fcBlockedPage = new FirecrawlV2Adapter({
     getApiKey: () => 'fc-test-key',
+    dnsLookupFn: mockedPublicDns,
     fetchFn: async () => jsonResponse({ success: true, data: { markdown: '', metadata: { statusCode: 403 } } }),
   });
   const fcBlockedRes = await fcBlockedPage.execute({ url: 'https://example.org/protected' });
@@ -147,6 +155,7 @@ async function run(): Promise<void> {
   let capturedTfHeaders: Record<string, string> = {};
   const tfAdapter = new TinyFishInteractionAdapter({
     getApiKey: () => 'tf-test-key-98765',
+    dnsLookupFn: mockedPublicDns,
     fetchFn: async (input, init) => {
       tinyfishFetched = true;
       capturedTfHeaders = (init?.headers || {}) as Record<string, string>;
@@ -184,6 +193,7 @@ async function run(): Promise<void> {
   // TinyFish HTTP 200 with FAILED body status
   const tfBodyFail = new TinyFishInteractionAdapter({
     getApiKey: () => 'tf-test-key',
+    dnsLookupFn: mockedPublicDns,
     fetchFn: async () =>
       jsonResponse({
         run_id: 'run_fail_1',
@@ -450,6 +460,7 @@ async function run(): Promise<void> {
   let tfCalls = 0;
   const fallbackRouter = createWebRetrievalRouter({
     retryDelayMs: 0,
+    dnsLookupFn: mockedPublicDns,
     keys: {
       firecrawl: 'fc-router-key',
       tinyfish: 'tf-router-key',
@@ -491,6 +502,7 @@ async function run(): Promise<void> {
   // Firecrawl partial snippet detection (40..149 chars)
   const fcPartial = new FirecrawlV2Adapter({
     getApiKey: () => 'fc-test-key',
+    dnsLookupFn: mockedPublicDns,
     fetchFn: async () =>
       jsonResponse({
         success: true,
@@ -507,6 +519,7 @@ async function run(): Promise<void> {
   let transientCount = 0;
   const retryRouter = createWebRetrievalRouter({
     retryDelayMs: 0,
+    dnsLookupFn: mockedPublicDns,
     keys: { firecrawl: 'fc-retry-key', tinyfish: null, tavily: null, exa: null },
     fetchFn: async () => {
       transientCount += 1;
@@ -533,6 +546,7 @@ async function run(): Promise<void> {
   let authCallCount = 0;
   const noRetryAuthRouter = createWebRetrievalRouter({
     retryDelayMs: 0,
+    dnsLookupFn: mockedPublicDns,
     keys: { firecrawl: 'fc-invalid', tinyfish: 'tf-valid', tavily: null, exa: null },
     fetchFn: async () => {
       authCallCount += 1;
@@ -551,6 +565,7 @@ async function run(): Promise<void> {
   // Missing credentials across all providers
   const unconfiguredRouter = createWebRetrievalRouter({
     retryDelayMs: 0,
+    dnsLookupFn: mockedPublicDns,
     keys: { firecrawl: null, tinyfish: null, tavily: null, exa: null },
   });
   const noKeyUrl = await unconfiguredRouter.retrieve({ url: 'https://example.org/test' });
@@ -585,6 +600,13 @@ async function run(): Promise<void> {
     failClosedOnDnsError: true,
   });
   assert(!dnsBlocked.safe, 'DNS resolution guard blocks domain resolving to RFC1918 private IP');
+
+  const dnsErrorDefault = await verifyPublicDnsResolution('dns-failure.example.com', {
+    lookupFn: (async () => {
+      throw new Error('ENOTFOUND');
+    }) as any,
+  });
+  assert(!dnsErrorDefault.safe, 'DNS resolution guard fails closed by default on DNS error');
 
   const safeGoal = assertReadOnlyBrowserGoal('Extract deadline and eligibility criteria from table');
   const unsafeGoal = assertReadOnlyBrowserGoal('Purchase the ticket and complete payment checkout');

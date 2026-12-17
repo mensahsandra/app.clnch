@@ -16,7 +16,8 @@
     "lint": "tsc --noEmit",
     "lint:server": "tsc -p tsconfig.server.json --noEmit",
     "test:web": "tsx server/web/verify-web-intelligence.ts",
-    "test:web:live": "tsx server/web/verify-web-live.ts --live"
+    "test:web:live": "tsx server/web/verify-web-live.ts --live",
+    "test:stage0": "tsx server/verify-stage0-security.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

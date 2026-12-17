@@ -251,8 +251,8 @@ export function validateTargetUrl(rawUrl: string): UrlValidationResult {
 }
 
 /**
- * Optional DNS-rebinding SSRF check for direct network connections.
- * When DNS fails to resolve (e.g. offline sandbox), fails open only if `failClosedOnDnsError` is false.
+ * DNS-rebinding SSRF check for direct network connections.
+ * Fails closed on DNS resolution errors by default (`failClosedOnDnsError: true`).
  */
 export async function verifyPublicDnsResolution(
   hostname: string,
@@ -265,9 +265,19 @@ export async function verifyPublicDnsResolution(
       : { safe: true };
   }
 
+  const failClosed = options?.failClosedOnDnsError ?? true;
   const lookup = options?.lookupFn ?? dns.lookup;
   try {
     const records = await lookup(cleaned, { all: true });
+    if (!Array.isArray(records) || records.length === 0) {
+      if (failClosed) {
+        return {
+          safe: false,
+          error: `DNS resolution returned no addresses for "${cleaned}".`,
+        };
+      }
+      return { safe: true };
+    }
     for (const rec of records) {
       if (isRestrictedIpAddress(rec.address)) {
         return {
@@ -278,7 +288,7 @@ export async function verifyPublicDnsResolution(
     }
     return { safe: true };
   } catch (err) {
-    if (options?.failClosedOnDnsError) {
+    if (failClosed) {
       return {
         safe: false,
         error: `DNS resolution check failed for "${cleaned}": ${err instanceof Error ? err.message : String(err)}`,
@@ -286,6 +296,162 @@ export async function verifyPublicDnsResolution(
     }
     return { safe: true };
   }
+}
+
+export class SafeFetchError extends Error {
+  public readonly code: Extract<RetrievalFailureCode, 'INVALID_URL' | 'SSRF_BLOCKED'>;
+
+  constructor(
+    message: string,
+    code: Extract<RetrievalFailureCode, 'INVALID_URL' | 'SSRF_BLOCKED'> = 'SSRF_BLOCKED'
+  ) {
+    super(message);
+    this.name = 'SafeFetchError';
+    this.code = code;
+  }
+}
+
+/**
+ * Validates that a candidate organization/logo domain is a clean public FQDN hostname
+ * (never an IP literal, port, path, userinfo, or internal hostname).
+ */
+export function validatePublicHostname(rawDomain: string): {
+  valid: boolean;
+  hostname?: string;
+  error?: string;
+} {
+  if (!rawDomain || typeof rawDomain !== 'string') {
+    return { valid: false, error: 'A domain string is required.' };
+  }
+  const candidate = rawDomain.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0]?.split('?')[0] || '';
+  if (!candidate || candidate.length > 253 || candidate.includes('@') || candidate.includes(':')) {
+    return { valid: false, error: 'Invalid domain format.' };
+  }
+  if (net.isIP(candidate) !== 0) {
+    return { valid: false, error: 'IP literal hosts are not allowed.' };
+  }
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(candidate)) {
+    return { valid: false, error: 'Invalid public FQDN hostname.' };
+  }
+  const urlCheck = validateTargetUrl(`https://${candidate}/`);
+  if (!urlCheck.valid || !urlCheck.parsedUrl) {
+    return { valid: false, error: urlCheck.error || 'Restricted hostname.' };
+  }
+  return { valid: true, hostname: urlCheck.parsedUrl.hostname.toLowerCase() };
+}
+
+export interface SafePublicFetchOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: BodyInit | null;
+  timeoutMs?: number;
+  maxRedirects?: number;
+  fetchFn?: typeof fetch;
+  lookupFn?: typeof dns.lookup;
+  failClosedOnDnsError?: boolean;
+}
+
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Performs an HTTP(S) fetch while enforcing SSRF URL validation and DNS checks
+ * on both the initial target and every redirect hop across the redirect chain.
+ */
+export async function safePublicFetch(
+  rawUrl: string,
+  options: SafePublicFetchOptions = {}
+): Promise<{ response: Response; finalUrl: string; redirectCount: number }> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const maxRedirects = Math.max(0, Math.min(options.maxRedirects ?? 5, 10));
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const failClosedOnDnsError = options.failClosedOnDnsError ?? true;
+
+  let currentUrl = rawUrl;
+  let currentMethod = (options.method || 'GET').toUpperCase();
+  let currentBody = options.body;
+  const currentHeaders = new Headers(options.headers || {});
+  let originBeforeRedirect: string | null = null;
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const urlCheck = validateTargetUrl(currentUrl);
+    if (!urlCheck.valid || !urlCheck.normalizedUrl || !urlCheck.parsedUrl) {
+      throw new SafeFetchError(
+        urlCheck.error || 'Invalid or disallowed target URL.',
+        urlCheck.code || 'INVALID_URL'
+      );
+    }
+
+    const dnsCheck = await verifyPublicDnsResolution(urlCheck.parsedUrl.hostname, {
+      lookupFn: options.lookupFn,
+      failClosedOnDnsError,
+    });
+    if (!dnsCheck.safe) {
+      throw new SafeFetchError(
+        dnsCheck.error || 'Target host failed SSRF DNS verification.',
+        'SSRF_BLOCKED'
+      );
+    }
+
+    if (originBeforeRedirect && urlCheck.parsedUrl.origin !== originBeforeRedirect) {
+      currentHeaders.delete('authorization');
+      currentHeaders.delete('cookie');
+      currentHeaders.delete('x-api-key');
+    }
+
+    const response = await fetchFn(urlCheck.normalizedUrl, {
+      method: currentMethod,
+      headers: currentHeaders,
+      body: currentMethod === 'GET' || currentMethod === 'HEAD' ? undefined : currentBody,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (!REDIRECT_STATUS_CODES.has(response.status)) {
+      return {
+        response,
+        finalUrl: urlCheck.normalizedUrl,
+        redirectCount: hop,
+      };
+    }
+
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => {});
+
+    if (!location || !location.trim()) {
+      throw new SafeFetchError(
+        `Redirect response (${response.status}) missing Location header.`,
+        'INVALID_URL'
+      );
+    }
+
+    if (hop >= maxRedirects) {
+      throw new SafeFetchError(
+        `Exceeded maximum redirect depth (${maxRedirects}).`,
+        'SSRF_BLOCKED'
+      );
+    }
+
+    let resolvedNext: URL;
+    try {
+      resolvedNext = new URL(location.trim(), urlCheck.normalizedUrl);
+    } catch {
+      throw new SafeFetchError('Redirect target is not a valid URL.', 'INVALID_URL');
+    }
+
+    originBeforeRedirect = urlCheck.parsedUrl.origin;
+    currentUrl = resolvedNext.href;
+    if (
+      response.status === 303 ||
+      ((response.status === 301 || response.status === 302) &&
+        currentMethod !== 'GET' &&
+        currentMethod !== 'HEAD')
+    ) {
+      currentMethod = 'GET';
+      currentBody = undefined;
+    }
+  }
+
+  throw new SafeFetchError(`Exceeded maximum redirect depth (${maxRedirects}).`, 'SSRF_BLOCKED');
 }
 
 /**

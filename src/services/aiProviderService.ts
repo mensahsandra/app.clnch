@@ -1,3 +1,5 @@
+import { getValidAccessToken } from './supabase';
+
 export type AiProviderId = 'gemini' | 'openai' | 'anthropic' | 'openrouter';
 
 export interface AiProviderSpec {
@@ -112,9 +114,19 @@ export async function verifyAiProviderKey(
   apiKey: string
 ): Promise<{ valid: boolean; message: string }> {
   try {
+    const token = await getValidAccessToken();
+    if (!token) {
+      return {
+        valid: false,
+        message: 'Please sign in to verify custom AI provider API keys.',
+      };
+    }
     const res = await fetch('/api/ai/providers/verify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({ provider, apiKey }),
     });
     const data = await res.json().catch(() => ({}));

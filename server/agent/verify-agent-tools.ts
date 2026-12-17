@@ -125,9 +125,10 @@ async function runStep2Verification() {
   };
 
   const gcResult = await registry.execute('get_context', { sessionId: 'session_demo_123' }, authContext);
+  const gcData = (gcResult.data || {}) as { opportunity?: { title?: string }; historyCount?: number };
   assert(gcResult.success, 'get_context succeeds with valid session context');
-  assert(gcResult.data?.opportunity?.title === 'Rhodes Scholarship 2026', 'get_context resolves current opportunity details');
-  assert(gcResult.data?.historyCount === 1, 'get_context includes conversation history count');
+  assert(gcData.opportunity?.title === 'Rhodes Scholarship 2026', 'get_context resolves current opportunity details');
+  assert(gcData.historyCount === 1, 'get_context includes conversation history count');
 
   // Unauthorized session access test (session belonging to another user)
   const gcUnauthorizedCall = await getContextTool.execute(
@@ -158,10 +159,15 @@ async function runStep2Verification() {
   };
 
   const gpResult = await registry.execute('get_profile', { includeVoiceProfile: true }, profileContext);
+  const gpData = (gpResult.data || {}) as {
+    userProfile?: { fullName?: string };
+    voiceProfile?: { toneSchema?: string };
+    userId?: string;
+  };
   assert(gpResult.success, 'get_profile executes for authenticated caller');
-  assert(gpResult.data?.userProfile?.fullName === 'Alice Test', 'get_profile returns correct user profile');
-  assert(gpResult.data?.voiceProfile?.toneSchema === 'Direct, clear, concise', 'get_profile returns correct voice profile');
-  assert(gpResult.data?.userId === 'user_alice_456', 'get_profile strictly isolates to context userId');
+  assert(gpData.userProfile?.fullName === 'Alice Test', 'get_profile returns correct user profile');
+  assert(gpData.voiceProfile?.toneSchema === 'Direct, clear, concise', 'get_profile returns correct voice profile');
+  assert(gpData.userId === 'user_alice_456', 'get_profile strictly isolates to context userId');
 
   // -------------------------------------------------------------
   // ASSESS_FIT TESTS
