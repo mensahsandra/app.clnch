@@ -508,7 +508,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="you@email.com"
-                            className="w-full rounded-xl py-3 pl-11 pr-4 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
+                            className="auth-form-input w-full rounded-xl py-3 pl-11 pr-4 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
                             style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
                           />
                         </div>
@@ -521,7 +521,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="Password"
-                            className="w-full rounded-xl py-3 pl-11 pr-12 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
+                            className="auth-form-input w-full rounded-xl py-3 pl-11 pr-12 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
                             style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
                           />
                           <button
@@ -530,7 +530,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                             aria-label={passwordVisible ? 'Hide password' : 'Show password'}
                             aria-pressed={passwordVisible}
                             aria-controls="auth-password"
-                            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-white/55 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#28C8F4] transition-colors cursor-pointer"
+                            className="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-md p-1 text-white/75 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#28C8F4] transition-colors cursor-pointer"
                           >
                             {passwordVisible ? (
                               <EyeOff aria-hidden="true" className="w-4 h-4" />

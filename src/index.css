@@ -443,6 +443,15 @@ input:-webkit-autofill:active {
   transition: background-color 9999s ease-in-out 0s;
 }
 
+input.auth-form-input:-webkit-autofill,
+input.auth-form-input:-webkit-autofill:hover,
+input.auth-form-input:-webkit-autofill:focus,
+input.auth-form-input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px rgba(10, 18, 16, 0.96) inset !important;
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #ffffff;
+}
+
 .no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
