@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 
 const BACKGROUND_VIDEO_SRC =
-  '/assets/aistudio/Paper_airplane_flying_over_meadow_04b0d0a7_944ecfff.mp4';
+  '/assets/aistudio/videoplayback_60e9387c.mp4';
 
 const SOCIAL_HUB = [
   { icon: Instagram, label: 'Instagram', handle: '@clnch.app', url: '#', color: 'hover:text-pink-400 hover:border-pink-400/30 hover:bg-pink-400/8' },
@@ -312,7 +312,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
     <div className="relative h-screen w-full font-sans text-white selection:bg-white/20 bg-black overflow-hidden">
 
       {/* Video background */}
-      <div className="absolute inset-0 z-0 overflow-hidden bg-[#1a2b22]">
+      <div className="absolute inset-0 z-0 overflow-hidden bg-[#0d1f35]">
         <video
           ref={videoRef}
           src={BACKGROUND_VIDEO_SRC}
@@ -376,7 +376,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
           <div
             className="absolute inset-0 z-0"
             style={{
-              backgroundColor: 'rgba(9, 20, 18, 0.44)',
+              backgroundColor: 'rgba(10, 22, 38, 0.42)',
               backdropFilter: 'blur(20px)',
               WebkitBackdropFilter: 'blur(20px)',
               mask: 'url(#clnchMask)',
