@@ -101,11 +101,18 @@ function isTokenUnexpired(expiresAtSeconds?: number): boolean {
   return expiresAtSeconds * 1000 > Date.now() + 30_000;
 }
 
+const MIN_REFRESH_COOLDOWN_MS = 15_000;
+const FAILED_REFRESH_BACKOFF_MS = 5_000;
+
 export function createAccessTokenProvider(
   authClient: Pick<typeof supabase.auth, 'getSession' | 'refreshSession'>,
-  configured: () => boolean = () => isSupabaseConfigured
+  configured: () => boolean = () => isSupabaseConfigured,
+  now: () => number = () => Date.now()
 ) {
   let inFlightRefresh: Promise<string | null> | null = null;
+  let lastRefreshedAtMs = 0;
+  let lastRefreshedToken: string | null = null;
+  let lastRefreshFailedAtMs = 0;
 
   return async function getToken(forceRefresh = false): Promise<string | null> {
     if (!configured()) return null;
@@ -118,14 +125,36 @@ export function createAccessTokenProvider(
         if (session?.access_token && isTokenUnexpired(session.expires_at)) {
           return session.access_token;
         }
+      } else if (
+        lastRefreshedToken &&
+        now() - lastRefreshedAtMs < MIN_REFRESH_COOLDOWN_MS
+      ) {
+        // Prevent serial 401 -> forceRefresh storms from rotating refresh tokens repeatedly.
+        return lastRefreshedToken;
+      }
+
+      if (
+        lastRefreshFailedAtMs > 0 &&
+        now() - lastRefreshFailedAtMs < FAILED_REFRESH_BACKOFF_MS
+      ) {
+        return null;
       }
 
       if (!inFlightRefresh) {
         inFlightRefresh = (async () => {
           try {
             const { data: refreshed } = await authClient.refreshSession();
-            return refreshed?.session?.access_token ?? null;
+            const token = refreshed?.session?.access_token ?? null;
+            if (token) {
+              lastRefreshedToken = token;
+              lastRefreshedAtMs = now();
+              lastRefreshFailedAtMs = 0;
+            } else {
+              lastRefreshFailedAtMs = now();
+            }
+            return token;
           } catch {
+            lastRefreshFailedAtMs = now();
             return null;
           } finally {
             inFlightRefresh = null;

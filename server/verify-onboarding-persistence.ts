@@ -659,9 +659,14 @@ async function runTests() {
     dedupedTokenGetter(true),
     dedupedTokenGetter(true),
   ]);
+  const serialTok = await dedupedTokenGetter(true);
   assert(
-    concurrentRefreshCount === 1 && tok1 === 'deduped-jwt' && tok2 === 'deduped-jwt' && tok3 === 'deduped-jwt',
-    'Regression (Auto-Logout): Concurrent force-refresh token calls deduplicate into a single refreshSession()'
+    concurrentRefreshCount === 1 &&
+      tok1 === 'deduped-jwt' &&
+      tok2 === 'deduped-jwt' &&
+      tok3 === 'deduped-jwt' &&
+      serialTok === 'deduped-jwt',
+    'Regression (Auto-Logout): Concurrent & serial back-to-back force-refresh calls reuse one refreshSession() within cooldown'
   );
 
   // ─────────────────────────────────────────────────────────────────────────────
