@@ -193,7 +193,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
         {/* AI Coach Chat Box */}
         <div className="card p-4 space-y-3">
           <div className="flex items-center gap-2">
-            <div className="w-6 h-6 bg-gradient-to-br from-burnt-orange to-orange-400 rounded-md flex items-center justify-center">
+            <div className="w-6 h-6 bg-gradient-to-br from-[#0066D6] to-[#18C8E8] rounded-md flex items-center justify-center">
               <PaperAirplaneIcon className="w-3.5 h-3.5 text-white" />
             </div>
             <span className="text-sm font-medium text-charcoal">AI Coach</span>

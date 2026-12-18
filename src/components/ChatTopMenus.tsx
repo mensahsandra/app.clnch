@@ -695,13 +695,13 @@ export default function ChatTopMenus({
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 linkedGoal
-                  ? 'bg-[#DCECE5]/80 text-[#173B35] border border-[#B9D5D0] hover:bg-[#DCECE5]'
+                  ? 'bg-[#E5F3FC]/90 text-[#004B9E] border border-[#8CCCF2] hover:bg-[#D4ECFA]'
                   : 'bg-cream-fill text-charcoal/80 hover:text-charcoal hover:bg-card-white border border-card-border'
               }`}
             >
               <Flag
                 className={`w-3.5 h-3.5 shrink-0 ${
-                  linkedGoal ? 'text-[#244B3F]' : 'text-slate'
+                  linkedGoal ? 'text-[#0066D6]' : 'text-slate'
                 }`}
                 aria-hidden="true"
               />
@@ -893,7 +893,7 @@ export default function ChatTopMenus({
                   <span>Workspace Context</span>
                 </span>
                 {showArtifacts && activeDrawerTab === 'context' && (
-                  <Check className="w-3.5 h-3.5 text-[#164A33]" />
+                  <Check className="w-3.5 h-3.5 text-[#0066D6]" />
                 )}
               </button>
 
@@ -941,14 +941,14 @@ export default function ChatTopMenus({
                 }`}
               >
                 <span className="flex items-center gap-2.5">
-                  <ListChecks className="w-4 h-4 text-[#164A33]" />
+                  <ListChecks className="w-4 h-4 text-[#0066D6]" />
                   <span>Checklist</span>
                 </span>
                 {checklistProgressLabel && (
                   <span
                     className={`text-[11px] font-semibold tabular-nums ${
                       checklistProgressLabel === 'Complete'
-                        ? 'text-[#164A33]'
+                        ? 'text-[#1E824C]'
                         : 'text-burnt-orange'
                     }`}
                   >

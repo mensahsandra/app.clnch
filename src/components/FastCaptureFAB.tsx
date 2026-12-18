@@ -248,10 +248,10 @@ export default function FastCaptureFAB() {
         title="Bring to CLNCH"
         className="fixed bottom-6 right-6 z-[155] w-14 h-14 rounded-full active:scale-95 flex items-center justify-center group text-white shadow-lg transition-all duration-150 hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 cursor-pointer"
         style={{
-          backgroundColor: modalOpen ? '#173B35' : 'var(--color-primary, #244B3F)',
+          backgroundColor: modalOpen ? '#003F8A' : 'var(--color-primary, #0066D6)',
           boxShadow: modalOpen
-            ? '0 8px 24px rgba(23, 59, 53, 0.28)'
-            : '0 6px 20px rgba(23, 59, 53, 0.22)',
+            ? '0 8px 24px rgba(0, 102, 214, 0.34)'
+            : '0 6px 20px rgba(0, 102, 214, 0.26)',
         }}
       >
         <Plus

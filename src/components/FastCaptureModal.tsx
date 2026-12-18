@@ -741,10 +741,10 @@ export default function FastCaptureModal({
       <div className="flex items-start gap-2.5">
         <div className="mt-0.5 flex-shrink-0">
           {stepState === 'done' && (
-            <CheckCircle2 className="w-4 h-4 text-[#215B52]" strokeWidth={2} />
+            <CheckCircle2 className="w-4 h-4 text-[#0066D6]" strokeWidth={2} />
           )}
           {stepState === 'active' && (
-            <Loader2 className="w-4 h-4 text-[#215B52] animate-spin" strokeWidth={2} />
+            <Loader2 className="w-4 h-4 text-[#0066D6] animate-spin" strokeWidth={2} />
           )}
           {stepState === 'error' && (
             <AlertCircle className="w-4 h-4 text-[#8E3A24]" strokeWidth={2} />
@@ -863,7 +863,7 @@ export default function FastCaptureModal({
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close capture note"
-            className="absolute top-3.5 right-7 z-20 w-7 h-7 rounded-md flex items-center justify-center text-[#6B726B] hover:text-[#252C27] hover:bg-[#ECE4D2]/80 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] disabled:opacity-40 cursor-pointer"
+            className="absolute top-3.5 right-7 z-20 w-7 h-7 rounded-md flex items-center justify-center text-[#6B726B] hover:text-[#252C27] hover:bg-[#ECE4D2]/80 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] disabled:opacity-40 cursor-pointer"
           >
             <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
@@ -876,7 +876,7 @@ export default function FastCaptureModal({
                   type="button"
                   onClick={() => setShowHowItWorks(false)}
                   aria-label="Back to capture options"
-                  className="w-7 h-7 -ml-1.5 rounded-md flex items-center justify-center text-[#5D655E] hover:text-[#252C27] hover:bg-[#ECE4D2]/80 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                  className="w-7 h-7 -ml-1.5 rounded-md flex items-center justify-center text-[#5D655E] hover:text-[#252C27] hover:bg-[#ECE4D2]/80 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" strokeWidth={1.7} />
                 </button>
@@ -900,7 +900,7 @@ export default function FastCaptureModal({
 
                 {/* Step 1 */}
                 <div className="rounded-xl border border-[#E2D9C7] bg-[#F6EFE0]/70 p-3 space-y-1">
-                  <p className="text-[12.5px] font-semibold text-[#215B52]">
+                  <p className="text-[12.5px] font-semibold text-[#0066D6]">
                     1. Bring anything in
                   </p>
                   <p className="text-[12.5px] text-[#3E453F] leading-relaxed">
@@ -910,30 +910,30 @@ export default function FastCaptureModal({
 
                 {/* Step 2 */}
                 <div className="rounded-xl border border-[#E2D9C7] bg-[#F6EFE0]/70 p-3 space-y-1.5">
-                  <p className="text-[12.5px] font-semibold text-[#215B52]">
+                  <p className="text-[12.5px] font-semibold text-[#0066D6]">
                     2. Let CLNCH make it easier to…
                   </p>
                   <ul className="space-y-1.5 text-[12px] text-[#3E453F] leading-snug">
                     <li className="flex items-start gap-2">
-                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#215B52] flex-shrink-0" />
+                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#0066D6] flex-shrink-0" />
                       <span>
                         <strong className="font-medium text-[#252C27]">Remember why it matters</strong> — save your quick reason before moving on.
                       </span>
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#215B52] flex-shrink-0" />
+                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#0066D6] flex-shrink-0" />
                       <span>
                         <strong className="font-medium text-[#252C27]">Pull out key details</strong> — extract deadlines, requirements, and context automatically.
                       </span>
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#215B52] flex-shrink-0" />
+                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#0066D6] flex-shrink-0" />
                       <span>
                         <strong className="font-medium text-[#252C27]">Pick up right in chat</strong> — open a focused thread ready to assess fit or take action.
                       </span>
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#215B52] flex-shrink-0" />
+                      <span className="mt-1 w-1.5 h-1.5 rounded-full bg-[#0066D6] flex-shrink-0" />
                       <span>
                         <strong className="font-medium text-[#252C27]">Recover it later</strong> — keep links, ideas, and active goals connected in one place.
                       </span>
@@ -946,7 +946,7 @@ export default function FastCaptureModal({
                 <button
                   type="button"
                   onClick={() => setShowHowItWorks(false)}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#215B52] hover:bg-[#194941] text-white text-[14px] font-medium shadow-[0_2px_8px_rgba(33,91,82,0.18)] transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#0066D6] hover:bg-[#0052B0] text-white text-[14px] font-medium shadow-[0_2px_8px_rgba(0,102,214,0.22)] transition-colors cursor-pointer"
                 >
                   Got it
                 </button>
@@ -962,7 +962,7 @@ export default function FastCaptureModal({
                   onClick={() => setShowHowItWorks(true)}
                   aria-label="How fast capture works"
                   title="How it works"
-                  className="w-7 h-7 -ml-1 mt-0.5 rounded-full flex items-center justify-center flex-shrink-0 text-[#215B52] hover:text-[#194941] hover:bg-[#ECE4D2]/85 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                  className="w-7 h-7 -ml-1 mt-0.5 rounded-full flex items-center justify-center flex-shrink-0 text-[#0066D6] hover:text-[#0052B0] hover:bg-[#E5F3FC]/85 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] cursor-pointer"
                 >
                   <HelpCircle className="w-[18px] h-[18px]" strokeWidth={1.7} />
                 </button>
@@ -991,7 +991,7 @@ export default function FastCaptureModal({
                       key={option.id}
                       type="button"
                       onClick={() => handleChooseOption(option.id)}
-                      className={`group w-full flex items-center gap-3 px-2.5 py-2 rounded-[12px] border text-left text-[14.5px] font-semibold text-[#252C27] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer ${option.cardClass}`}
+                      className={`group w-full flex items-center gap-3 px-2.5 py-2 rounded-[12px] border text-left text-[14.5px] font-semibold text-[#252C27] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] cursor-pointer ${option.cardClass}`}
                     >
                       <span
                         className={`w-8 h-8 rounded-[9px] flex items-center justify-center flex-shrink-0 ${option.iconBgClass} ${option.iconTextClass}`}
@@ -1011,7 +1011,7 @@ export default function FastCaptureModal({
                 <button
                   type="button"
                   onClick={handlePasteAnythingClick}
-                  className="w-full flex items-center gap-3 px-2 py-1.5 -mx-2 rounded-[12px] text-left hover:bg-[#EFE8D7]/80 active:bg-[#E9E0CB] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                  className="w-full flex items-center gap-3 px-2 py-1.5 -mx-2 rounded-[12px] text-left hover:bg-[#EFE8D7]/80 active:bg-[#E9E0CB] transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] cursor-pointer"
                 >
                   <span
                     className="w-9 h-9 rounded-[10px] bg-[#E2EAD7] text-[#3F5B31] flex items-center justify-center flex-shrink-0"
@@ -1128,7 +1128,7 @@ export default function FastCaptureModal({
                       {progressState.extraction ? (
                         <>
                           <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-[#215B52]">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-[#0066D6]">
                               <Ticket className="w-3 h-3" aria-hidden="true" />
                               {formatCaptureCategoryLabel(progressState.extraction.category)}
                             </span>
@@ -1155,13 +1155,13 @@ export default function FastCaptureModal({
                             <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[11.5px] text-[#5D655E]">
                               {progressState.extraction.deadline && (
                                 <span className="inline-flex items-center gap-1">
-                                  <Calendar className="w-3 h-3 text-[#215B52]" />
+                                  <Calendar className="w-3 h-3 text-[#0066D6]" />
                                   {progressState.extraction.deadline}
                                 </span>
                               )}
                               {progressState.extraction.location && (
                                 <span className="inline-flex items-center gap-1">
-                                  <MapPin className="w-3 h-3 text-[#215B52]" />
+                                  <MapPin className="w-3 h-3 text-[#0066D6]" />
                                   {progressState.extraction.location}
                                 </span>
                               )}
@@ -1184,7 +1184,7 @@ export default function FastCaptureModal({
                       ) : (
                         <>
                           {(progressState.preview?.siteName || progressState.preview?.author) && (
-                            <p className="text-[11px] font-medium uppercase tracking-wide text-[#215B52]">
+                            <p className="text-[11px] font-medium uppercase tracking-wide text-[#0066D6]">
                               {progressState.preview.author || progressState.preview.siteName}
                             </p>
                           )}
@@ -1212,7 +1212,7 @@ export default function FastCaptureModal({
 
                       {progressState.stage === 'complete' && (
                         <div className="pt-1.5 mt-1 border-t border-[#EAE2D1] flex items-center gap-1.5 text-[11px]">
-                          <Target className="w-3.5 h-3.5 text-[#215B52] flex-shrink-0" aria-hidden="true" />
+                          <Target className="w-3.5 h-3.5 text-[#0066D6] flex-shrink-0" aria-hidden="true" />
                           {progressState.matchedGoal ? (
                             <span className="text-[#252C27]">
                               Linked to <strong className="font-semibold">{progressState.matchedGoal.title}</strong>
@@ -1252,7 +1252,7 @@ export default function FastCaptureModal({
                           onOpenChat?.(progressState.sessionId);
                         }
                       }}
-                      className="w-full py-2.5 px-4 rounded-xl bg-[#215B52] hover:bg-[#194941] active:scale-[0.99] text-white text-[14px] font-medium shadow-[0_2px_8px_rgba(33,91,82,0.18)] transition-all flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#215B52] cursor-pointer"
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#0066D6] hover:bg-[#0052B0] active:scale-[0.99] text-white text-[14px] font-medium shadow-[0_2px_8px_rgba(0,102,214,0.22)] transition-all flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066D6] cursor-pointer"
                     >
                       <span>View in chat</span>
                       <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
@@ -1261,7 +1261,7 @@ export default function FastCaptureModal({
                     <button
                       type="button"
                       onClick={handleBackToHomeMenu}
-                      className="w-full py-2 px-4 rounded-xl border border-[#DDD4C2] bg-[#F0E9D8]/70 hover:bg-[#E7DEC9] text-[#252C27] text-[13.5px] font-medium transition-colors flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#215B52] cursor-pointer"
+                      className="w-full py-2 px-4 rounded-xl border border-[#DDD4C2] bg-[#F0E9D8]/70 hover:bg-[#E7DEC9] text-[#252C27] text-[13.5px] font-medium transition-colors flex items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066D6] cursor-pointer"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Back</span>
@@ -1274,7 +1274,7 @@ export default function FastCaptureModal({
                     <button
                       type="button"
                       onClick={handleEditAndRetry}
-                      className="w-full py-2.5 px-4 rounded-xl bg-[#215B52] hover:bg-[#194941] text-white text-[13.5px] font-medium transition-colors cursor-pointer"
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#0066D6] hover:bg-[#0052B0] text-white text-[13.5px] font-medium transition-colors cursor-pointer"
                     >
                       Edit &amp; try again
                     </button>
@@ -1293,7 +1293,7 @@ export default function FastCaptureModal({
                   <button
                     type="button"
                     disabled
-                    className="w-full py-2.5 px-4 rounded-xl bg-[#215B52]/70 text-white text-[13.5px] font-medium flex items-center justify-center gap-2 cursor-not-allowed"
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#8BBCEB] text-white text-[13.5px] font-medium flex items-center justify-center gap-2 cursor-not-allowed"
                   >
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                     <span>
@@ -1322,7 +1322,7 @@ export default function FastCaptureModal({
                   }}
                   disabled={isSubmitting}
                   aria-label="Back to capture options"
-                  className="w-7 h-7 -ml-1.5 rounded-md flex items-center justify-center text-[#5D655E] hover:text-[#252C27] hover:bg-[#ECE4D2]/80 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                  className="w-7 h-7 -ml-1.5 rounded-md flex items-center justify-center text-[#5D655E] hover:text-[#252C27] hover:bg-[#ECE4D2]/80 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4" strokeWidth={1.7} />
                 </button>
@@ -1348,8 +1348,8 @@ export default function FastCaptureModal({
                   onDrop={handleDrop}
                   className={`relative rounded-xl border transition-colors ${
                     isDragging
-                      ? 'border-[#215B52] bg-[#EBF3EE]'
-                      : 'border-[#DDD4C2] bg-[#FBF9F3] focus-within:border-[#215B52]'
+                      ? 'border-[#0066D6] bg-[#E5F3FC]'
+                      : 'border-[#DDD4C2] bg-[#FBF9F3] focus-within:border-[#0066D6]'
                   }`}
                 >
                   <textarea
@@ -1373,7 +1373,7 @@ export default function FastCaptureModal({
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[#43532B] hover:text-[#215B52] hover:bg-[#EFE8D7] transition-colors focus-visible:outline-2 focus-visible:outline-[#215B52] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[#004B9E] hover:text-[#0066D6] hover:bg-[#E5F3FC] transition-colors focus-visible:outline-2 focus-visible:outline-[#0066D6] cursor-pointer"
                       >
                         <Upload className="w-3 h-3" strokeWidth={1.6} aria-hidden="true" />
                         <span>Upload</span>
@@ -1406,7 +1406,7 @@ export default function FastCaptureModal({
                             className="w-5 h-5 rounded object-cover flex-shrink-0"
                           />
                         ) : (
-                          <FileText className="w-3.5 h-3.5 text-[#215B52] flex-shrink-0" />
+                          <FileText className="w-3.5 h-3.5 text-[#0066D6] flex-shrink-0" />
                         )}
                         <span className="truncate max-w-[140px]">{item.name}</span>
                         <button
@@ -1443,7 +1443,7 @@ export default function FastCaptureModal({
                       }
                     }}
                     placeholder={kindMeta.whyPlaceholder}
-                    className="w-full rounded-xl border border-[#DDD4C2] bg-[#FBF9F3] px-3 py-2.5 text-[13.5px] leading-relaxed text-[#252C27] placeholder:text-[#848B84] focus:outline-none focus:border-[#215B52] resize-none transition-colors"
+                    className="w-full rounded-xl border border-[#DDD4C2] bg-[#FBF9F3] px-3 py-2.5 text-[13.5px] leading-relaxed text-[#252C27] placeholder:text-[#848B84] focus:outline-none focus:border-[#0066D6] resize-none transition-colors"
                   />
                 </div>
 
@@ -1464,10 +1464,10 @@ export default function FastCaptureModal({
                       aria-expanded={showReasonIdeas}
                       aria-label="Suggest reasons why it matters"
                       title="Suggest reasons why it matters"
-                      className={`inline-flex items-center justify-center w-7 h-7 rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer ${
+                      className={`inline-flex items-center justify-center w-7 h-7 rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] cursor-pointer ${
                         showReasonIdeas
-                          ? 'bg-[#DCEAE3] text-[#1D4E46] border-[#9EC5B9]'
-                          : 'bg-[#F0E9D8] text-[#43532B] border-[#DDD4C2] hover:border-[#BFC9B2] hover:text-[#215B52]'
+                          ? 'bg-[#E5F3FC] text-[#004B9E] border-[#8CCCF2]'
+                          : 'bg-[#F0E9D8] text-[#43532B] border-[#DDD4C2] hover:border-[#8CCCF2] hover:text-[#0066D6]'
                       }`}
                     >
                       <Lightbulb className="w-3.5 h-3.5" strokeWidth={1.7} />
@@ -1479,7 +1479,7 @@ export default function FastCaptureModal({
                         type="button"
                         aria-pressed={true}
                         onClick={() => toggleTag(tag)}
-                        className="rounded-full px-3 py-1 text-[12px] font-medium border bg-[#DCEAE3] text-[#1D4E46] border-[#9EC5B9] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer"
+                        className="rounded-full px-3 py-1 text-[12px] font-medium border bg-[#E5F3FC] text-[#004B9E] border-[#8CCCF2] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] cursor-pointer"
                       >
                         {tag}
                       </button>
@@ -1499,7 +1499,7 @@ export default function FastCaptureModal({
                         <button
                           type="button"
                           onClick={() => setReasonIdeas(pickRandomReasonIdeas(6))}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#215B52] hover:text-[#194941] cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0066D6] hover:text-[#0052B0] cursor-pointer"
                         >
                           <Shuffle className="w-3 h-3" />
                           <span>More</span>
@@ -1514,10 +1514,10 @@ export default function FastCaptureModal({
                               type="button"
                               aria-pressed={isSelected}
                               onClick={() => toggleTag(idea)}
-                              className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium border transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#215B52] cursor-pointer ${
+                              className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium border transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0066D6] cursor-pointer ${
                                 isSelected
-                                  ? 'bg-[#DCEAE3] text-[#1D4E46] border-[#9EC5B9]'
-                                  : 'bg-[#FBF9F3] text-[#4F5751] border-[#DDD4C2] hover:border-[#9EC5B9] hover:text-[#252C27]'
+                                  ? 'bg-[#E5F3FC] text-[#004B9E] border-[#8CCCF2]'
+                                  : 'bg-[#FBF9F3] text-[#4F5751] border-[#DDD4C2] hover:border-[#8CCCF2] hover:text-[#252C27]'
                               }`}
                             >
                               {idea}
@@ -1535,14 +1535,14 @@ export default function FastCaptureModal({
                       htmlFor="capture-goal-select"
                       className="flex items-center gap-1.5 text-[12px] font-medium text-[#252C27]"
                     >
-                      <Target className="w-3.5 h-3.5 text-[#215B52]" aria-hidden="true" />
+                      <Target className="w-3.5 h-3.5 text-[#0066D6]" aria-hidden="true" />
                       <span>Goal</span>
                     </label>
                     <select
                       id="capture-goal-select"
                       value={goalChoice}
                       onChange={(e) => setGoalChoice(e.target.value)}
-                      className="w-full rounded-xl border border-[#DDD4C2] bg-[#FBF9F3] px-3 py-2 text-[12.5px] text-[#252C27] focus:outline-none focus:border-[#215B52] transition-colors cursor-pointer"
+                      className="w-full rounded-xl border border-[#DDD4C2] bg-[#FBF9F3] px-3 py-2 text-[12.5px] text-[#252C27] focus:outline-none focus:border-[#0066D6] transition-colors cursor-pointer"
                     >
                       <option value="auto">Auto-match (only if it fits an active goal)</option>
                       <option value="none">Keep unlinked</option>
@@ -1562,12 +1562,12 @@ export default function FastCaptureModal({
                 )}
               </div>
 
-              {/* Primary Teal CTA at the Bottom */}
+              {/* Primary CLNCH Blue CTA at the Bottom */}
               <div className="pt-3 flex-shrink-0">
                 <button
                   type="submit"
                   disabled={!canKeep || isSubmitting}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#215B52] hover:bg-[#194941] active:scale-[0.99] text-white text-[14px] font-medium shadow-[0_2px_8px_rgba(33,91,82,0.18)] transition-all disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#215B52] cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#0066D6] hover:bg-[#0052B0] active:scale-[0.99] text-white text-[14px] font-medium shadow-[0_2px_8px_rgba(0,102,214,0.22)] transition-all disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066D6] cursor-pointer"
                 >
                   {isSubmitting && (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

@@ -365,7 +365,7 @@ export default function ProfilePage() {
                 className="w-14 h-14 rounded-2xl object-cover object-top border border-card-border shrink-0"
               />
             ) : (
-              <div className="w-14 h-14 rounded-2xl bg-[#082820] text-white flex items-center justify-center font-bold text-lg shrink-0">
+              <div className="w-14 h-14 rounded-2xl bg-[#0066D6] text-white flex items-center justify-center font-bold text-lg shrink-0">
                 {initials}
               </div>
             )}
@@ -413,9 +413,9 @@ export default function ProfilePage() {
               <button
                 type="button"
                 onClick={() => toggleKnowledgeView(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#d8d3c8] bg-[#faf7f2] hover:bg-[#f2ede3] text-xs font-semibold text-[#082820] transition-colors cursor-pointer shadow-2xs"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#8CCCF2] bg-[#E5F3FC]/75 hover:bg-[#D4ECFA] text-xs font-semibold text-[#004B9E] transition-colors cursor-pointer shadow-2xs"
               >
-                <Settings className="w-4 h-4 text-[#082820]" />
+                <Settings className="w-4 h-4 text-[#0066D6]" />
                 <span>Knowledge</span>
               </button>
             )}
@@ -584,7 +584,7 @@ export default function ProfilePage() {
                           href={`/u/${resolvedPublicHandle}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#014870] hover:underline"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#0066D6] hover:underline"
                         >
                           <span>View public card</span>
                           <ExternalLink className="w-3 h-3" />
@@ -617,7 +617,7 @@ export default function ProfilePage() {
                               type="checkbox"
                               checked={profile.showEmailOnCard}
                               onChange={(e) => updateProfile({ showEmailOnCard: e.target.checked })}
-                              className="w-4 h-4 rounded border-card-border accent-[#082820] cursor-pointer"
+                              className="w-4 h-4 rounded border-card-border accent-[#0066D6] cursor-pointer"
                             />
                             <span>Display verified email on card back ({user.email})</span>
                           </label>
@@ -627,7 +627,7 @@ export default function ProfilePage() {
                             type="checkbox"
                             checked={profile.showLocationOnCard}
                             onChange={(e) => updateProfile({ showLocationOnCard: e.target.checked })}
-                            className="w-4 h-4 rounded border-card-border accent-[#082820] cursor-pointer"
+                            className="w-4 h-4 rounded border-card-border accent-[#0066D6] cursor-pointer"
                           />
                           <span>
                             Display location on card back
@@ -643,7 +643,7 @@ export default function ProfilePage() {
                         onClick={async () => {
                           await persistAndReport(undefined, 'Identity updated');
                         }}
-                        className="px-4 py-2 rounded-lg bg-[#082820] text-white text-xs font-semibold cursor-pointer"
+                        className="px-4 py-2 rounded-lg bg-[#0066D6] hover:bg-[#0052B0] text-white text-xs font-semibold transition-colors cursor-pointer"
                       >
                         Save Identity
                       </button>
@@ -673,7 +673,7 @@ export default function ProfilePage() {
                   <div className="px-5 pb-5 pt-3 border-t border-[#ece5d9] bg-white space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#f7f5ef] border border-[#eae4d8]">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <FileText className="w-4 h-4 text-[#082820] shrink-0" />
+                        <FileText className="w-4 h-4 text-[#0066D6] shrink-0" />
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-charcoal truncate">
                             {profile.cvFileName || 'No resume uploaded yet'}
@@ -732,7 +732,7 @@ export default function ProfilePage() {
                           {profile.skills.map((skill) => (
                             <span
                               key={skill}
-                              className="px-2.5 py-1 rounded-md bg-[#edf1ef] text-[#082820] text-xs font-medium"
+                              className="px-2.5 py-1 rounded-md bg-[#E5F3FC] text-[#004B9E] text-xs font-medium"
                             >
                               {skill}
                             </span>
@@ -755,7 +755,7 @@ export default function ProfilePage() {
                             'Profile updated'
                           );
                         }}
-                        className="px-4 py-2 rounded-lg bg-[#082820] text-white text-xs font-semibold cursor-pointer"
+                        className="px-4 py-2 rounded-lg bg-[#0066D6] hover:bg-[#0052B0] text-white text-xs font-semibold transition-colors cursor-pointer"
                       >
                         Save Professional Profile
                       </button>
@@ -801,7 +801,7 @@ export default function ProfilePage() {
                             });
                             setIsNewExp(true);
                           }}
-                          className="text-xs font-semibold text-[#082820] hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                         >
                           + Add role
                         </button>
@@ -854,7 +854,7 @@ export default function ProfilePage() {
                             });
                             setIsNewEdu(true);
                           }}
-                          className="text-xs font-semibold text-[#082820] hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                         >
                           + Add education
                         </button>
@@ -917,7 +917,7 @@ export default function ProfilePage() {
                         return (
                           <span
                             key={catId}
-                            className="px-2.5 py-1 rounded-md bg-[#082820] text-white text-xs font-medium"
+                            className="px-2.5 py-1 rounded-md bg-[#0066D6] text-white text-xs font-medium"
                           >
                             {found?.label || catId}
                           </span>
@@ -926,7 +926,7 @@ export default function ProfilePage() {
                       {profile.opportunityTypes.map((opp) => (
                         <span
                           key={opp}
-                          className="px-2.5 py-1 rounded-md bg-[#edf4ef] text-[#082820] border border-[#082820]/20 text-xs font-medium"
+                          className="px-2.5 py-1 rounded-md bg-[#E5F3FC] text-[#004B9E] border border-[#8CCCF2] text-xs font-medium"
                         >
                           {opp}
                         </span>
@@ -938,7 +938,7 @@ export default function ProfilePage() {
                     <button
                       type="button"
                       onClick={() => setEditingGoals(true)}
-                      className="text-xs font-semibold text-[#082820] hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                     >
                       Edit goals &amp; opportunity interests
                     </button>
@@ -967,14 +967,14 @@ export default function ProfilePage() {
                   <div className="px-5 pb-5 pt-4 border-t border-[#ece5d9] bg-white space-y-4">
                     <div className="rounded-xl border border-[#ebe6da] bg-[#fbfaf6] p-4 space-y-4">
                       <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-                        <div className="px-4 py-2.5 rounded-xl bg-[#082820] text-white text-center shadow-xs">
+                        <div className="px-4 py-2.5 rounded-xl bg-[#0066D6] text-white text-center shadow-xs">
                           <p className="text-xs font-bold">{fullName}</p>
-                          <p className="text-[10px] text-white/75">
+                          <p className="text-[10px] text-white/80">
                             {locationDisplay || 'Profile Anchor'}
                           </p>
                         </div>
 
-                        <div className="hidden sm:block flex-1 h-px bg-gradient-to-r from-[#082820]/40 via-burnt-orange/40 to-[#082820]/40" />
+                        <div className="hidden sm:block flex-1 h-px bg-gradient-to-r from-[#0066D6]/45 via-[#18A4E0]/45 to-[#14D6B8]/45" />
 
                         <div className="grid grid-cols-2 gap-2.5 flex-shrink-0 w-full sm:w-auto">
                           <div className="px-3 py-2 rounded-lg bg-white border border-card-border text-xs">
@@ -1024,7 +1024,7 @@ export default function ProfilePage() {
                       <button
                         type="button"
                         onClick={() => navigate('/settings?tab=memory-map')}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#082820] hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                       >
                         <Network className="w-3.5 h-3.5" />
                         <span>Open full Memory Map</span>
@@ -1042,13 +1042,13 @@ export default function ProfilePage() {
             <section className="bg-card-white border border-card-border rounded-2xl p-5 sm:p-6 shadow-xs space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Target className="w-4 h-4 text-[#082820]" />
+                  <Target className="w-4 h-4 text-[#0066D6]" />
                   <h2 className="text-sm font-bold text-charcoal">Goals</h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditingGoals(true)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#082820] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   <span>Edit</span>
@@ -1070,7 +1070,7 @@ export default function ProfilePage() {
                         return (
                           <span
                             key={catId}
-                            className="px-3 py-1 rounded-lg bg-[#082820] text-white text-xs font-semibold"
+                            className="px-3 py-1 rounded-lg bg-[#0066D6] text-white text-xs font-semibold"
                           >
                             {found?.label || catId}
                           </span>
@@ -1088,7 +1088,7 @@ export default function ProfilePage() {
                         {profile.opportunityTypes.map((opp) => (
                           <span
                             key={opp}
-                            className="px-2.5 py-1 rounded-lg bg-[#edf4ef] text-[#082820] border border-[#082820]/15 text-xs font-medium"
+                            className="px-2.5 py-1 rounded-lg bg-[#E5F3FC] text-[#004B9E] border border-[#8CCCF2] text-xs font-medium"
                           >
                             {opp}
                           </span>
@@ -1110,7 +1110,7 @@ export default function ProfilePage() {
             <section className="bg-card-white border border-card-border rounded-2xl p-5 sm:p-6 shadow-xs space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Briefcase className="w-4 h-4 text-[#082820]" />
+                  <Briefcase className="w-4 h-4 text-[#0066D6]" />
                   <h2 className="text-sm font-bold text-charcoal">Experience</h2>
                 </div>
                 <button
@@ -1126,7 +1126,7 @@ export default function ProfilePage() {
                     });
                     setIsNewExp(true);
                   }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#082820] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add experience</span>
@@ -1184,7 +1184,7 @@ export default function ProfilePage() {
             <section className="bg-card-white border border-card-border rounded-2xl p-5 sm:p-6 shadow-xs space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <GraduationCap className="w-4 h-4 text-[#082820]" />
+                  <GraduationCap className="w-4 h-4 text-[#0066D6]" />
                   <h2 className="text-sm font-bold text-charcoal">Education</h2>
                 </div>
                 <button
@@ -1200,7 +1200,7 @@ export default function ProfilePage() {
                     });
                     setIsNewEdu(true);
                   }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#082820] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add education</span>
@@ -1258,13 +1258,13 @@ export default function ProfilePage() {
             <section className="bg-card-white border border-card-border rounded-2xl p-5 sm:p-6 shadow-xs space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Link2 className="w-4 h-4 text-[#082820]" />
+                  <Link2 className="w-4 h-4 text-[#0066D6]" />
                   <h2 className="text-sm font-bold text-charcoal">Handles</h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditingHandles(true)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#082820] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   <span>Edit handles</span>
@@ -1304,7 +1304,7 @@ export default function ProfilePage() {
                     href={h.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-2 p-3 rounded-xl bg-cream border border-card-border hover:border-[#082820]/40 transition-colors"
+                    className="flex items-center justify-between gap-2 p-3 rounded-xl bg-cream border border-card-border hover:border-[#0066D6]/45 transition-colors"
                   >
                     <div className="min-w-0">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-slate">
@@ -1328,7 +1328,7 @@ export default function ProfilePage() {
             <section className="bg-card-white border border-card-border rounded-2xl p-5 sm:p-6 shadow-xs space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <StickyNote className="w-4 h-4 text-[#082820]" />
+                  <StickyNote className="w-4 h-4 text-[#0066D6]" />
                   <h2 className="text-sm font-bold text-charcoal">Notes</h2>
                 </div>
                 <span className="text-[11px] text-slate">Personal context &amp; reminders</span>
@@ -1339,7 +1339,7 @@ export default function ProfilePage() {
                 value={notesDraft}
                 onChange={(e) => setNotesDraft(e.target.value)}
                 placeholder="Keep personal notes about your applications, story angles, references, or target programmes..."
-                className="w-full rounded-xl bg-cream border border-card-border p-3.5 text-xs text-charcoal placeholder:text-slate/55 focus:outline-none focus:border-[#082820] resize-y"
+                className="w-full rounded-xl bg-cream border border-card-border p-3.5 text-xs text-charcoal placeholder:text-slate/55 focus:outline-none focus:border-[#0066D6] resize-y"
               />
 
               <div className="flex justify-end">
@@ -1348,7 +1348,7 @@ export default function ProfilePage() {
                   onClick={async () => {
                     await persistAndReport({ profilePatch: { notes: notesDraft } }, 'Notes saved');
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#082820] text-white text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0066D6] hover:bg-[#0052B0] text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Save notes</span>
@@ -1391,10 +1391,10 @@ export default function ProfilePage() {
                           : [...profile.goalCategories, track.id];
                         updateProfile({ goalCategories: next });
                       }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
                         active
-                          ? 'bg-[#082820] text-white border-[#082820]'
-                          : 'bg-cream text-charcoal border-card-border'
+                          ? 'bg-[#0066D6] text-white border-[#0066D6]'
+                          : 'bg-cream text-charcoal border-card-border hover:border-[#8CCCF2]'
                       }`}
                     >
                       {track.label}
@@ -1421,10 +1421,10 @@ export default function ProfilePage() {
                           : [...profile.opportunityTypes, opp];
                         updateProfile({ opportunityTypes: next });
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
                         active
-                          ? 'bg-[#edf4ef] text-[#082820] border-[#082820]'
-                          : 'bg-white text-slate border-card-border'
+                          ? 'bg-[#E5F3FC] text-[#004B9E] border-[#0066D6]'
+                          : 'bg-white text-slate border-card-border hover:border-[#8CCCF2]'
                       }`}
                     >
                       {opp}
@@ -1472,7 +1472,7 @@ export default function ProfilePage() {
                   const ok = await persistAndReport({ profilePatch: { goals: synthesized } }, 'Goals updated');
                   if (ok) setEditingGoals(false);
                 }}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#082820] text-white cursor-pointer"
+                className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#0066D6] hover:bg-[#0052B0] text-white transition-colors cursor-pointer"
               >
                 Save Goals
               </button>
@@ -1540,7 +1540,7 @@ export default function ProfilePage() {
                   const ok = await persistAndReport(undefined, 'Handles saved');
                   if (ok) setEditingHandles(false);
                 }}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#082820] text-white cursor-pointer"
+                className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#0066D6] hover:bg-[#0052B0] text-white transition-colors cursor-pointer"
               >
                 Save Handles
               </button>
@@ -1637,7 +1637,7 @@ export default function ProfilePage() {
                     const ok = await persistAndReport({ profilePatch: { experiences: nextList } }, 'Experience saved');
                     if (ok) setEditingExp(null);
                   }}
-                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#082820] text-white disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#0066D6] hover:bg-[#0052B0] text-white disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   Save
                 </button>
@@ -1735,7 +1735,7 @@ export default function ProfilePage() {
                     const ok = await persistAndReport({ profilePatch: { educations: nextList } }, 'Education saved');
                     if (ok) setEditingEdu(null);
                   }}
-                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#082820] text-white disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#0066D6] hover:bg-[#0052B0] text-white disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   Save
                 </button>

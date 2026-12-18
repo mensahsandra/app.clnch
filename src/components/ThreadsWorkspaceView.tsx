@@ -1702,7 +1702,7 @@ export default function ThreadsWorkspaceView({
                     {currentState.decisions.map((d) => {
                       const badge =
                         d.outcome === 'decided'
-                          ? 'bg-[#DCECE5] text-[#173B35]'
+                          ? 'bg-[#E5F3FC] text-[#004B9E]'
                           : d.outcome === 'revisit'
                             ? 'bg-[#FDF0E2] text-[#9E6122]'
                             : 'bg-[#E9F2FC] text-[#1D548C]';

@@ -293,14 +293,14 @@ export default function MemoryMapPage() {
                       r={radius}
                       fill={
                         isCentral
-                          ? 'var(--color-primary, #244B3F)'
+                          ? 'var(--color-primary, #0066D6)'
                           : isSelected
                           ? 'var(--color-warm-accent, #D18A45)'
                           : 'var(--color-card-white, #FFFFFF)'
                       }
                       stroke={
                         isSelected
-                          ? 'var(--color-charcoal, #173B35)'
+                          ? 'var(--color-charcoal, #0F294A)'
                           : 'var(--color-card-border, #D8DED6)'
                       }
                       strokeWidth={isSelected ? 2 : 1.5}

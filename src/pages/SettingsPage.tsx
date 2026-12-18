@@ -337,8 +337,8 @@ export default function SettingsPage() {
     {
       id: 'warm',
       label: 'Warm Editorial',
-      description: 'Default. Warm paper & forest sage.',
-      swatches: ['#F7F6F0', '#E9EEE8', '#244B3F'],
+      description: 'Default. Warm paper & CLNCH blue.',
+      swatches: ['#F7F6F0', '#E5F3FC', '#0066D6'],
     },
     {
       id: 'forest',

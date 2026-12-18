@@ -230,7 +230,7 @@ function AppRoutes() {
                   setRetryingHydration(false);
                 }
               }}
-              className="flex-1 py-2.5 px-4 rounded-xl bg-[#014870] hover:bg-[#013654] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              className="flex-1 py-2.5 px-4 rounded-xl bg-[#0066D6] hover:bg-[#0052B0] text-white text-xs font-semibold cursor-pointer disabled:opacity-60 transition-colors"
             >
               {retryingHydration ? 'Retrying...' : 'Retry loading profile'}
             </button>
@@ -307,7 +307,7 @@ function AppRoutes() {
                   setConfirmingRecovery(false);
                 }
               }}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#014870] hover:bg-[#013654] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0066D6] hover:bg-[#0052B0] text-white text-xs font-semibold cursor-pointer disabled:opacity-60 transition-colors"
             >
               {confirmingRecovery
                 ? 'Restoring workspace...'
@@ -366,7 +366,7 @@ function AppRoutes() {
                   setSyncingRecovery(false);
                 }
               }}
-              className="px-2.5 py-1 rounded-lg bg-[#014870] text-white font-semibold cursor-pointer disabled:opacity-60"
+              className="px-2.5 py-1 rounded-lg bg-[#0066D6] hover:bg-[#0052B0] text-white font-semibold cursor-pointer disabled:opacity-60 transition-colors"
             >
               {syncingRecovery ? 'Syncing...' : 'Sync changes'}
             </button>

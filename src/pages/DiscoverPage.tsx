@@ -558,7 +558,7 @@ export default function DiscoverPage() {
                 onClick={() => setShowMatchedOnly(!showMatchedOnly)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                   showMatchedOnly
-                    ? 'bg-[#DCE4CC] text-[#45562E] border-[#C4D2AC]'
+                    ? 'bg-[#E5F3FC] text-[#004B9E] border-[#8CCCF2]'
                     : 'bg-card-white text-slate border-card-border hover:bg-cream-fill'
                 }`}
                 title="Show opportunities matching your profile signals"

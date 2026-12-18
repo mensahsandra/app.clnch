@@ -239,7 +239,7 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 const CONFETTI_PIECES = Array.from({ length: 34 }, (_, idx) => {
-  const colors = ['#014870', '#00b4d8', '#14e8c4', '#0066eb', '#ffffff'];
+  const colors = ['#0066D6', '#00b4d8', '#14e8c4', '#0066eb', '#ffffff'];
   return {
     id: idx,
     left: `${(idx * 29) % 100}%`,
@@ -754,34 +754,34 @@ export default function OnboardingWizard() {
             <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
               <path
                 d="M14 50L25 22L42 39L14 50Z"
-                fill="#00b4d8"
-                stroke="#014870"
+                fill="#28C8F4"
+                stroke="#0066D6"
                 strokeWidth="3"
                 strokeLinejoin="round"
               />
-              <path d="M21 32L32 43" stroke="#014870" strokeWidth="2.5" strokeLinecap="round" />
-              <path d="M18 40L24 46" stroke="#014870" strokeWidth="2.5" strokeLinecap="round" />
+              <path d="M21 32L32 43" stroke="#0066D6" strokeWidth="2.5" strokeLinecap="round" />
+              <path d="M18 40L24 46" stroke="#0066D6" strokeWidth="2.5" strokeLinecap="round" />
               <path
                 d="M36 16C39 12 43 13 44 17C45 21 49 20 51 17"
-                stroke="#014870"
+                stroke="#0066D6"
                 strokeWidth="3"
                 strokeLinecap="round"
               />
               <path
                 d="M42 29C47 26 51 28 53 31"
-                stroke="#0066eb"
+                stroke="#18A4E0"
                 strokeWidth="3"
                 strokeLinecap="round"
               />
               <path
                 d="M29 14C28 10 30 7 33 6"
-                stroke="#0095e8"
+                stroke="#14D6B8"
                 strokeWidth="3"
                 strokeLinecap="round"
               />
-              <circle cx="48" cy="11" r="2.5" fill="#014870" />
-              <circle cx="53" cy="24" r="2.5" fill="#0066eb" />
-              <circle cx="37" cy="24" r="2" fill="#00b4d8" />
+              <circle cx="48" cy="11" r="2.5" fill="#0066D6" />
+              <circle cx="53" cy="24" r="2.5" fill="#18A4E0" />
+              <circle cx="37" cy="24" r="2" fill="#28C8F4" />
             </svg>
           </div>
 
@@ -808,7 +808,7 @@ export default function OnboardingWizard() {
             type="button"
             onClick={() => void handleFinish()}
             disabled={savingStep}
-            className="w-full max-w-[320px] py-3.5 px-8 rounded-full bg-[#014870] hover:bg-[#013654] text-white font-semibold text-sm transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
+            className="w-full max-w-[320px] py-3.5 px-8 rounded-full bg-[#0066D6] hover:bg-[#0052B0] text-white font-semibold text-sm transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
           >
             {savingStep ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -827,7 +827,7 @@ export default function OnboardingWizard() {
                 setFinishError(null);
                 setStep(5);
               }}
-              className="mt-3 text-xs font-medium text-[#014870] underline hover:no-underline cursor-pointer"
+              className="mt-3 text-xs font-medium text-[#0066D6] underline hover:no-underline cursor-pointer"
             >
               Review my answers
             </button>
@@ -886,7 +886,7 @@ export default function OnboardingWizard() {
               key={label}
               title={label}
               className={`h-[3px] flex-1 rounded-full transition-colors duration-300 ${
-                filled ? 'bg-[#027ea6]' : 'bg-[#d8e8f0]'
+                filled ? 'bg-[#009CE0]' : 'bg-[#d8e8f0]'
               }`}
             />
           );
@@ -959,17 +959,17 @@ export default function OnboardingWizard() {
               }}
               className={`bg-white rounded-2xl border-2 border-dashed p-10 sm:p-12 text-center transition-all cursor-pointer select-none ${
                 dragging
-                  ? 'border-[#027ea6] bg-[#e6f6fb]'
+                  ? 'border-[#0066D6] bg-[#E5F3FC]'
                   : profile.cvFileName
-                  ? 'border-[#027ea6]/45 hover:border-[#027ea6]'
+                  ? 'border-[#0066D6]/50 hover:border-[#0066D6]'
                   : 'border-[#c8dce7] hover:border-[#7eb9d1]'
               }`}
             >
-              <div className="w-11 h-11 rounded-xl bg-[#e6f5fa] text-[#015b85] flex items-center justify-center mx-auto mb-4">
+              <div className="w-11 h-11 rounded-xl bg-[#E5F3FC] text-[#0066D6] flex items-center justify-center mx-auto mb-4">
                 {parsingCv ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
                 ) : profile.cvFileName ? (
-                  <Check className="w-5 h-5 text-[#015b85]" />
+                  <Check className="w-5 h-5 text-[#0066D6]" />
                 ) : (
                   <Upload className="w-5 h-5" />
                 )}
@@ -989,7 +989,7 @@ export default function OnboardingWizard() {
                   </p>
                   <p
                     className={`text-xs font-medium mt-1 ${
-                      cvSaveError ? 'text-[#92400e]' : 'text-[#015b85]'
+                      cvSaveError ? 'text-[#92400e]' : 'text-[#0066D6]'
                     }`}
                   >
                     {cvSaveError
@@ -1026,7 +1026,7 @@ export default function OnboardingWizard() {
                       type="button"
                       disabled={retryingCvSave}
                       onClick={() => void handleRetryCvSave()}
-                      className="px-3 py-1.5 rounded-lg bg-[#014870] hover:bg-[#013654] text-white font-semibold cursor-pointer disabled:opacity-60"
+                      className="px-3 py-1.5 rounded-lg bg-[#0066D6] hover:bg-[#0052B0] text-white font-semibold cursor-pointer disabled:opacity-60"
                     >
                       {retryingCvSave ? 'Retrying save...' : 'Retry save'}
                     </button>
@@ -1065,8 +1065,8 @@ export default function OnboardingWizard() {
               onClick={() => void goToStep(1)}
               className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center gap-2 ${
                 canContinueStep0
-                  ? 'bg-[#014870] hover:bg-[#013654] text-white shadow-xs'
-                  : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                  ? 'bg-[#0066D6] hover:bg-[#0052B0] text-white shadow-xs'
+                  : 'bg-[#8BBCEB] text-white/95 cursor-not-allowed'
               }`}
             >
               {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
@@ -1098,7 +1098,7 @@ export default function OnboardingWizard() {
                         className="w-12 h-12 rounded-full object-cover object-top border border-[#b5dce9] shrink-0"
                       />
                     ) : (
-                      <div className="w-12 h-12 rounded-full bg-[#e6f5fa] border border-[#bfe6f0] text-[#014870] flex items-center justify-center font-semibold text-base shrink-0">
+                      <div className="w-12 h-12 rounded-full bg-[#E5F3FC] border border-[#8CCCF2] text-[#0066D6] flex items-center justify-center font-semibold text-base shrink-0">
                         {initials}
                       </div>
                     )}
@@ -1123,7 +1123,7 @@ export default function OnboardingWizard() {
                       type="button"
                       disabled={uploadingPhoto}
                       onClick={() => photoInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#e6f5fa] hover:bg-[#d6eef7] text-[#014870] text-[12px] font-semibold transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E5F3FC] hover:bg-[#D4ECFA] text-[#004B9E] text-[12px] font-semibold transition-colors cursor-pointer"
                     >
                       {uploadingPhoto ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1281,8 +1281,8 @@ export default function OnboardingWizard() {
                           }
                           className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium border transition-colors cursor-pointer ${
                             isOpen || hasVal
-                              ? 'bg-[#014870] text-white border-[#014870]'
-                              : 'bg-white text-[#1b3b50] border-[#d8e7ef] hover:border-[#7eb9d1]'
+                              ? 'bg-[#0066D6] text-white border-[#0066D6]'
+                              : 'bg-white text-[#1b3b50] border-[#d8e7ef] hover:border-[#8CCCF2]'
                           }`}
                         >
                           {hasVal ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -1361,7 +1361,7 @@ export default function OnboardingWizard() {
                           type="checkbox"
                           checked={profile.showEmailOnCard}
                           onChange={(e) => updateProfile({ showEmailOnCard: e.target.checked })}
-                          className="mt-0.5 w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                          className="mt-0.5 w-4 h-4 rounded border-[#b9d3e1] accent-[#0066D6] cursor-pointer"
                         />
                         <span className="text-[12.5px] text-[#1b3b50] leading-snug">
                           Display verified email on card back ({user.email})
@@ -1374,7 +1374,7 @@ export default function OnboardingWizard() {
                         type="checkbox"
                         checked={profile.showLocationOnCard}
                         onChange={(e) => updateProfile({ showLocationOnCard: e.target.checked })}
-                        className="mt-0.5 w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                        className="mt-0.5 w-4 h-4 rounded border-[#b9d3e1] accent-[#0066D6] cursor-pointer"
                       />
                       <span className="text-[12.5px] text-[#1b3b50] leading-snug">
                         Display my location on card back
@@ -1392,8 +1392,8 @@ export default function OnboardingWizard() {
                   onClick={() => void goToStep(2)}
                   className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
                     canContinueStep1
-                      ? 'bg-[#014870] hover:bg-[#013654] text-white'
-                      : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                      ? 'bg-[#0066D6] hover:bg-[#0052B0] text-white'
+                      : 'bg-[#8BBCEB] text-white/95 cursor-not-allowed'
                   }`}
                 >
                   {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
@@ -1401,7 +1401,7 @@ export default function OnboardingWizard() {
                 <button
                   type="button"
                   onClick={() => void goToStep(0)}
-                  className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+                  className="w-full py-3.5 rounded-full bg-[#E5F3FC] hover:bg-[#D4ECFA] text-[#004B9E] text-sm font-medium transition-colors cursor-pointer"
                 >
                   Back
                 </button>
@@ -1469,7 +1469,7 @@ export default function OnboardingWizard() {
                       >
                         <OrgLogoBadge name={exp.organization} kind="experience" />
                         <div className="flex-1 min-w-0">
-                          <p className="text-[14px] font-semibold text-[#062438] truncate group-hover:text-[#014870]">
+                          <p className="text-[14px] font-semibold text-[#062438] truncate group-hover:text-[#0066D6]">
                             {exp.title}
                           </p>
                           <p className="text-[13px] text-[#35566b] truncate">{exp.organization}</p>
@@ -1484,7 +1484,7 @@ export default function OnboardingWizard() {
                             </p>
                           )}
                         </div>
-                        <ChevronRight className="w-4 h-4 text-[#7d99ab] group-hover:text-[#014870] shrink-0" />
+                        <ChevronRight className="w-4 h-4 text-[#7d99ab] group-hover:text-[#0066D6] shrink-0" />
                       </button>
                     ))}
                   </div>
@@ -1503,7 +1503,7 @@ export default function OnboardingWizard() {
                     });
                     setIsNewExp(true);
                   }}
-                  className="w-full py-3 rounded-full bg-[#e6f5fa] hover:bg-[#d6eef7] text-[#014870] text-[13.5px] font-semibold transition-colors cursor-pointer"
+                  className="w-full py-3 rounded-full bg-[#E5F3FC] hover:bg-[#D4ECFA] text-[#004B9E] text-[13.5px] font-semibold transition-colors cursor-pointer"
                 >
                   Add experience
                 </button>
@@ -1532,7 +1532,7 @@ export default function OnboardingWizard() {
                       >
                         <OrgLogoBadge name={edu.institution} kind="education" />
                         <div className="flex-1 min-w-0">
-                          <p className="text-[14px] font-semibold text-[#062438] truncate group-hover:text-[#014870]">
+                          <p className="text-[14px] font-semibold text-[#062438] truncate group-hover:text-[#0066D6]">
                             {edu.degree}
                           </p>
                           <p className="text-[13px] text-[#35566b] truncate">{edu.institution}</p>
@@ -1547,7 +1547,7 @@ export default function OnboardingWizard() {
                             </p>
                           )}
                         </div>
-                        <ChevronRight className="w-4 h-4 text-[#7d99ab] group-hover:text-[#014870] shrink-0" />
+                        <ChevronRight className="w-4 h-4 text-[#7d99ab] group-hover:text-[#0066D6] shrink-0" />
                       </button>
                     ))}
                   </div>
@@ -1566,7 +1566,7 @@ export default function OnboardingWizard() {
                     });
                     setIsNewEdu(true);
                   }}
-                  className="w-full py-3 rounded-full bg-[#e6f5fa] hover:bg-[#d6eef7] text-[#014870] text-[13.5px] font-semibold transition-colors cursor-pointer"
+                  className="w-full py-3 rounded-full bg-[#E5F3FC] hover:bg-[#D4ECFA] text-[#004B9E] text-[13.5px] font-semibold transition-colors cursor-pointer"
                 >
                   Add education
                 </button>
@@ -1580,8 +1580,8 @@ export default function OnboardingWizard() {
                 onClick={() => void goToStep(3)}
                 className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
                   canContinueStep2
-                    ? 'bg-[#014870] hover:bg-[#013654] text-white'
-                    : 'bg-[#014870] hover:bg-[#013654] text-white'
+                    ? 'bg-[#0066D6] hover:bg-[#0052B0] text-white'
+                    : 'bg-[#0066D6] hover:bg-[#0052B0] text-white'
                 }`}
               >
                 {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
@@ -1589,7 +1589,7 @@ export default function OnboardingWizard() {
               <button
                 type="button"
                 onClick={() => void goToStep(1)}
-                className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+                className="w-full py-3.5 rounded-full bg-[#E5F3FC] hover:bg-[#D4ECFA] text-[#004B9E] text-sm font-medium transition-colors cursor-pointer"
               >
                 Back
               </button>
@@ -1631,15 +1631,15 @@ export default function OnboardingWizard() {
                   type="button"
                   disabled={uploadingPhoto}
                   onClick={() => photoInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#d8e7ef] hover:border-[#027ea6] text-[12.5px] font-medium text-[#062438] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#d8e7ef] hover:border-[#0066D6] text-[12.5px] font-medium text-[#062438] transition-colors cursor-pointer"
                 >
-                  <Camera className="w-3.5 h-3.5 text-[#02789e]" />
+                  <Camera className="w-3.5 h-3.5 text-[#0066D6]" />
                   <span>{profile.avatarUrl ? 'Change photo' : 'Upload photo'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingMemberHeadline((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#d8e7ef] hover:border-[#014870] text-[12.5px] font-medium text-[#062438] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#d8e7ef] hover:border-[#0066D6] text-[12.5px] font-medium text-[#062438] transition-colors cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5 text-[#4a6475]" />
                   <span>{editingMemberHeadline ? 'Done editing' : 'Edit card details'}</span>
@@ -1757,7 +1757,7 @@ export default function OnboardingWizard() {
                           type="checkbox"
                           checked={profile.showEmailOnCard}
                           onChange={(e) => updateProfile({ showEmailOnCard: e.target.checked })}
-                          className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                          className="w-4 h-4 rounded border-[#b9d3e1] accent-[#0066D6] cursor-pointer"
                         />
                         <span>Display verified email on card back ({user.email})</span>
                       </label>
@@ -1768,7 +1768,7 @@ export default function OnboardingWizard() {
                         type="checkbox"
                         checked={profile.showLocationOnCard}
                         onChange={(e) => updateProfile({ showLocationOnCard: e.target.checked })}
-                        className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                        className="w-4 h-4 rounded border-[#b9d3e1] accent-[#0066D6] cursor-pointer"
                       />
                       <span>
                         Display location on card back
@@ -1787,7 +1787,7 @@ export default function OnboardingWizard() {
                   type="checkbox"
                   checked={profile.acceptedPrivacy}
                   onChange={(e) => updateProfile({ acceptedPrivacy: e.target.checked })}
-                  className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                  className="w-4 h-4 rounded border-[#b9d3e1] accent-[#0066D6] cursor-pointer"
                 />
                 <span className="text-[13.5px] text-[#062438]">
                   I agree to the{' '}
@@ -1797,7 +1797,7 @@ export default function OnboardingWizard() {
                       e.preventDefault();
                       setPolicyModal('privacy');
                     }}
-                    className="underline font-medium hover:text-[#014870] cursor-pointer"
+                    className="underline font-medium hover:text-[#0066D6] cursor-pointer"
                   >
                     Privacy Policy
                   </button>
@@ -1809,7 +1809,7 @@ export default function OnboardingWizard() {
                   type="checkbox"
                   checked={profile.acceptedTerms}
                   onChange={(e) => updateProfile({ acceptedTerms: e.target.checked })}
-                  className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                  className="w-4 h-4 rounded border-[#b9d3e1] accent-[#0066D6] cursor-pointer"
                 />
                 <span className="text-[13.5px] text-[#062438]">
                   I agree to the{' '}
@@ -1819,7 +1819,7 @@ export default function OnboardingWizard() {
                       e.preventDefault();
                       setPolicyModal('terms');
                     }}
-                    className="underline font-medium hover:text-[#014870] cursor-pointer"
+                    className="underline font-medium hover:text-[#0066D6] cursor-pointer"
                   >
                     Terms and Conditions
                   </button>
@@ -1837,8 +1837,8 @@ export default function OnboardingWizard() {
                 }}
                 className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
                   canContinueStep3
-                    ? 'bg-[#014870] hover:bg-[#013654] text-white'
-                    : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                    ? 'bg-[#0066D6] hover:bg-[#0052B0] text-white'
+                    : 'bg-[#8BBCEB] text-white/95 cursor-not-allowed'
                 }`}
               >
                 {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
@@ -1846,7 +1846,7 @@ export default function OnboardingWizard() {
               <button
                 type="button"
                 onClick={() => void goToStep(2)}
-                className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+                className="w-full py-3.5 rounded-full bg-[#E5F3FC] hover:bg-[#D4ECFA] text-[#004B9E] text-sm font-medium transition-colors cursor-pointer"
               >
                 Back
               </button>
@@ -1937,7 +1937,7 @@ export default function OnboardingWizard() {
                     onChange={(e) =>
                       updateProfile({ primaryLocationConfirmed: e.target.checked })
                     }
-                    className="w-4 h-4 rounded border-[#b9d3e1] accent-[#014870] cursor-pointer"
+                    className="w-4 h-4 rounded border-[#b9d3e1] accent-[#0066D6] cursor-pointer"
                   />
                   <span className="text-[13.5px] text-[#062438]">
                     This is where I primarily live / work from
@@ -1953,8 +1953,8 @@ export default function OnboardingWizard() {
                 onClick={() => void goToStep(5)}
                 className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
                   canContinueStep4
-                    ? 'bg-[#014870] hover:bg-[#013654] text-white'
-                    : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                    ? 'bg-[#0066D6] hover:bg-[#0052B0] text-white'
+                    : 'bg-[#8BBCEB] text-white/95 cursor-not-allowed'
                 }`}
               >
                 {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
@@ -1962,7 +1962,7 @@ export default function OnboardingWizard() {
               <button
                 type="button"
                 onClick={() => void goToStep(3)}
-                className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+                className="w-full py-3.5 rounded-full bg-[#E5F3FC] hover:bg-[#D4ECFA] text-[#004B9E] text-sm font-medium transition-colors cursor-pointer"
               >
                 Back
               </button>
@@ -1992,8 +1992,8 @@ export default function OnboardingWizard() {
                     key={cat.id}
                     className={`rounded-2xl border transition-all overflow-hidden ${
                       selected
-                        ? 'bg-white border-[#014870] shadow-xs'
-                        : 'bg-white border-[#d8e7ef] hover:border-[#b9d3e1]'
+                        ? 'bg-white border-[#0066D6] shadow-xs'
+                        : 'bg-white border-[#d8e7ef] hover:border-[#8CCCF2]'
                     }`}
                   >
                     <button
@@ -2003,7 +2003,7 @@ export default function OnboardingWizard() {
                     >
                       <div
                         className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                          selected ? 'bg-[#014870] text-white' : 'bg-[#e6f5fa] text-[#014870]'
+                          selected ? 'bg-[#0066D6] text-white' : 'bg-[#E5F3FC] text-[#0066D6]'
                         }`}
                       >
                         <Icon className="w-4 h-4" />
@@ -2015,7 +2015,7 @@ export default function OnboardingWizard() {
                       <div
                         className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
                           selected
-                            ? 'bg-[#014870] border-[#014870] text-white'
+                            ? 'bg-[#0066D6] border-[#0066D6] text-white'
                             : 'border-[#b9d3e1] bg-white'
                         }`}
                       >
@@ -2040,11 +2040,11 @@ export default function OnboardingWizard() {
                                 onClick={() => toggleOpportunityOption(opt.id)}
                                 className={`w-full px-3.5 py-2.5 rounded-xl border flex items-center gap-3 text-left transition-colors cursor-pointer ${
                                   optSelected
-                                    ? 'bg-[#e6f6fb] border-[#027ea6]/50'
-                                    : 'bg-white border-[#dceaf1] hover:border-[#b9d3e1]'
+                                    ? 'bg-[#E5F3FC] border-[#8CCCF2]'
+                                    : 'bg-white border-[#dceaf1] hover:border-[#8CCCF2]'
                                 }`}
                               >
-                                <div className="w-8 h-8 rounded-lg bg-[#e6f5fa] text-[#014870] flex items-center justify-center shrink-0">
+                                <div className="w-8 h-8 rounded-lg bg-[#E5F3FC] text-[#0066D6] flex items-center justify-center shrink-0">
                                   <OptIcon className="w-3.5 h-3.5" />
                                 </div>
                                 <div className="flex-1 min-w-0">
@@ -2056,7 +2056,7 @@ export default function OnboardingWizard() {
                                 <div
                                   className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border ${
                                     optSelected
-                                      ? 'bg-[#014870] border-[#014870] text-white'
+                                      ? 'bg-[#0066D6] border-[#0066D6] text-white'
                                       : 'border-[#b9d3e1] bg-white'
                                   }`}
                                 >
@@ -2090,7 +2090,7 @@ export default function OnboardingWizard() {
                             });
                           }}
                           placeholder="e.g. Launch an AI energy monitoring tool, win a European clean-tech grant..."
-                          className="w-full rounded-xl bg-white border border-[#d8e7ef] p-3 text-[13px] text-[#062438] placeholder:text-[#7a97a8] focus:outline-none focus:border-[#027ea6] resize-none"
+                          className="w-full rounded-xl bg-white border border-[#d8e7ef] p-3 text-[13px] text-[#062438] placeholder:text-[#7a97a8] focus:outline-none focus:border-[#0066D6] resize-none"
                         />
                       </div>
                     )}
@@ -2106,8 +2106,8 @@ export default function OnboardingWizard() {
                 onClick={() => void goToStep(6)}
                 className={`w-full py-3.5 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center justify-center ${
                   canContinueStep5
-                    ? 'bg-[#014870] hover:bg-[#013654] text-white'
-                    : 'bg-[#8db3c4] text-white/95 cursor-not-allowed'
+                    ? 'bg-[#0066D6] hover:bg-[#0052B0] text-white'
+                    : 'bg-[#8BBCEB] text-white/95 cursor-not-allowed'
                 }`}
               >
                 {savingStep ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
@@ -2115,7 +2115,7 @@ export default function OnboardingWizard() {
               <button
                 type="button"
                 onClick={() => void goToStep(4)}
-                className="w-full py-3.5 rounded-full bg-[#e2eef4] hover:bg-[#d3e5ee] text-[#062b42] text-sm font-medium transition-colors cursor-pointer"
+                className="w-full py-3.5 rounded-full bg-[#E5F3FC] hover:bg-[#D4ECFA] text-[#004B9E] text-sm font-medium transition-colors cursor-pointer"
               >
                 Back
               </button>
@@ -2215,7 +2215,7 @@ export default function OnboardingWizard() {
                 <button
                   type="button"
                   onClick={() => setEditingExp(null)}
-                  className="px-4 py-2 rounded-full text-xs font-semibold bg-[#e2eef4] text-[#062b42] cursor-pointer"
+                  className="px-4 py-2 rounded-full text-xs font-semibold bg-[#E5F3FC] text-[#004B9E] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -2229,7 +2229,7 @@ export default function OnboardingWizard() {
                     updateProfile({ experiences: nextList });
                     setEditingExp(null);
                   }}
-                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[#014870] hover:bg-[#013654] text-white disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[#0066D6] hover:bg-[#0052B0] text-white disabled:opacity-50 cursor-pointer"
                 >
                   Save
                 </button>
@@ -2264,7 +2264,7 @@ export default function OnboardingWizard() {
                 <input
                   value={editingEdu.degree}
                   onChange={(e) => setEditingEdu({ ...editingEdu, degree: e.target.value })}
-                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#0066D6]"
                   placeholder="e.g. BSc Computer Science"
                 />
               </div>
@@ -2275,7 +2275,7 @@ export default function OnboardingWizard() {
                 <input
                   value={editingEdu.institution}
                   onChange={(e) => setEditingEdu({ ...editingEdu, institution: e.target.value })}
-                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#0066D6]"
                   placeholder="e.g. Kwame Nkrumah University of Science and Technology"
                 />
               </div>
@@ -2285,7 +2285,7 @@ export default function OnboardingWizard() {
                   <input
                     value={editingEdu.startDate}
                     onChange={(e) => setEditingEdu({ ...editingEdu, startDate: e.target.value })}
-                    className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                    className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#0066D6]"
                     placeholder="2018"
                   />
                 </div>
@@ -2294,7 +2294,7 @@ export default function OnboardingWizard() {
                   <input
                     value={editingEdu.endDate}
                     onChange={(e) => setEditingEdu({ ...editingEdu, endDate: e.target.value })}
-                    className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6]"
+                    className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#0066D6]"
                     placeholder="2022"
                   />
                 </div>
@@ -2305,7 +2305,7 @@ export default function OnboardingWizard() {
                   rows={2}
                   value={editingEdu.description}
                   onChange={(e) => setEditingEdu({ ...editingEdu, description: e.target.value })}
-                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#027ea6] resize-none"
+                  className="w-full rounded-xl border border-[#d8e7ef] px-3 py-2 text-sm text-[#062438] focus:outline-none focus:border-[#0066D6] resize-none"
                   placeholder="Honors, thesis, or coursework..."
                 />
               </div>
@@ -2334,7 +2334,7 @@ export default function OnboardingWizard() {
                 <button
                   type="button"
                   onClick={() => setEditingEdu(null)}
-                  className="px-4 py-2 rounded-full text-xs font-semibold bg-[#e2eef4] text-[#062b42] cursor-pointer"
+                  className="px-4 py-2 rounded-full text-xs font-semibold bg-[#E5F3FC] text-[#004B9E] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -2348,7 +2348,7 @@ export default function OnboardingWizard() {
                     updateProfile({ educations: nextList });
                     setEditingEdu(null);
                   }}
-                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[#014870] hover:bg-[#013654] text-white disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-2 rounded-full text-xs font-semibold bg-[#0066D6] hover:bg-[#0052B0] text-white disabled:opacity-50 cursor-pointer"
                 >
                   Save
                 </button>
@@ -2405,7 +2405,7 @@ export default function OnboardingWizard() {
                 href="https://docs.clnch.tech/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#014870] hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0066D6] hover:underline"
               >
                 Read full docs at docs.clnch.tech
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -2413,7 +2413,7 @@ export default function OnboardingWizard() {
               <button
                 type="button"
                 onClick={() => setPolicyModal(null)}
-                className="px-4 py-2 rounded-full bg-[#014870] hover:bg-[#013654] text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-full bg-[#0066D6] hover:bg-[#0052B0] text-white text-xs font-semibold cursor-pointer"
               >
                 Done
               </button>
@@ -2443,7 +2443,7 @@ export default function OnboardingWizard() {
                 value={countryQuery}
                 onChange={(e) => setCountryQuery(e.target.value)}
                 placeholder="Search country..."
-                className="w-full rounded-xl border border-[#027ea6] pl-10 pr-8 py-2.5 text-sm text-[#062438] focus:outline-none"
+                className="w-full rounded-xl border border-[#0066D6] pl-10 pr-8 py-2.5 text-sm text-[#062438] focus:outline-none"
               />
               {countryQuery && (
                 <button
@@ -2477,7 +2477,7 @@ export default function OnboardingWizard() {
                       setCountryModalOpen(false);
                     }}
                     className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-left cursor-pointer ${
-                      selected ? 'bg-[#e6f6fb]' : 'hover:bg-[#f4f9fc]'
+                      selected ? 'bg-[#E5F3FC]' : 'hover:bg-[#f4f9fc]'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 text-sm text-[#062438]">
@@ -2487,7 +2487,7 @@ export default function OnboardingWizard() {
                     <span
                       className={`w-5 h-5 rounded-full flex items-center justify-center border ${
                         selected
-                          ? 'bg-[#014870] border-[#014870] text-white'
+                          ? 'bg-[#0066D6] border-[#0066D6] text-white'
                           : 'border-[#b9d3e1]'
                       }`}
                     >
@@ -2517,14 +2517,14 @@ export default function OnboardingWizard() {
             </div>
 
             <div className="relative">
-              <Search className="w-4 h-4 text-[#014870] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#0066D6] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 autoFocus
                 type="text"
                 value={cityQuery}
                 onChange={(e) => setCityQuery(e.target.value)}
                 placeholder="Type your town or city..."
-                className="w-full rounded-xl border-2 border-[#027ea6] pl-10 pr-9 py-2.5 text-sm text-[#062438] focus:outline-none"
+                className="w-full rounded-xl border-2 border-[#0066D6] pl-10 pr-9 py-2.5 text-sm text-[#062438] focus:outline-none"
               />
               {cityQuery && (
                 <button
@@ -2574,7 +2574,7 @@ export default function OnboardingWizard() {
                       setCityModalOpen(false);
                     }}
                     className={`w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between text-left transition-colors cursor-pointer ${
-                      isSelected ? 'bg-[#e6f6fb]' : 'hover:bg-[#f4f9fc]'
+                      isSelected ? 'bg-[#E5F3FC]' : 'hover:bg-[#f4f9fc]'
                     }`}
                   >
                     <span className="text-[13.5px] text-[#062438]">
@@ -2586,7 +2586,7 @@ export default function OnboardingWizard() {
                     <span
                       className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 ${
                         isSelected
-                          ? 'bg-[#014870] border-[#014870] text-white'
+                          ? 'bg-[#0066D6] border-[#0066D6] text-white'
                           : 'border-[#b9d3e1] bg-white'
                       }`}
                     >

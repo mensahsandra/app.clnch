@@ -265,7 +265,7 @@ export default function ArtifactsPanel({
                   <button
                     type="button"
                     onClick={onOpenLiveTab}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#164A33] text-white text-[11px] font-semibold hover:bg-[#103826] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0066D6] text-white text-[11px] font-semibold hover:bg-[#0052B0] transition-colors cursor-pointer"
                   >
                     <Monitor className="w-3.5 h-3.5" />
                     <span>Open Live Tab</span>
@@ -375,7 +375,7 @@ export default function ArtifactsPanel({
               <div className="p-3 bg-[#EDF4E4]/75 border border-[#D8E6C7] rounded-xl space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
-                    <Target className="w-3.5 h-3.5 text-[#164A33]" />
+                    <Target className="w-3.5 h-3.5 text-[#0066D6]" />
                     <span className="font-semibold text-[#142019]">Your Profile Fit</span>
                   </div>
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white text-[#164A33] border border-[#BBD7AE]">
@@ -557,7 +557,7 @@ export default function ArtifactsPanel({
           <div className="space-y-4 text-xs">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <ListChecks className="w-4 h-4 text-[#164A33]" />
+                <ListChecks className="w-4 h-4 text-[#0066D6]" />
                 <span className="font-semibold text-charcoal">
                   {checklistSummary.total > 0
                     ? `${checklistSummary.completedCount} of ${checklistSummary.total} completed`
@@ -599,7 +599,7 @@ export default function ArtifactsPanel({
                       }`}
                     >
                       {item.completed ? (
-                        <CheckSquare className="w-4 h-4 text-[#164A33] flex-shrink-0 mt-0.5" />
+                        <CheckSquare className="w-4 h-4 text-[#0066D6] flex-shrink-0 mt-0.5" />
                       ) : (
                         <Square className="w-4 h-4 text-slate flex-shrink-0 mt-0.5" />
                       )}
@@ -633,13 +633,13 @@ export default function ArtifactsPanel({
                     }
                   }}
                   placeholder="Add a task to your checklist…"
-                  className="flex-1 min-w-0 bg-cream border border-card-border rounded-xl px-2.5 py-1.5 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:border-[#164A33]"
+                  className="flex-1 min-w-0 bg-cream border border-card-border rounded-xl px-2.5 py-1.5 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:border-[#0066D6]"
                 />
                 <button
                   type="button"
                   onClick={handleAddChecklistSubmit}
                   disabled={!newTaskText.trim()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#164A33] text-white text-xs font-semibold hover:bg-[#103826] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#0066D6] text-white text-xs font-semibold hover:bg-[#0052B0] disabled:opacity-40 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add</span>
@@ -660,7 +660,7 @@ export default function ArtifactsPanel({
                         key={idx}
                         className="flex items-start gap-2 p-2 rounded-xl bg-cream-fill/50 border border-card-border text-[11.5px] text-charcoal"
                       >
-                        <span className="w-4 h-4 rounded-full bg-[#EDF4E4] text-[#164A33] font-bold text-[10px] flex items-center justify-center flex-shrink-0 mt-0.5 tabular-nums">
+                        <span className="w-4 h-4 rounded-full bg-[#E5F3FC] text-[#004B9E] font-bold text-[10px] flex items-center justify-center flex-shrink-0 mt-0.5 tabular-nums">
                           {idx + 1}
                         </span>
                         <span className="leading-snug">{step}</span>

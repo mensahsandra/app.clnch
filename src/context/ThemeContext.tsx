@@ -8,15 +8,58 @@ export interface AccentOption {
   id: AccentColor;
   label: string;
   hex: string;
+  hoverHex: string;
+  activeHex: string;
+  focusRing: string;
   subtleHex: string;
 }
 
 export const ACCENT_OPTIONS: AccentOption[] = [
-  { id: 'forest', label: 'Forest green', hex: '#244B3F', subtleHex: 'rgba(36, 75, 63, 0.12)' },
-  { id: 'orange', label: 'Warm amber', hex: '#D18A45', subtleHex: 'rgba(209, 138, 69, 0.14)' },
-  { id: 'teal', label: 'Sage teal', hex: '#78A99A', subtleHex: 'rgba(120, 169, 154, 0.16)' },
-  { id: 'blue', label: 'Slate blue', hex: '#426DB5', subtleHex: 'rgba(66, 109, 181, 0.12)' },
-  { id: 'rose', label: 'Terracotta rose', hex: '#B65F6A', subtleHex: 'rgba(182, 95, 106, 0.12)' },
+  {
+    id: 'blue',
+    label: 'CLNCH Blue',
+    hex: '#0066D6',
+    hoverHex: '#0052B0',
+    activeHex: '#003F8A',
+    focusRing: 'rgba(0, 102, 214, 0.24)',
+    subtleHex: 'rgba(0, 102, 214, 0.12)',
+  },
+  {
+    id: 'forest',
+    label: 'Forest green',
+    hex: '#244B3F',
+    hoverHex: '#1D3D33',
+    activeHex: '#163028',
+    focusRing: 'rgba(36, 75, 63, 0.24)',
+    subtleHex: 'rgba(36, 75, 63, 0.12)',
+  },
+  {
+    id: 'orange',
+    label: 'Warm amber',
+    hex: '#D18A45',
+    hoverHex: '#B87433',
+    activeHex: '#9C5E25',
+    focusRing: 'rgba(209, 138, 69, 0.24)',
+    subtleHex: 'rgba(209, 138, 69, 0.14)',
+  },
+  {
+    id: 'teal',
+    label: 'Sage teal',
+    hex: '#0284C7',
+    hoverHex: '#0369A1',
+    activeHex: '#075985',
+    focusRing: 'rgba(2, 132, 199, 0.24)',
+    subtleHex: 'rgba(2, 132, 199, 0.14)',
+  },
+  {
+    id: 'rose',
+    label: 'Terracotta rose',
+    hex: '#B65F6A',
+    hoverHex: '#9B4B56',
+    activeHex: '#7F3943',
+    focusRing: 'rgba(182, 95, 106, 0.25)',
+    subtleHex: 'rgba(182, 95, 106, 0.12)',
+  },
 ];
 
 interface ThemeContextValue {
@@ -32,7 +75,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 const THEME_STORAGE_KEY = 'clnch_theme';
 const ACCENT_STORAGE_KEY = 'clnch_accent';
 const PALETTE_VERSION_KEY = 'clnch_palette_version';
-const CURRENT_PALETTE_VERSION = 'warm-editorial-v1';
+const CURRENT_PALETTE_VERSION = 'logo-blue-v1';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<AppTheme>(() => {
@@ -41,7 +84,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       if (!migrated) {
         localStorage.setItem(PALETTE_VERSION_KEY, CURRENT_PALETTE_VERSION);
         localStorage.setItem(THEME_STORAGE_KEY, 'warm');
-        localStorage.setItem(ACCENT_STORAGE_KEY, 'forest');
+        localStorage.setItem(ACCENT_STORAGE_KEY, 'blue');
         return 'warm';
       }
       return (localStorage.getItem(THEME_STORAGE_KEY) as AppTheme) ?? 'warm';
@@ -53,9 +96,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [accent, setAccentState] = useState<AccentColor>(() => {
     try {
       const stored = localStorage.getItem(ACCENT_STORAGE_KEY) as AccentColor;
-      return ACCENT_OPTIONS.some((o) => o.id === stored) ? stored : 'forest';
+      return ACCENT_OPTIONS.some((o) => o.id === stored) ? stored : 'blue';
     } catch {
-      return 'forest';
+      return 'blue';
     }
   });
 
@@ -74,6 +117,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.style.setProperty('--color-accent', selected.hex);
     document.documentElement.style.setProperty('--color-accent-subtle', selected.subtleHex);
     document.documentElement.style.setProperty('--color-primary', selected.hex);
+    document.documentElement.style.setProperty('--color-primary-hover', selected.hoverHex);
+    document.documentElement.style.setProperty('--color-primary-active', selected.activeHex);
+    document.documentElement.style.setProperty('--color-focus-ring', selected.focusRing);
     try {
       localStorage.setItem(ACCENT_STORAGE_KEY, accent);
     } catch { /* ignore */ }
@@ -81,7 +127,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setTheme = useCallback((t: AppTheme) => {
     setThemeState(t);
-    if (t === 'forest' || t === 'warm' || t === 'system') {
+    if (t === 'warm' || t === 'system') {
+      setAccentState('blue');
+    } else if (t === 'forest') {
       setAccentState('forest');
     } else if (t === 'clay') {
       setAccentState('rose');

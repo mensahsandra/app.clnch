@@ -2794,14 +2794,14 @@ export default function UnifiedChatWorkspace({
               </div>
             )}
 
-            <div className="bg-[#FDFBF5] border border-[#E3DCC9] rounded-[28px] shadow-[0_8px_28px_rgba(22,42,30,0.08)] px-2.5 py-1.5 flex items-center gap-1.5 focus-within:border-[#164A33]/45 focus-within:ring-2 focus-within:ring-[#164A33]/12 transition-all">
+            <div className="bg-[#FDFBF5] border border-[#E3DCC9] rounded-[28px] shadow-[0_8px_28px_rgba(0,63,138,0.08)] px-2.5 py-1.5 flex items-center gap-1.5 focus-within:border-[#0066D6]/45 focus-within:ring-2 focus-within:ring-[#0066D6]/14 transition-all">
               {/* + Attach Screenshot */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach screenshot or image"
                 aria-label="Attach screenshot or image"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#3D4B43] hover:text-[#164A33] hover:bg-[#EFE8D7] transition-colors flex-shrink-0 cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#3D4B43] hover:text-[#0066D6] hover:bg-[#E5F3FC] transition-colors flex-shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -2845,7 +2845,7 @@ export default function UnifiedChatWorkspace({
                           type="checkbox"
                           checked={includeProfileContext}
                           onChange={(e) => setIncludeProfileContext(e.target.checked)}
-                          className="mt-0.5 rounded text-[#164A33] focus:ring-[#164A33]"
+                          className="mt-0.5 rounded text-[#0066D6] accent-[#0066D6] focus:ring-[#0066D6]"
                         />
                         <div className="flex-1">
                           <span className="font-medium text-[#142019] block">Living Profile</span>
@@ -2860,7 +2860,7 @@ export default function UnifiedChatWorkspace({
                           type="checkbox"
                           checked={includeMemoryContext}
                           onChange={(e) => setIncludeMemoryContext(e.target.checked)}
-                          className="mt-0.5 rounded text-[#164A33] focus:ring-[#164A33]"
+                          className="mt-0.5 rounded text-[#0066D6] accent-[#0066D6] focus:ring-[#0066D6]"
                         />
                         <div className="flex-1">
                           <span className="font-medium text-[#142019] block">Saved Memories</span>
@@ -2942,13 +2942,13 @@ export default function UnifiedChatWorkspace({
                             }}
                             className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
                               selected
-                                ? 'bg-[#E5F0DA] text-[#142D20]'
+                                ? 'bg-[#E5F3FC] text-[#004B9E]'
                                 : 'text-[#1E2A22] hover:bg-[#F3ECD9]/75'
                             }`}
                           >
                             <Icon
                               className={`w-4 h-4 flex-shrink-0 ${
-                                selected ? 'text-[#164A33]' : 'text-[#3D4B43]'
+                                selected ? 'text-[#0066D6]' : 'text-[#3D4B43]'
                               }`}
                             />
                             <div className="flex-1 min-w-0">
@@ -2960,7 +2960,7 @@ export default function UnifiedChatWorkspace({
                               </span>
                             </div>
                             {selected && (
-                              <Check className="w-4 h-4 text-[#164A33] flex-shrink-0" />
+                              <Check className="w-4 h-4 text-[#0066D6] flex-shrink-0" />
                             )}
                           </button>
                         );
@@ -2979,7 +2979,7 @@ export default function UnifiedChatWorkspace({
                 className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors flex-shrink-0 cursor-pointer ${
                   voiceState === 'listening'
                     ? 'bg-red-100 text-red-600 animate-pulse'
-                    : 'text-[#3D4B43] hover:bg-[#EFE8D7] hover:text-[#164A33]'
+                    : 'text-[#3D4B43] hover:bg-[#E5F3FC] hover:text-[#0066D6]'
                 }`}
               >
                 {voiceState === 'listening' ? (
@@ -2989,7 +2989,7 @@ export default function UnifiedChatWorkspace({
                 )}
               </button>
 
-              {/* Primary Deep Forest-Green Circular Action Button (Send when text/attachment ready, AudioLines voice shortcut when empty) */}
+              {/* Primary CLNCH Blue Circular Action Button (Send when text/attachment ready, AudioLines voice shortcut when empty) */}
               {input.trim() || attachments.length > 0 ? (
                 <button
                   type="button"
@@ -2997,7 +2997,7 @@ export default function UnifiedChatWorkspace({
                   disabled={isTyping}
                   title="Send message"
                   aria-label="Send message"
-                  className="w-9 h-9 rounded-full bg-[#164A33] text-white flex items-center justify-center hover:bg-[#103826] disabled:opacity-45 transition-all flex-shrink-0 shadow-xs cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-[#0066D6] text-white flex items-center justify-center hover:bg-[#0052B0] disabled:opacity-45 transition-all flex-shrink-0 shadow-xs cursor-pointer"
                 >
                   <ArrowUp className="w-4 h-4" strokeWidth={2.3} />
                 </button>
@@ -3007,7 +3007,7 @@ export default function UnifiedChatWorkspace({
                   onClick={toggleMic}
                   title={voiceState === 'listening' ? 'Stop voice mode' : 'Start voice input'}
                   aria-label="Start voice input"
-                  className="w-9 h-9 rounded-full bg-[#164A33] text-white flex items-center justify-center hover:bg-[#103826] transition-all flex-shrink-0 shadow-xs cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-[#0066D6] text-white flex items-center justify-center hover:bg-[#0052B0] transition-all flex-shrink-0 shadow-xs cursor-pointer"
                 >
                   <AudioLines className="w-4 h-4" />
                 </button>

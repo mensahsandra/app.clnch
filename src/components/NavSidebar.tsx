@@ -430,7 +430,7 @@ export default function NavSidebar() {
                         ? 'var(--sidebar-hover-bg)'
                         : 'transparent',
                       fontWeight: highlighted ? 600 : 500,
-                      boxShadow: active ? 'inset 3px 0 0 var(--color-primary, #244B3F)' : 'none',
+                      boxShadow: active ? 'inset 3px 0 0 var(--color-primary, #0066D6)' : 'none',
                     }}
                     onMouseEnter={(e) => {
                       if (!highlighted) {
@@ -450,7 +450,7 @@ export default function NavSidebar() {
                   >
                     <Icon
                       className="w-[17px] h-[17px] flex-shrink-0"
-                      style={{ color: active ? 'var(--color-primary, #244B3F)' : undefined }}
+                      style={{ color: active ? 'var(--color-primary, #0066D6)' : undefined }}
                       aria-hidden="true"
                     />
                     {expanded && (
@@ -485,7 +485,7 @@ export default function NavSidebar() {
                     : 'transparent',
                   fontWeight: isActive('/admin/usage') ? 600 : 500,
                   boxShadow: isActive('/admin/usage')
-                    ? 'inset 3px 0 0 var(--color-primary, #244B3F)'
+                    ? 'inset 3px 0 0 var(--color-primary, #0066D6)'
                     : 'none',
                 }}
                 className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 sm:py-2 rounded-lg text-[13px] transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer hover:bg-cream-fill ${
@@ -495,7 +495,7 @@ export default function NavSidebar() {
                 <BarChart3
                   className="w-[17px] h-[17px] flex-shrink-0"
                   style={{
-                    color: isActive('/admin/usage') ? 'var(--color-primary, #244B3F)' : undefined,
+                    color: isActive('/admin/usage') ? 'var(--color-primary, #0066D6)' : undefined,
                   }}
                   aria-hidden="true"
                 />
@@ -560,7 +560,7 @@ export default function NavSidebar() {
                   color: active ? 'var(--sidebar-text-strong)' : 'var(--sidebar-text)',
                   backgroundColor: active ? 'var(--sidebar-active-bg)' : 'transparent',
                   fontWeight: active ? 600 : 500,
-                  boxShadow: active ? 'inset 3px 0 0 var(--color-primary, #244B3F)' : 'none',
+                  boxShadow: active ? 'inset 3px 0 0 var(--color-primary, #0066D6)' : 'none',
                 }}
                 onMouseEnter={(e) => {
                   if (!active) {
@@ -580,7 +580,7 @@ export default function NavSidebar() {
               >
                 <Icon
                   className="w-[17px] h-[17px] flex-shrink-0"
-                  style={{ color: active ? 'var(--color-primary, #244B3F)' : undefined }}
+                  style={{ color: active ? 'var(--color-primary, #0066D6)' : undefined }}
                   aria-hidden="true"
                 />
                 {expanded && (

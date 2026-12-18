@@ -717,26 +717,26 @@ export default function CaptureCard({
     }
     switch (normalizedKind) {
       case 'opportunity':
-        return <GraduationCap className="w-4 h-4 text-[#164A33]" />;
+        return <GraduationCap className="w-4 h-4 text-[#0066D6]" />;
       case 'event':
-        return <Ticket className="w-4 h-4 text-[#164A33]" />;
+        return <Ticket className="w-4 h-4 text-[#0066D6]" />;
       case 'research_paper':
-        return <BookOpen className="w-4 h-4 text-[#164A33]" />;
+        return <BookOpen className="w-4 h-4 text-[#0066D6]" />;
       case 'screenshot':
-        return <ImageIcon className="w-4 h-4 text-[#164A33]" />;
+        return <ImageIcon className="w-4 h-4 text-[#0066D6]" />;
       case 'document':
-        return <FileText className="w-4 h-4 text-[#164A33]" />;
+        return <FileText className="w-4 h-4 text-[#0066D6]" />;
       case 'note':
         return captureMeta?.captureType === 'conversation' ? (
-          <MessageSquare className="w-4 h-4 text-[#164A33]" />
+          <MessageSquare className="w-4 h-4 text-[#0066D6]" />
         ) : (
-          <StickyNote className="w-4 h-4 text-[#164A33]" />
+          <StickyNote className="w-4 h-4 text-[#0066D6]" />
         );
       default:
         return effectiveUrl ? (
-          <Globe className="w-4 h-4 text-[#164A33]" />
+          <Globe className="w-4 h-4 text-[#0066D6]" />
         ) : (
-          <Briefcase className="w-4 h-4 text-[#164A33]" />
+          <Briefcase className="w-4 h-4 text-[#0066D6]" />
         );
     }
   };
@@ -753,7 +753,7 @@ export default function CaptureCard({
               type="button"
               onClick={onAssessFit}
               disabled={assessingFit}
-              className="px-3 py-1.5 rounded-full bg-white border border-[#D8E2D0] text-xs font-semibold text-[#164A33] hover:bg-[#EDF4E4] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-white border border-[#8CCCF2] text-xs font-semibold text-[#0066D6] hover:bg-[#E5F3FC] disabled:opacity-50 whitespace-nowrap cursor-pointer transition-colors"
             >
               {assessingFit ? 'Assessing…' : 'Check profile fit'}
             </button>
@@ -786,9 +786,9 @@ export default function CaptureCard({
             <span className="text-xl font-bold text-[#142019] tabular-nums leading-none block">
               {pct}%
             </span>
-            <div className="w-28 sm:w-32 h-1.5 rounded-full bg-[#DCE6D5] overflow-hidden">
+            <div className="w-28 sm:w-32 h-1.5 rounded-full bg-[#D4ECFA] overflow-hidden">
               <div
-                className="h-full rounded-full bg-[#164A33]"
+                className="h-full rounded-full bg-[#0066D6]"
                 style={{ width: `${Math.min(100, Math.max(4, pct))}%` }}
               />
             </div>
@@ -798,7 +798,7 @@ export default function CaptureCard({
         <span
           className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap flex-shrink-0 w-fit ${
             assessment.fit_rating === 'strong'
-              ? 'bg-[#E5F0DC] text-[#164A33]'
+              ? 'bg-[#E5F3FC] text-[#004B9E]'
               : assessment.fit_rating === 'moderate'
                 ? 'bg-[#FDF0E2] text-[#B2541C]'
                 : 'bg-red-50 text-red-700'
@@ -838,7 +838,7 @@ export default function CaptureCard({
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${
                   assessment.fit_rating === 'strong'
-                    ? 'bg-[#EDF4E4] text-[#164A33] border border-[#BBD7AE]'
+                    ? 'bg-[#E5F3FC] text-[#004B9E] border border-[#8CCCF2]'
                     : assessment.fit_rating === 'moderate'
                       ? 'bg-[#FDF0E2] text-[#B2541C] border border-[#F0D1B2]'
                       : 'bg-red-50 text-red-700 border border-red-200'
@@ -847,7 +847,7 @@ export default function CaptureCard({
                 {assessment.fit_rating} fit
               </span>
               {hasDefensiblePercentage && (
-                <span className="text-xs font-semibold text-[#164A33] tabular-nums">
+                <span className="text-xs font-semibold text-[#0066D6] tabular-nums">
                   {Math.round(rawPercentage)}% criteria match
                 </span>
               )}
@@ -949,7 +949,7 @@ export default function CaptureCard({
                 }`}
               >
                 {item.completed ? (
-                  <CheckSquare className="w-4 h-4 text-[#164A33] flex-shrink-0 mt-0.5" />
+                  <CheckSquare className="w-4 h-4 text-[#0066D6] flex-shrink-0 mt-0.5" />
                 ) : (
                   <Square className="w-4 h-4 text-[#6B766F] flex-shrink-0 mt-0.5" />
                 )}
@@ -991,13 +991,13 @@ export default function CaptureCard({
               }
             }}
             placeholder="Add a task to your checklist…"
-            className="flex-1 min-w-0 bg-white border border-[#DFD7C4] rounded-xl px-3 py-1.5 text-xs text-[#17231C] placeholder:text-[#7A847D] focus:outline-none focus:border-[#164A33]"
+            className="flex-1 min-w-0 bg-white border border-[#DFD7C4] rounded-xl px-3 py-1.5 text-xs text-[#17231C] placeholder:text-[#7A847D] focus:outline-none focus:border-[#0066D6]"
           />
           <button
             type="button"
             onClick={handleAddChecklistSubmit}
             disabled={!newTaskText.trim()}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#164A33] text-white text-xs font-semibold hover:bg-[#103826] disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#0066D6] text-white text-xs font-semibold hover:bg-[#0052B0] disabled:bg-[#8BBCEB] disabled:opacity-60 cursor-pointer transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add</span>
@@ -1038,7 +1038,7 @@ export default function CaptureCard({
                 onClick={handleOpenExternal}
                 title="Open source website"
                 aria-label="Open source website"
-                className="p-1.5 rounded-lg text-[#4E5A53] hover:text-[#164A33] hover:bg-[#EFE8D7] transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-[#4E5A53] hover:text-[#0066D6] hover:bg-[#E5F3FC] transition-colors cursor-pointer"
               >
                 <ExternalLink className="w-4 h-4" />
               </button>
@@ -1053,12 +1053,12 @@ export default function CaptureCard({
                 aria-label={isBookmarked ? 'Remove saved capture' : 'Save capture'}
                 className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                   isBookmarked
-                    ? 'text-[#164A33] bg-[#EDF4E4]'
-                    : 'text-[#4E5A53] hover:text-[#164A33] hover:bg-[#EFE8D7]'
+                    ? 'text-[#0066D6] bg-[#E5F3FC]'
+                    : 'text-[#4E5A53] hover:text-[#0066D6] hover:bg-[#E5F3FC]'
                 }`}
               >
                 <Bookmark
-                  className={`w-4 h-4 ${isBookmarked ? 'fill-[#164A33]' : ''}`}
+                  className={`w-4 h-4 ${isBookmarked ? 'fill-[#0066D6]' : ''}`}
                 />
               </button>
             )}
@@ -1070,7 +1070,7 @@ export default function CaptureCard({
                 title="Capture actions"
                 aria-label="Capture actions"
                 aria-expanded={menuOpen}
-                className="p-1.5 rounded-lg text-[#4E5A53] hover:text-[#164A33] hover:bg-[#EFE8D7] transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-[#4E5A53] hover:text-[#0066D6] hover:bg-[#E5F3FC] transition-colors cursor-pointer"
               >
                 <MoreHorizontal className="w-4 h-4" />
               </button>
@@ -1087,7 +1087,7 @@ export default function CaptureCard({
                         }}
                         className="w-full px-3 py-2 text-left text-[#1B241E] hover:bg-[#FAF6EC] flex items-center gap-2 cursor-pointer"
                       >
-                        <ExternalLink className="w-3.5 h-3.5 text-[#164A33]" />
+                        <ExternalLink className="w-3.5 h-3.5 text-[#0066D6]" />
                         <span>Open website</span>
                       </button>
                       <button
@@ -1149,7 +1149,7 @@ export default function CaptureCard({
             <button
               type="button"
               onClick={() => selectTab('details')}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#164A33] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to summary</span>
@@ -1164,8 +1164,8 @@ export default function CaptureCard({
                     onClick={() => selectTab(tab.id)}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                       isActive
-                        ? 'bg-[#164A33] text-white'
-                        : 'text-[#4A554E] hover:bg-[#EFE7D5]'
+                        ? 'bg-[#0066D6] text-white'
+                        : 'text-[#4A554E] hover:bg-[#E5F3FC] hover:text-[#004B9E]'
                     }`}
                   >
                     {tab.label}
@@ -1258,7 +1258,7 @@ export default function CaptureCard({
               {editingNote ? (
                 <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <div className="flex items-center gap-2 flex-1 min-w-0">
-                    <ClipboardCheck className="w-4 h-4 text-[#164A33] flex-shrink-0" />
+                    <ClipboardCheck className="w-4 h-4 text-[#0066D6] flex-shrink-0" />
                     <input
                       type="text"
                       value={noteDraft}
@@ -1274,7 +1274,7 @@ export default function CaptureCard({
                       }}
                       placeholder="Write a personal note about why you saved this…"
                       autoFocus
-                      className="flex-1 min-w-0 bg-white border border-[#D8CFC0] rounded-xl px-3 py-1.5 text-xs text-[#17231C] placeholder:text-[#7A847D] focus:outline-none focus:border-[#164A33]"
+                      className="flex-1 min-w-0 bg-white border border-[#D8CFC0] rounded-xl px-3 py-1.5 text-xs text-[#17231C] placeholder:text-[#7A847D] focus:outline-none focus:border-[#0066D6]"
                     />
                   </div>
                   <div className="flex items-center justify-end gap-1.5 flex-shrink-0">
@@ -1292,7 +1292,7 @@ export default function CaptureCard({
                     <button
                       type="button"
                       onClick={handleSaveNote}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#164A33] text-white text-xs font-semibold hover:bg-[#103826] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#0066D6] text-white text-xs font-semibold hover:bg-[#0052B0] cursor-pointer transition-colors"
                     >
                       <Check className="w-3 h-3" />
                       <span>Save</span>
@@ -1302,7 +1302,7 @@ export default function CaptureCard({
               ) : (
                 <>
                   <div className="flex items-start sm:items-center gap-2 flex-1 min-w-0">
-                    <ClipboardCheck className="w-4 h-4 text-[#164A33] flex-shrink-0 mt-0.5 sm:mt-0" />
+                    <ClipboardCheck className="w-4 h-4 text-[#0066D6] flex-shrink-0 mt-0.5 sm:mt-0" />
                     <p className="text-[13px] text-[#1D2821] leading-snug min-w-0">
                       <span className="font-bold text-[#142019] mr-1.5">My note:</span>
                       {userSavedReason ? (
@@ -1341,8 +1341,8 @@ export default function CaptureCard({
               >
                 <div className="flex flex-col md:flex-row md:items-center gap-3 md:gap-5">
                   <div className="md:w-40 flex items-center gap-2 flex-shrink-0">
-                    <Layers className="w-4 h-4 text-[#164A33] flex-shrink-0" />
-                    <h4 className="text-[13.5px] font-bold text-[#164A33]">At a glance</h4>
+                    <Layers className="w-4 h-4 text-[#0066D6] flex-shrink-0" />
+                    <h4 className="text-[13.5px] font-bold text-[#004B9E]">At a glance</h4>
                   </div>
 
                   {atAGlanceFacts.length > 0 ? (
@@ -1351,7 +1351,7 @@ export default function CaptureCard({
                         const FactIcon = getFactIcon(fact.label);
                         return (
                           <div key={fact.label} className="flex items-start gap-2 min-w-0">
-                            <FactIcon className="w-3.5 h-3.5 text-[#164A33]/80 flex-shrink-0 mt-0.5" />
+                            <FactIcon className="w-3.5 h-3.5 text-[#0066D6]/85 flex-shrink-0 mt-0.5" />
                             <div className="min-w-0">
                               <dt className="text-[11px] font-semibold text-[#4A5850] leading-tight">
                                 {fact.label}:
@@ -1394,8 +1394,8 @@ export default function CaptureCard({
                 >
                   <div className="flex flex-col md:flex-row md:items-start gap-3 md:gap-5">
                     <div className="md:w-40 flex items-center gap-2 flex-shrink-0 md:pt-0.5">
-                      <FileText className="w-4 h-4 text-[#164A33] flex-shrink-0" />
-                      <h4 className="text-[13.5px] font-bold text-[#164A33]">Extracted notes</h4>
+                      <FileText className="w-4 h-4 text-[#0066D6] flex-shrink-0" />
+                      <h4 className="text-[13.5px] font-bold text-[#004B9E]">Extracted notes</h4>
                     </div>
                     <div className="flex-1 min-w-0 space-y-2">
                       {researchArtifacts.slice(0, 2).map((res) => (
@@ -1435,7 +1435,7 @@ export default function CaptureCard({
                   <div className="flex flex-col md:flex-row md:items-start gap-3 md:gap-5">
                     <div className="md:w-40 flex items-center gap-2 flex-shrink-0 md:pt-0.5">
                       <UserCheck className="w-4 h-4 text-[#D85A12] flex-shrink-0" />
-                      <h4 className="text-[13.5px] font-bold text-[#164A33]">Eligibility</h4>
+                      <h4 className="text-[13.5px] font-bold text-[#004B9E]">Eligibility</h4>
                     </div>
 
                     <div className="flex-1 min-w-0 space-y-2">
@@ -1445,7 +1445,7 @@ export default function CaptureCard({
                           {eligibilityRegions.map((reg) => (
                             <span
                               key={reg}
-                              className="px-2 py-0.5 rounded-full bg-[#EDF4E4] border border-[#D8E6C7] text-[11px] font-medium text-[#164A33]"
+                              className="px-2 py-0.5 rounded-full bg-[#E5F3FC] border border-[#8CCCF2] text-[11px] font-medium text-[#004B9E]"
                             >
                               {reg}
                             </span>
@@ -1489,8 +1489,8 @@ export default function CaptureCard({
                 >
                   <div className="flex flex-col md:flex-row md:items-center gap-3 md:gap-5">
                     <div className="md:w-40 flex items-center gap-2 flex-shrink-0">
-                      <Target className="w-4 h-4 text-[#164A33] flex-shrink-0" />
-                      <h4 className="text-[13.5px] font-bold text-[#164A33]">Your profile fit</h4>
+                      <Target className="w-4 h-4 text-[#0066D6] flex-shrink-0" />
+                      <h4 className="text-[13.5px] font-bold text-[#004B9E]">Your profile fit</h4>
                     </div>
 
                     {renderProfileFitBar()}
@@ -1506,8 +1506,8 @@ export default function CaptureCard({
                 >
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
                     <div className="md:w-40 flex items-center gap-2 flex-shrink-0">
-                      <CheckSquare className="w-4 h-4 text-[#164A33] flex-shrink-0" />
-                      <h4 className="text-[13.5px] font-bold text-[#164A33]">Recommended steps</h4>
+                      <CheckSquare className="w-4 h-4 text-[#0066D6] flex-shrink-0" />
+                      <h4 className="text-[13.5px] font-bold text-[#004B9E]">Recommended steps</h4>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 flex-1 min-w-0">
@@ -1541,7 +1541,7 @@ export default function CaptureCard({
                         <button
                           type="button"
                           onClick={handleOpenChecklist}
-                          className="inline-flex items-center justify-center px-4 py-2 rounded-full bg-[#164A33] hover:bg-[#103826] text-white text-xs font-semibold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
+                          className="inline-flex items-center justify-center px-4 py-2 rounded-full bg-[#0066D6] hover:bg-[#0052B0] active:bg-[#003F8A] text-white text-xs font-semibold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
                         >
                           Open checklist
                         </button>
@@ -1559,7 +1559,7 @@ export default function CaptureCard({
           <div className="bg-[#FAF6EC] rounded-b-[21px] overflow-hidden">
             <div className="px-4 py-2 bg-[#F5EFE0] border-b border-[#E4DCC9] flex items-center justify-between gap-2 text-xs">
               <span className="text-[#4A554E] truncate">
-                Live webpage view · <strong className="text-[#164A33]">{domain}</strong>
+                Live webpage view · <strong className="text-[#0066D6]">{domain}</strong>
               </span>
               <div className="flex items-center gap-3 flex-shrink-0">
                 <button
@@ -1568,7 +1568,7 @@ export default function CaptureCard({
                     setIframeLoading(true);
                     setIframeError(false);
                   }}
-                  className="inline-flex items-center gap-1 text-[#B2541C] hover:underline font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[#0066D6] hover:underline font-medium cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reload</span>
@@ -1576,7 +1576,7 @@ export default function CaptureCard({
                 <button
                   type="button"
                   onClick={handleOpenExternal}
-                  className="inline-flex items-center gap-1 text-[#164A33] hover:underline font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[#0066D6] hover:underline font-semibold cursor-pointer"
                 >
                   <span>Open external</span>
                   <ExternalLink className="w-3 h-3" />
@@ -1587,7 +1587,7 @@ export default function CaptureCard({
             <div className="relative w-full h-[380px] bg-white">
               {iframeLoading && !iframeError && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#FCF9F1]/90 z-10 px-4 text-center">
-                  <div className="w-6 h-6 border-2 border-[#164A33] border-t-transparent rounded-full animate-spin mb-2" />
+                  <div className="w-6 h-6 border-2 border-[#0066D6] border-t-transparent rounded-full animate-spin mb-2" />
                   <span className="text-xs text-[#4A554E]">
                     Connecting to {domain}…
                   </span>
@@ -1621,7 +1621,7 @@ export default function CaptureCard({
                     <button
                       type="button"
                       onClick={handleOpenExternal}
-                      className="px-4 py-2 rounded-full bg-[#164A33] text-white text-xs font-semibold hover:bg-[#103826] inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-2 rounded-full bg-[#0066D6] text-white text-xs font-semibold hover:bg-[#0052B0] active:bg-[#003F8A] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                     >
                       <span>View Website</span>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -1663,7 +1663,7 @@ export default function CaptureCard({
                   type="button"
                   onClick={onAssessFit}
                   disabled={assessingFit}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#164A33] hover:bg-[#103826] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0066D6] hover:bg-[#0052B0] disabled:bg-[#8BBCEB] disabled:opacity-70 text-white text-xs font-semibold cursor-pointer transition-colors"
                 >
                   <Target className="w-3.5 h-3.5" />
                   <span>
@@ -1685,7 +1685,7 @@ export default function CaptureCard({
                 {eligibilityRegions.map((reg) => (
                   <span
                     key={reg}
-                    className="px-2.5 py-1 rounded-full bg-[#EDF4E4] border border-[#D8E6C7] text-xs font-medium text-[#164A33]"
+                    className="px-2.5 py-1 rounded-full bg-[#E5F3FC] border border-[#8CCCF2] text-xs font-medium text-[#004B9E]"
                   >
                     {reg}
                   </span>
@@ -1765,10 +1765,10 @@ export default function CaptureCard({
                 )}
 
                 {preparedAction && (
-                  <div className="p-3.5 rounded-xl bg-[#EDF4E4] border border-[#D8E6C7] flex items-start gap-3">
-                    <ShieldCheck className="w-4 h-4 text-[#164A33] flex-shrink-0 mt-0.5" />
+                  <div className="p-3.5 rounded-xl bg-[#E5F3FC] border border-[#8CCCF2] flex items-start gap-3">
+                    <ShieldCheck className="w-4 h-4 text-[#0066D6] flex-shrink-0 mt-0.5" />
                     <div>
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#164A33] block">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#004B9E] block">
                         Pending Approval
                       </span>
                       <span className="text-xs font-semibold text-[#1B2620]">
@@ -1791,7 +1791,7 @@ export default function CaptureCard({
                       key={idx}
                       className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-[#EDE6D6] text-xs text-[#1B2620]"
                     >
-                      <span className="w-5 h-5 rounded-full bg-[#EDF4E4] text-[#164A33] font-bold text-[11px] flex items-center justify-center flex-shrink-0 tabular-nums">
+                      <span className="w-5 h-5 rounded-full bg-[#E5F3FC] text-[#004B9E] font-bold text-[11px] flex items-center justify-center flex-shrink-0 tabular-nums">
                         {idx + 1}
                       </span>
                       <span className="leading-relaxed pt-0.5">{step}</span>
@@ -1819,7 +1819,7 @@ export default function CaptureCard({
                       `Refine these recommended steps into a week-by-week plan for "${displayTitle}".`
                     )
                   }
-                  className="px-4 py-2 rounded-full bg-[#164A33] hover:bg-[#103826] text-white text-xs font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-full bg-[#0066D6] hover:bg-[#0052B0] active:bg-[#003F8A] text-white text-xs font-semibold cursor-pointer transition-colors"
                 >
                   Tailor timeline with CLNCH
                 </button>
@@ -1839,7 +1839,7 @@ export default function CaptureCard({
                 <button
                   type="button"
                   onClick={onOpenDocuments}
-                  className="text-xs font-semibold text-[#164A33] hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
                 >
                   Open Workspace Context
                 </button>
@@ -1862,7 +1862,7 @@ export default function CaptureCard({
             {captureMeta?.fileName && (
               <div className="p-3 rounded-xl bg-white border border-[#E4DCC9] flex items-center justify-between text-xs">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <FileText className="w-4 h-4 text-[#164A33] flex-shrink-0" />
+                  <FileText className="w-4 h-4 text-[#0066D6] flex-shrink-0" />
                   <span className="font-semibold text-[#142019] truncate">
                     {captureMeta.fileName}
                   </span>
@@ -1928,7 +1928,7 @@ export default function CaptureCard({
                         href={src.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[#164A33] hover:underline flex-shrink-0 inline-flex items-center gap-1 font-semibold"
+                        className="text-[#0066D6] hover:underline flex-shrink-0 inline-flex items-center gap-1 font-semibold"
                       >
                         <span>Open</span>
                         <ExternalLink className="w-3 h-3" />

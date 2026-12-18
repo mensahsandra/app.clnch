@@ -71,7 +71,7 @@ export default function PublicProfilePage() {
         <div className="flex items-center justify-between gap-4">
           <Link
             to={user ? '/profile' : '/login'}
-            className="inline-flex items-center gap-2 text-xs font-semibold text-[#02668c] hover:text-[#014870] transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 text-xs font-semibold text-[#0066D6] hover:text-[#0052B0] transition-colors whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>{user ? 'Back to CLNCH' : 'Sign in to CLNCH'}</span>
