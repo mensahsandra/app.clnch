@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
-import { supabase, isSupabaseConfigured } from '../services/supabase';
+import { supabase, isSupabaseConfigured, warnIfSessionTimingIssue } from '../services/supabase';
 import { analytics } from '../services/analytics';
 import type { SupabaseClient, User, Session } from '@supabase/supabase-js';
 
@@ -266,15 +266,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const validSession = s && u && s.access_token ? s : null;
     const validUser = validSession ? u : null;
 
+    if (validSession?.access_token) {
+      warnIfSessionTimingIssue(validSession.access_token);
+    }
+
     activeSessionRef.current = validSession;
-    setSession(validSession);
+    setSession((prev) => {
+      if (
+        prev &&
+        validSession &&
+        prev.access_token === validSession.access_token &&
+        prev.expires_at === validSession.expires_at
+      ) {
+        return prev;
+      }
+      return validSession;
+    });
     setUser((prev) => {
       if (
         prev &&
         validUser &&
         prev.id === validUser.id &&
         prev.email === validUser.email &&
-        prev.updated_at === validUser.updated_at
+        (prev.app_metadata?.role ?? null) === (validUser.app_metadata?.role ?? null) &&
+        (prev.user_metadata?.onboarding_completed ?? null) ===
+          (validUser.user_metadata?.onboarding_completed ?? null)
       ) {
         return prev;
       }

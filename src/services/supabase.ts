@@ -83,6 +83,116 @@ export function createSafeAuthStorage(
 
 const safeStorage = createSafeAuthStorage();
 
+export interface JwtTimingDiagnostics {
+  iat: number;
+  exp: number;
+  jwtLifetimeSec: number;
+  clockDiffMin: number;
+  expiresInSec: number;
+}
+
+export function inspectJwtTiming(
+  accessToken?: string | null,
+  nowMs: number = Date.now()
+): JwtTimingDiagnostics | null {
+  if (!accessToken || typeof accessToken !== 'string') return null;
+  const parts = accessToken.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const decoded =
+      typeof atob === 'function'
+        ? atob(padded)
+        : Buffer.from(padded, 'base64').toString('utf8');
+    const payload = JSON.parse(decoded) as { iat?: number; exp?: number };
+    if (typeof payload.iat !== 'number' || typeof payload.exp !== 'number') {
+      return null;
+    }
+    return {
+      iat: payload.iat,
+      exp: payload.exp,
+      jwtLifetimeSec: payload.exp - payload.iat,
+      clockDiffMin: Math.round((nowMs - payload.iat * 1000) / 60_000),
+      expiresInSec: Math.round((payload.exp * 1000 - nowMs) / 1000),
+    };
+  } catch {
+    return null;
+  }
+}
+
+let warnedTimingIssue = false;
+
+export function warnIfSessionTimingIssue(accessToken?: string | null): void {
+  if (warnedTimingIssue) return;
+  const timing = inspectJwtTiming(accessToken);
+  if (!timing) return;
+  if (timing.jwtLifetimeSec <= 120) {
+    warnedTimingIssue = true;
+    console.warn(
+      `[Auth] JWT expiry limit is very short (${timing.jwtLifetimeSec}s). Set Supabase Auth → Sessions → JWT expiry limit to 3600s to prevent refresh loops.`
+    );
+  } else if (timing.expiresInSec <= 90 && Math.abs(timing.clockDiffMin) >= 5) {
+    warnedTimingIssue = true;
+    console.warn(
+      `[Auth] Device clock appears off by ~${timing.clockDiffMin} min relative to auth server UTC time (local remaining: ${timing.expiresInSec}s of ${timing.jwtLifetimeSec}s). Sync your device Date & Time automatically.`
+    );
+  }
+}
+
+const refreshTimestampsMs: number[] = [];
+let warnedRefreshStorm = false;
+
+function createObservedAuthFetch(): typeof fetch | undefined {
+  if (typeof globalThis.fetch !== 'function') return undefined;
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await globalThis.fetch(input, init);
+    try {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+          ? input.toString()
+          : input.url;
+      if (url.includes('/auth/v1/token') && url.includes('grant_type=refresh_token')) {
+        const nowMs = Date.now();
+        refreshTimestampsMs.push(nowMs);
+        while (refreshTimestampsMs.length > 0 && nowMs - refreshTimestampsMs[0] > 10_000) {
+          refreshTimestampsMs.shift();
+        }
+        if (
+          !warnedRefreshStorm &&
+          (refreshTimestampsMs.length >= 3 || response.status === 429)
+        ) {
+          warnedRefreshStorm = true;
+          let timing: JwtTimingDiagnostics | null = null;
+          if (response.ok) {
+            const cloned = response.clone();
+            const body = (await cloned.json().catch(() => null)) as {
+              access_token?: string;
+            } | null;
+            timing = inspectJwtTiming(body?.access_token, nowMs);
+          }
+          console.warn('[Auth] Rapid token refresh activity detected', {
+            recentRefreshCount10s: refreshTimestampsMs.length,
+            status: response.status,
+            ...(timing
+              ? {
+                  jwtLifetimeSec: timing.jwtLifetimeSec,
+                  clockDiffMin: timing.clockDiffMin,
+                  expiresInSec: timing.expiresInSec,
+                }
+              : {}),
+          });
+        }
+      }
+    } catch {
+      /* never interfere with auth network calls */
+    }
+    return response;
+  };
+}
+
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder.supabase.co',
   supabaseAnonKey || 'placeholder-anon-key',
@@ -92,6 +202,9 @@ export const supabase = createClient(
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
+    },
+    global: {
+      fetch: createObservedAuthFetch(),
     },
   }
 );

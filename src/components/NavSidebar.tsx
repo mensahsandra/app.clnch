@@ -156,6 +156,9 @@ export default function NavSidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, session } = useAuth();
+  const userId = user?.id ?? null;
+  const latestAccessTokenRef = useRef<string | undefined>(session?.access_token);
+  latestAccessTokenRef.current = session?.access_token;
   const { profile: onboardingProfile } = useOnboarding();
   const [isAdminOperator, setIsAdminOperator] = useState(false);
 
@@ -196,8 +199,8 @@ export default function NavSidebar() {
 
   useEffect(() => {
     let active = true;
-    const token = session?.access_token;
-    if (!user || !token) {
+    const token = latestAccessTokenRef.current;
+    if (!userId || !token) {
       setIsAdminOperator(false);
       return;
     }
@@ -213,15 +216,15 @@ export default function NavSidebar() {
     return () => {
       active = false;
     };
-  }, [user, session?.access_token]);
+  }, [userId]);
 
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       setRecentChats([]);
       return;
     }
     void loadRecentChats();
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent | TouchEvent) {
