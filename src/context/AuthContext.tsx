@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { analytics } from '../services/analytics';
 import type { SupabaseClient, User, Session } from '@supabase/supabase-js';
@@ -22,6 +22,27 @@ export interface AuthStorageLike {
   setItem: (key: string, value: string) => void;
   removeItem: (key: string) => void;
 }
+
+type AuthErrorLike = {
+  name?: string;
+  code?: string;
+  status?: number;
+  message?: string;
+} | null | undefined;
+
+const DEFINITIVE_AUTH_INVALID_CODES = new Set([
+  'session_not_found',
+  'session_expired',
+  'bad_jwt',
+  'jwt_expired',
+  'user_not_found',
+  'user_banned',
+  'refresh_token_not_found',
+  'refresh_token_already_used',
+  'invalid_grant',
+  'invalid_jwt',
+  'no_authorization',
+]);
 
 function getDefaultAuthStorage(): AuthStorageLike | null {
   try {
@@ -62,25 +83,62 @@ export function writeAuthCacheMirror(
   }
 }
 
-function isAuthInvalidError(err: { status?: number; message?: string } | null | undefined): boolean {
+export function isAuthInvalidError(err: AuthErrorLike): boolean {
   if (!err) return false;
   if (err.status === 401 || err.status === 403) return true;
+  const code = String(err.code || '').toLowerCase();
+  if (code && DEFINITIVE_AUTH_INVALID_CODES.has(code)) return true;
   const msg = String(err.message || '').toLowerCase();
   return (
-    msg.includes('invalid') ||
-    msg.includes('expired') ||
-    msg.includes('jwt') ||
-    msg.includes('session') ||
-    msg.includes('not found') ||
-    msg.includes('sub claim') ||
+    msg.includes('invalid jwt') ||
+    msg.includes('jwt expired') ||
+    msg.includes('token is expired') ||
+    msg.includes('invalid token') ||
+    msg.includes('invalid refresh token') ||
+    msg.includes('refresh token not found') ||
+    msg.includes('refresh token already used') ||
+    msg.includes('session from session_id claim') ||
+    msg.includes('user from sub claim') ||
+    msg.includes('auth session missing') ||
+    msg.includes('missing sub claim') ||
+    msg.includes('user is banned') ||
     msg.includes('unauthorized')
   );
+}
+
+export function isTransientAuthError(err: AuthErrorLike): boolean {
+  if (!err) return false;
+  if (err.name === 'AuthRetryableFetchError') return true;
+  if (typeof err.status === 'number' && (err.status === 0 || err.status === 429 || err.status >= 500)) {
+    return true;
+  }
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('fetch failed') ||
+    msg.includes('network') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted') ||
+    msg.includes('load failed') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('temporarily unavailable')
+  );
+}
+
+export function shouldDiscardStaleAuthResult(
+  startedEpoch: number,
+  currentEpoch: number
+): boolean {
+  return currentEpoch !== startedEpoch;
 }
 
 /**
  * Verifies authentication strictly from Supabase's live session & auth API.
  * Stale `clnch_active_user` / `clnch_active_session` cache NEVER establishes an authenticated session
  * and is actively cleared whenever Supabase reports no valid session.
+ * Transient errors never call `signOut()`, and a rejected access token gets one `refreshSession()`
+ * attempt before concluding the session is revoked.
  */
 export async function resolveVerifiedAuthSession(
   client: Pick<SupabaseClient, 'auth'>,
@@ -101,16 +159,32 @@ export async function resolveVerifiedAuthSession(
       return { session: null, user: null };
     }
 
+    let attemptedRefresh = false;
     const expiresAtMs = activeSession.expires_at ? activeSession.expires_at * 1000 : null;
     if (expiresAtMs !== null && expiresAtMs <= Date.now() + 10_000) {
-      try {
-        const refreshed = await client.auth.refreshSession();
-        if (refreshed?.error || !refreshed?.data?.session?.user) {
-          clearStaleAuthCache(storage);
-          return { session: null, user: null };
+      const tokenStillUnexpired = expiresAtMs > Date.now();
+      if (typeof client.auth.refreshSession === 'function') {
+        attemptedRefresh = true;
+        try {
+          const refreshed = await client.auth.refreshSession();
+          if (refreshed?.data?.session?.user && refreshed.data.session.access_token) {
+            activeSession = refreshed.data.session;
+          } else if (refreshed?.error && isTransientAuthError(refreshed.error) && tokenStillUnexpired) {
+            // Transient network error during proactive refresh while access token is still unexpired:
+            // preserve the Supabase session without destroying the stored refresh token.
+          } else {
+            clearStaleAuthCache(storage);
+            return { session: null, user: null };
+          }
+        } catch (err) {
+          if (isTransientAuthError(err as AuthErrorLike) && tokenStillUnexpired) {
+            // Keep unexpired session on transient refresh failure.
+          } else {
+            clearStaleAuthCache(storage);
+            return { session: null, user: null };
+          }
         }
-        activeSession = refreshed.data.session;
-      } catch {
+      } else if (!tokenStillUnexpired) {
         clearStaleAuthCache(storage);
         return { session: null, user: null };
       }
@@ -124,6 +198,43 @@ export async function resolveVerifiedAuthSession(
           return { session: activeSession, user: userRes.data.user };
         }
         if (userRes?.error && isAuthInvalidError(userRes.error)) {
+          // Try a single refresh recovery before signing out in case the access token was just
+          // rotated or slightly skewed.
+          if (!attemptedRefresh && typeof client.auth.refreshSession === 'function') {
+            try {
+              const refreshed = await client.auth.refreshSession();
+              const nextSession = refreshed?.data?.session ?? null;
+              if (nextSession?.user && nextSession.access_token) {
+                try {
+                  const reverify = await client.auth.getUser(nextSession.access_token);
+                  if (reverify?.data?.user) {
+                    writeAuthCacheMirror(nextSession, reverify.data.user, storage);
+                    return { session: nextSession, user: reverify.data.user };
+                  }
+                  if (reverify?.error && isAuthInvalidError(reverify.error)) {
+                    clearStaleAuthCache(storage);
+                    await client.auth.signOut().catch(() => {});
+                    return { session: null, user: null };
+                  }
+                } catch {
+                  // Transient error re-verifying fresh session returned by refreshSession.
+                }
+                writeAuthCacheMirror(nextSession, nextSession.user, storage);
+                return { session: nextSession, user: nextSession.user };
+              }
+              if (refreshed?.error && isTransientAuthError(refreshed.error)) {
+                // Do NOT call signOut() on a transient refresh error — preserve the refresh token.
+                clearStaleAuthCache(storage);
+                return { session: null, user: null };
+              }
+            } catch (refreshErr) {
+              if (isTransientAuthError(refreshErr as AuthErrorLike)) {
+                clearStaleAuthCache(storage);
+                return { session: null, user: null };
+              }
+            }
+          }
+
           clearStaleAuthCache(storage);
           await client.auth.signOut().catch(() => {});
           return { session: null, user: null };
@@ -148,10 +259,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const authEpochRef = useRef(0);
+  const activeSessionRef = useRef<Session | null>(null);
+
   const updateAuth = useCallback((s: Session | null, u: User | null) => {
     const validSession = s && u && s.access_token ? s : null;
     const validUser = validSession ? u : null;
 
+    activeSessionRef.current = validSession;
     setSession(validSession);
     setUser((prev) => {
       if (
@@ -180,16 +295,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let isMounted = true;
+    const startEpoch = authEpochRef.current;
 
     void resolveVerifiedAuthSession(supabase, getDefaultAuthStorage(), isSupabaseConfigured)
       .then(({ session: verifiedSession, user: verifiedUser }) => {
         if (!isMounted) return;
+        // Ignore stale verification results if a newer sign-in/sign-out/refresh event already landed.
+        if (shouldDiscardStaleAuthResult(startEpoch, authEpochRef.current)) {
+          setLoading(false);
+          return;
+        }
+        if (!verifiedSession && activeSessionRef.current) {
+          setLoading(false);
+          return;
+        }
         updateAuth(verifiedSession, verifiedUser);
         setLoading(false);
       })
       .catch((err) => {
         if (!isMounted) return;
         console.warn('Could not verify Supabase session:', err);
+        if (shouldDiscardStaleAuthResult(startEpoch, authEpochRef.current)) {
+          setLoading(false);
+          return;
+        }
         updateAuth(null, null);
         setLoading(false);
       });
@@ -200,18 +329,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!isMounted) return;
 
       if (event === 'SIGNED_OUT') {
+        authEpochRef.current += 1;
         updateAuth(null, null);
         setLoading(false);
         return;
       }
 
       if (newSession?.user && newSession?.access_token) {
+        authEpochRef.current += 1;
         updateAuth(newSession, newSession.user);
         setLoading(false);
         return;
       }
 
       if (event === 'INITIAL_SESSION') {
+        if (
+          shouldDiscardStaleAuthResult(startEpoch, authEpochRef.current) ||
+          activeSessionRef.current
+        ) {
+          setLoading(false);
+          return;
+        }
         updateAuth(null, null);
         setLoading(false);
       }
@@ -230,6 +368,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       analytics.trackAuthEvent('auth_failed', { mode: 'sign_up', method: 'email_password' });
       analytics.trackError('auth_sign_up', error);
     } else if (data?.session) {
+      authEpochRef.current += 1;
       updateAuth(data.session, data.session.user);
       analytics.trackAuthEvent('sign_up_succeeded', { method: 'email_password' });
     } else {
@@ -245,6 +384,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       analytics.trackAuthEvent('auth_failed', { mode: 'sign_in', method: 'email_password' });
       analytics.trackError('auth_sign_in', error);
     } else if (data?.session) {
+      authEpochRef.current += 1;
       updateAuth(data.session, data.session.user);
       analytics.trackAuthEvent('sign_in_succeeded', { method: 'email_password' });
     }
@@ -252,6 +392,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [updateAuth]);
 
   const signOut = useCallback(async () => {
+    authEpochRef.current += 1;
     analytics.trackAuthEvent('signed_out');
     analytics.resetIdentity();
     updateAuth(null, null);

@@ -16,35 +16,72 @@ if (!isSupabaseConfigured) {
   );
 }
 
-const memoryStorage = new Map<string, string>();
+export interface SafeStorageAdapter {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
 
-const safeStorage = {
-  getItem: (key: string): string | null => {
-    try {
-      const val = localStorage.getItem(key);
-      if (val !== null) return val;
-    } catch {
-      /* ignore */
-    }
-    return memoryStorage.get(key) ?? null;
-  },
-  setItem: (key: string, value: string): void => {
-    memoryStorage.set(key, value);
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      /* ignore */
-    }
-  },
-  removeItem: (key: string): void => {
-    memoryStorage.delete(key);
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      /* ignore */
-    }
-  },
-};
+export function createSafeAuthStorage(
+  getBackingStorage: () => SafeStorageAdapter | null = () =>
+    typeof localStorage !== 'undefined' ? localStorage : null
+): SafeStorageAdapter {
+  const memoryFallback = new Map<string, string>();
+  const fallbackKeys = new Set<string>();
+
+  return {
+    getItem: (key: string): string | null => {
+      if (fallbackKeys.has(key)) {
+        return memoryFallback.get(key) ?? null;
+      }
+      const backing = getBackingStorage();
+      if (!backing) {
+        return memoryFallback.get(key) ?? null;
+      }
+      try {
+        const val = backing.getItem(key);
+        if (val !== null) {
+          return val;
+        }
+        // Key is genuinely absent in backing storage (e.g., cleared/signed out in another tab);
+        // never resurrect a stale token from memoryFallback.
+        memoryFallback.delete(key);
+        return null;
+      } catch {
+        return memoryFallback.get(key) ?? null;
+      }
+    },
+    setItem: (key: string, value: string): void => {
+      const backing = getBackingStorage();
+      if (!backing) {
+        fallbackKeys.add(key);
+        memoryFallback.set(key, value);
+        return;
+      }
+      try {
+        backing.setItem(key, value);
+        fallbackKeys.delete(key);
+        memoryFallback.delete(key);
+      } catch {
+        fallbackKeys.add(key);
+        memoryFallback.set(key, value);
+      }
+    },
+    removeItem: (key: string): void => {
+      fallbackKeys.delete(key);
+      memoryFallback.delete(key);
+      const backing = getBackingStorage();
+      if (!backing) return;
+      try {
+        backing.removeItem(key);
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
+
+const safeStorage = createSafeAuthStorage();
 
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder.supabase.co',
@@ -64,26 +101,43 @@ function isTokenUnexpired(expiresAtSeconds?: number): boolean {
   return expiresAtSeconds * 1000 > Date.now() + 30_000;
 }
 
-export async function getValidAccessToken(forceRefresh = false): Promise<string | null> {
-  if (!isSupabaseConfigured) return null;
+export function createAccessTokenProvider(
+  authClient: Pick<typeof supabase.auth, 'getSession' | 'refreshSession'>,
+  configured: () => boolean = () => isSupabaseConfigured
+) {
+  let inFlightRefresh: Promise<string | null> | null = null;
 
-  try {
-    if (!forceRefresh) {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session?.access_token && isTokenUnexpired(session.expires_at)) {
-        return session.access_token;
+  return async function getToken(forceRefresh = false): Promise<string | null> {
+    if (!configured()) return null;
+
+    try {
+      if (!forceRefresh) {
+        const {
+          data: { session },
+        } = await authClient.getSession();
+        if (session?.access_token && isTokenUnexpired(session.expires_at)) {
+          return session.access_token;
+        }
       }
-    }
 
-    const { data: refreshed } = await supabase.auth.refreshSession();
-    if (refreshed.session?.access_token) {
-      return refreshed.session.access_token;
-    }
-  } catch {
-    return null;
-  }
+      if (!inFlightRefresh) {
+        inFlightRefresh = (async () => {
+          try {
+            const { data: refreshed } = await authClient.refreshSession();
+            return refreshed?.session?.access_token ?? null;
+          } catch {
+            return null;
+          } finally {
+            inFlightRefresh = null;
+          }
+        })();
+      }
 
-  return null;
+      return await inFlightRefresh;
+    } catch {
+      return null;
+    }
+  };
 }
+
+export const getValidAccessToken = createAccessTokenProvider(supabase.auth);

@@ -31,10 +31,16 @@ import {
   type StorageLike,
 } from '../src/utils/profileSyncEngine.ts';
 import {
+  isAuthInvalidError,
   resolveVerifiedAuthSession,
+  shouldDiscardStaleAuthResult,
   USER_CACHE_KEY,
   SESSION_CACHE_KEY,
 } from '../src/context/AuthContext.tsx';
+import {
+  createAccessTokenProvider,
+  createSafeAuthStorage,
+} from '../src/services/supabase.ts';
 import {
   fetchUserProfile,
   setAgentSupabaseClientForTesting,
@@ -433,6 +439,226 @@ async function runTests() {
     authResValid.user?.id === 'valid-user-1' &&
       authResValid.session?.access_token === 'valid-jwt',
     'Journey E.3 (Auth part): Valid Supabase session verifies cleanly and establishes user'
+  );
+
+  // Regression: Stale access token rejected by getUser(401) recovers via ONE refreshSession() without signOut()
+  let staleRecoverySignOut = false;
+  let staleRecoveryRefreshCalls = 0;
+  const staleTokenClient: any = {
+    auth: {
+      async getSession() {
+        return {
+          data: {
+            session: {
+              access_token: 'stale-access-jwt',
+              refresh_token: 'good-refresh',
+              expires_at: Math.floor(Date.now() / 1000) + 300,
+              user: { id: 'recover-1', email: 'recover@clnch.test' },
+            },
+          },
+          error: null,
+        };
+      },
+      async getUser(jwt?: string) {
+        if (jwt === 'stale-access-jwt') {
+          return { data: { user: null }, error: { status: 401, message: 'Invalid JWT' } };
+        }
+        return {
+          data: { user: { id: 'recover-1', email: 'recover@clnch.test' } },
+          error: null,
+        };
+      },
+      async refreshSession() {
+        staleRecoveryRefreshCalls += 1;
+        return {
+          data: {
+            session: {
+              access_token: 'fresh-access-jwt',
+              refresh_token: 'next-refresh',
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+              user: { id: 'recover-1', email: 'recover@clnch.test' },
+            },
+          },
+          error: null,
+        };
+      },
+      async signOut() {
+        staleRecoverySignOut = true;
+        return { error: null };
+      },
+    },
+  };
+  const recoveredAuth = await resolveVerifiedAuthSession(
+    staleTokenClient,
+    new MemoryStorage(),
+    true
+  );
+  assert(
+    recoveredAuth.user?.id === 'recover-1' &&
+      recoveredAuth.session?.access_token === 'fresh-access-jwt' &&
+      staleRecoveryRefreshCalls === 1 &&
+      !staleRecoverySignOut,
+    'Regression (Auto-Logout): Stale access token recovers via one refreshSession() without signing user out'
+  );
+
+  // Regression: Both getUser() and refreshSession() fail as revoked -> clears cache and signs out
+  let doubleFailSignOut = false;
+  const doubleFailStorage = new MemoryStorage();
+  doubleFailStorage.setItem(USER_CACHE_KEY, JSON.stringify({ id: 'dead-1' }));
+  const doubleFailClient: any = {
+    auth: {
+      async getSession() {
+        return {
+          data: {
+            session: {
+              access_token: 'dead-jwt',
+              refresh_token: 'revoked-refresh',
+              expires_at: Math.floor(Date.now() / 1000) + 300,
+              user: { id: 'dead-1', email: 'dead@clnch.test' },
+            },
+          },
+          error: null,
+        };
+      },
+      async getUser() {
+        return { data: { user: null }, error: { status: 401, message: 'Invalid JWT' } };
+      },
+      async refreshSession() {
+        return {
+          data: { session: null },
+          error: { status: 400, code: 'refresh_token_already_used', message: 'Invalid Refresh Token' },
+        };
+      },
+      async signOut() {
+        doubleFailSignOut = true;
+        return { error: null };
+      },
+    },
+  };
+  const doubleFailRes = await resolveVerifiedAuthSession(doubleFailClient, doubleFailStorage, true);
+  assert(
+    doubleFailRes.user === null &&
+      doubleFailSignOut &&
+      doubleFailStorage.getItem(USER_CACHE_KEY) === null,
+    'Regression (Auto-Logout): Revoked token failing both getUser() and refreshSession() signs out and clears cache'
+  );
+
+  // Regression: Unrelated error text containing "not found"/"invalid" does NOT trigger signOut()
+  let unrelatedSignOut = false;
+  const unrelatedErrClient: any = {
+    auth: {
+      async getSession() {
+        return {
+          data: {
+            session: {
+              access_token: 'good-jwt',
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+              user: { id: 'stable-1', email: 'stable@clnch.test' },
+            },
+          },
+          error: null,
+        };
+      },
+      async getUser() {
+        return { data: { user: null }, error: { status: 500, message: 'Upstream profile cache not found' } };
+      },
+      async signOut() {
+        unrelatedSignOut = true;
+        return { error: null };
+      },
+    },
+  };
+  const unrelatedRes = await resolveVerifiedAuthSession(unrelatedErrClient, new MemoryStorage(), true);
+  assert(
+    !isAuthInvalidError({ status: 500, message: 'Upstream profile cache not found' }) &&
+      !unrelatedSignOut &&
+      unrelatedRes.user?.id === 'stable-1',
+    'Regression (Auto-Logout): Non-auth 500/"not found" error never forces signOut()'
+  );
+
+  // Regression: Transient proactive refresh error (within 10s expiry window) preserves unexpired session
+  let transientSignOut = false;
+  const transientRefreshClient: any = {
+    auth: {
+      async getSession() {
+        return {
+          data: {
+            session: {
+              access_token: 'still-unexpired-jwt',
+              expires_at: Math.floor(Date.now() / 1000) + 5,
+              user: { id: 'transient-1', email: 'transient@clnch.test' },
+            },
+          },
+          error: null,
+        };
+      },
+      async refreshSession() {
+        return {
+          data: { session: null },
+          error: { name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' },
+        };
+      },
+      async signOut() {
+        transientSignOut = true;
+        return { error: null };
+      },
+    },
+  };
+  const transientRes = await resolveVerifiedAuthSession(transientRefreshClient, new MemoryStorage(), true);
+  assert(
+    transientRes.user?.id === 'transient-1' && !transientSignOut,
+    'Regression (Auto-Logout): Transient network error during proactive refresh keeps unexpired session alive'
+  );
+
+  // Regression: Stale initial verification epoch guard
+  assert(
+    shouldDiscardStaleAuthResult(0, 1) === true && shouldDiscardStaleAuthResult(1, 1) === false,
+    'Regression (Auto-Logout): Auth epoch guard discards stale null session resolution after a newer sign-in'
+  );
+
+  // Regression: safeStorage never resurrects a deleted session key from memoryStorage
+  const backing = new MemoryStorage();
+  const safeAuthStore = createSafeAuthStorage(() => backing);
+  safeAuthStore.setItem('sb-test-auth-token', '{"refresh_token":"old-token"}');
+  backing.removeItem('sb-test-auth-token'); // simulate sign-out/update in another tab
+  assert(
+    safeAuthStore.getItem('sb-test-auth-token') === null,
+    'Regression (Auto-Logout): safeStorage does not resurrect stale removed refresh tokens from memory'
+  );
+
+  // Regression: Concurrent getValidAccessToken(true) calls deduplicate to ONE refreshSession() call
+  let concurrentRefreshCount = 0;
+  const dedupedTokenGetter = createAccessTokenProvider(
+    {
+      async getSession() {
+        return { data: { session: null }, error: null } as any;
+      },
+      async refreshSession() {
+        concurrentRefreshCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return {
+          data: {
+            session: {
+              access_token: 'deduped-jwt',
+              refresh_token: 'rotated-once',
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+              user: { id: 'u-dedupe' },
+            },
+          },
+          error: null,
+        } as any;
+      },
+    },
+    () => true
+  );
+  const [tok1, tok2, tok3] = await Promise.all([
+    dedupedTokenGetter(true),
+    dedupedTokenGetter(true),
+    dedupedTokenGetter(true),
+  ]);
+  assert(
+    concurrentRefreshCount === 1 && tok1 === 'deduped-jwt' && tok2 === 'deduped-jwt' && tok3 === 'deduped-jwt',
+    'Regression (Auto-Logout): Concurrent force-refresh token calls deduplicate into a single refreshSession()'
   );
 
   // ─────────────────────────────────────────────────────────────────────────────
