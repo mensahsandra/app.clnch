@@ -213,7 +213,7 @@ export async function resolveVerifiedAuthSession(
                   }
                   if (reverify?.error && isAuthInvalidError(reverify.error)) {
                     clearStaleAuthCache(storage);
-                    await client.auth.signOut().catch(() => {});
+                    await client.auth.signOut({ scope: 'local' }).catch(() => {});
                     return { session: null, user: null };
                   }
                 } catch {
@@ -236,7 +236,7 @@ export async function resolveVerifiedAuthSession(
           }
 
           clearStaleAuthCache(storage);
-          await client.auth.signOut().catch(() => {});
+          await client.auth.signOut({ scope: 'local' }).catch(() => {});
           return { session: null, user: null };
         }
       } catch {
@@ -397,7 +397,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     analytics.resetIdentity();
     updateAuth(null, null);
     try {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' });
     } catch {
       /* ignore */
     }

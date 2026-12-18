@@ -501,8 +501,9 @@ async function runTests() {
     'Regression (Auto-Logout): Stale access token recovers via one refreshSession() without signing user out'
   );
 
-  // Regression: Both getUser() and refreshSession() fail as revoked -> clears cache and signs out
+  // Regression: Both getUser() and refreshSession() fail as revoked -> clears cache and signs out LOCALLY only
   let doubleFailSignOut = false;
+  let doubleFailSignOutScope: string | undefined;
   const doubleFailStorage = new MemoryStorage();
   doubleFailStorage.setItem(USER_CACHE_KEY, JSON.stringify({ id: 'dead-1' }));
   const doubleFailClient: any = {
@@ -529,8 +530,9 @@ async function runTests() {
           error: { status: 400, code: 'refresh_token_already_used', message: 'Invalid Refresh Token' },
         };
       },
-      async signOut() {
+      async signOut(opts?: { scope?: string }) {
         doubleFailSignOut = true;
+        doubleFailSignOutScope = opts?.scope;
         return { error: null };
       },
     },
@@ -539,8 +541,9 @@ async function runTests() {
   assert(
     doubleFailRes.user === null &&
       doubleFailSignOut &&
+      doubleFailSignOutScope === 'local' &&
       doubleFailStorage.getItem(USER_CACHE_KEY) === null,
-    'Regression (Auto-Logout): Revoked token failing both getUser() and refreshSession() signs out and clears cache'
+    'Regression (Auto-Logout): Revoked token failing both getUser() and refreshSession() signs out locally only (keeps other devices active)'
   );
 
   // Regression: Unrelated error text containing "not found"/"invalid" does NOT trigger signOut()
