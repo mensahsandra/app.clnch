@@ -16,6 +16,8 @@ import {
   AtSign,
   Mail,
   Lock,
+  Eye,
+  EyeOff,
   Loader2,
   ArrowUpRight,
 } from 'lucide-react';
@@ -134,6 +136,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   const [mode, setMode] = useState<'signup' | 'login'>(initialMode ?? 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -512,14 +515,29 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                         <div className="relative">
                           <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 pointer-events-none" />
                           <input
-                            type="password"
+                            id="auth-password"
+                            type={passwordVisible ? 'text' : 'password'}
                             required
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="Password"
-                            className="w-full rounded-xl py-3 pl-11 pr-4 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
+                            className="w-full rounded-xl py-3 pl-11 pr-12 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
                             style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
                           />
+                          <button
+                            type="button"
+                            onClick={() => setPasswordVisible((visible) => !visible)}
+                            aria-label={passwordVisible ? 'Hide password' : 'Show password'}
+                            aria-pressed={passwordVisible}
+                            aria-controls="auth-password"
+                            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-white/55 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#28C8F4] transition-colors cursor-pointer"
+                          >
+                            {passwordVisible ? (
+                              <EyeOff aria-hidden="true" className="w-4 h-4" />
+                            ) : (
+                              <Eye aria-hidden="true" className="w-4 h-4" />
+                            )}
+                          </button>
                         </div>
 
                         {error && (

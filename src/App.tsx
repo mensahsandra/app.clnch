@@ -113,6 +113,7 @@ function resolveDocumentTitle(pathname: string, isAuthenticated: boolean): strin
 
 function AppRoutes() {
   const { user, loading, signOut } = useAuth();
+  const { layoutMarginLeft } = useSidebar();
   const {
     completed,
     loading: onboardingLoading,
@@ -339,8 +340,15 @@ function AppRoutes() {
   return (
     <>
       {user && hasPendingRecoveryCandidate && (
-        <div className="bg-[#faf6ea] border-b border-[#e5d9b6] px-4 py-2 text-xs text-[#4f3d16] flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-0.5">
+        <div
+          className="bg-[#faf6ea] border-b border-[#e5d9b6] px-4 py-2 text-xs text-[#4f3d16] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 transition-[margin,width] duration-200"
+          style={{
+            marginLeft: layoutMarginLeft,
+            width: `calc(100% - ${layoutMarginLeft}px)`,
+            boxSizing: 'border-box',
+          }}
+        >
+          <div className="min-w-0 flex-1 space-y-0.5 text-center sm:text-left leading-relaxed break-words">
             <span>
               {pendingRecoveryIsAdditiveOnly
                 ? 'We preserved local profile fields that were missing on your server record (newer server fields remain intact).'
@@ -350,7 +358,7 @@ function AppRoutes() {
               <p className="text-[11px] text-red-700 font-medium">{pendingSyncError}</p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 shrink-0">
             <button
               type="button"
               disabled={syncingRecovery}
