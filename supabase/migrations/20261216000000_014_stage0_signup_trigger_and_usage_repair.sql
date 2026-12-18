@@ -224,7 +224,7 @@ BEGIN
     FROM public.alexandria_execution_ledger l
     ON CONFLICT (id) DO NOTHING;
   END IF;
-END
+END;
 $$;
 
 CREATE TABLE IF NOT EXISTS public.provider_pricing_configs (
@@ -317,7 +317,7 @@ ALTER TABLE public.billing_reconciliations ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Users can read own usage events" ON public.usage_events;
 CREATE POLICY "Users can read own usage events"
   ON public.usage_events
-  FOR SELECT
+  FOR SELECT TO authenticated
   USING (
     auth.uid()::text = user_id
     OR (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin'
@@ -326,30 +326,38 @@ CREATE POLICY "Users can read own usage events"
 DROP POLICY IF EXISTS "Admins manage provider pricing configs" ON public.provider_pricing_configs;
 CREATE POLICY "Admins manage provider pricing configs"
   ON public.provider_pricing_configs
-  FOR ALL
+  FOR ALL TO authenticated
   USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
   WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
 
 DROP POLICY IF EXISTS "Admins manage usage alert rules" ON public.usage_alert_rules;
 CREATE POLICY "Admins manage usage alert rules"
   ON public.usage_alert_rules
-  FOR ALL
+  FOR ALL TO authenticated
   USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
   WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
 
 DROP POLICY IF EXISTS "Admins manage usage alerts" ON public.usage_alerts;
 CREATE POLICY "Admins manage usage alerts"
   ON public.usage_alerts
-  FOR ALL
+  FOR ALL TO authenticated
   USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
   WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
 
 DROP POLICY IF EXISTS "Admins manage billing reconciliations" ON public.billing_reconciliations;
 CREATE POLICY "Admins manage billing reconciliations"
   ON public.billing_reconciliations
-  FOR ALL
+  FOR ALL TO authenticated
   USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
   WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+REVOKE ALL ON TABLE
+  public.usage_events,
+  public.provider_pricing_configs,
+  public.usage_alert_rules,
+  public.usage_alerts,
+  public.billing_reconciliations
+FROM PUBLIC, anon;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT ON TABLE public.usage_events TO authenticated;
