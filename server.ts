@@ -9,6 +9,7 @@ if (!process.env.COMPOSIO_LOGGING_LEVEL) {
   process.env.COMPOSIO_LOGGING_LEVEL = 'error';
 }
 
+import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
 import {
@@ -78,6 +79,16 @@ import {
   type UsageBillingStatus,
   type CostAlertRuleType,
 } from './server/usage/index.ts';
+import {
+  extractIncomingWhatsAppMessages,
+  extractOpportunityImageProvenance,
+  getWhatsAppConfigStatus,
+  normalizePhoneE164,
+  processIncomingWhatsAppMessage,
+  sendMetaWhatsAppMessage,
+  verifyMetaWebhookSignature,
+} from './server/whatsapp/memoryHandler.ts';
+import { extractSourceDomain, sanitizeSafeHttpUrl } from './shared/opportunityMemory.ts';
 
 const PORT = 3000;
 const app = express();
@@ -103,7 +114,14 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
   next();
 });
 
-app.use(express.json({ limit: '16mb' }));
+app.use(
+  express.json({
+    limit: '16mb',
+    verify: (req, _res, buf) => {
+      (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    },
+  })
+);
 
 // Initialize CLNCH Agent Orchestrator with verified tool registry
 const agentRegistry = new ToolRegistry();
@@ -862,8 +880,28 @@ app.post('/api/extract/analyze', async (req: Request, res: Response): Promise<vo
       }
     );
 
+    const metaObj = metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : {};
+    const imageProvenance = extractOpportunityImageProvenance(metaObj);
+    const sourceDomain = extractSourceDomain(urlCheck.normalizedUrl);
+
     res.json({
       ...structured,
+      source_domain: sourceDomain || undefined,
+      source_title: imageProvenance.sourceTitle || structured.title,
+      image_url: imageProvenance.imageUrl,
+      image_origin: imageProvenance.imageOrigin,
+      verification_status: 'details_extracted',
+      evidence_refs: [
+        {
+          label: `Source page captured from ${sourceDomain || 'web'}`,
+          url: urlCheck.normalizedUrl,
+          capturedAt: new Date().toISOString(),
+          status: 'confirmed',
+        },
+        ...(!structured.deadline
+          ? [{ label: 'Deadline not stated by source', status: 'uncertain' }]
+          : []),
+      ],
       retrievalMetadata,
     });
   } catch (err: unknown) {
@@ -921,9 +959,27 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
       }
     );
 
+    const imageProvenance = extractOpportunityImageProvenance(scraped.metadata);
+    const sourceDomain = extractSourceDomain(urlCheck.normalizedUrl);
     console.log(`[CLNCH Pipeline] Success: Extracted "${structured.title}" (${structured.category})`);
     res.json({
       ...structured,
+      source_domain: sourceDomain || undefined,
+      source_title: imageProvenance.sourceTitle || structured.title,
+      image_url: imageProvenance.imageUrl,
+      image_origin: imageProvenance.imageOrigin,
+      verification_status: 'details_extracted',
+      evidence_refs: [
+        {
+          label: `Source page captured from ${sourceDomain || 'web'}`,
+          url: urlCheck.normalizedUrl,
+          capturedAt: new Date().toISOString(),
+          status: 'confirmed',
+        },
+        ...(!structured.deadline
+          ? [{ label: 'Deadline not stated by source', status: 'uncertain' }]
+          : []),
+      ],
       retrievalMetadata: scraped.retrievalResult
         ? {
             provider: scraped.retrievalResult.provider,
@@ -2416,6 +2472,348 @@ app.delete('/api/connectors/custom/:id', async (req: Request, res: Response): Pr
     const safeMsg = redactSecrets(err instanceof Error ? err.message : 'Failed to delete connector.');
     res.status(status).json({ success: false, error: safeMsg, code });
   }
+});
+
+// ============================================================
+// Opportunity Memory & WhatsApp Cloud API Routes
+// ============================================================
+
+function getMemorySupabaseClient(authHeader?: string): ServerSupabaseClient {
+  if (supabaseClientOverrideForTesting !== undefined) {
+    return supabaseClientOverrideForTesting;
+  }
+  if (hasServerServiceRoleSupabase()) {
+    return getPrivilegedSupabaseClient();
+  }
+  if (!isProductionDeployment() && authHeader?.startsWith('Bearer ')) {
+    const token = authHeader.replace('Bearer ', '').trim();
+    if (token && token !== 'placeholder-anon-key') {
+      return createUserScopedSupabaseClient(token);
+    }
+  }
+  return null;
+}
+
+function maskPhoneLast4(phone: string | undefined | null): string | null {
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 4) return '••••';
+  return `••••${digits.slice(-4)}`;
+}
+
+// 1. Meta WhatsApp Webhook Verification (GET challenge)
+app.get('/api/whatsapp/webhook', (req: Request, res: Response): void => {
+  const mode = typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : '';
+  const token = typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : '';
+  const challenge = typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : '';
+  const expected = process.env.WHATSAPP_VERIFY_TOKEN?.trim() || '';
+
+  if (!expected) {
+    res.status(503).json({ error: 'WhatsApp webhook verification is not configured.' });
+    return;
+  }
+
+  const tokenBuf = Buffer.from(token);
+  const expectedBuf = Buffer.from(expected);
+  const tokenMatches =
+    tokenBuf.length === expectedBuf.length &&
+    tokenBuf.length > 0 &&
+    crypto.timingSafeEqual(tokenBuf, expectedBuf);
+
+  if (mode === 'subscribe' && tokenMatches && challenge) {
+    res.status(200).type('text/plain').send(challenge);
+    return;
+  }
+
+  res.status(403).json({ error: 'Webhook verification failed.' });
+});
+
+// 2. Meta WhatsApp Incoming Webhook (POST signed events)
+app.post('/api/whatsapp/webhook', async (req: Request, res: Response): Promise<void> => {
+  const config = getWhatsAppConfigStatus();
+  if (!config.signatureVerificationConfigured) {
+    res.status(503).json({ error: 'WHATSAPP_APP_SECRET is not configured.' });
+    return;
+  }
+
+  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+  const signature = req.header('x-hub-signature-256');
+  const sigCheck = verifyMetaWebhookSignature(rawBody, signature);
+  if (!sigCheck.valid) {
+    res.status(403).json({ error: sigCheck.reason || 'Invalid webhook signature.' });
+    return;
+  }
+
+  const incomingMessages = extractIncomingWhatsAppMessages(req.body);
+  if (incomingMessages.length === 0) {
+    res.status(200).json({ received: true, processed: 0 });
+    return;
+  }
+
+  const privilegedDb =
+    supabaseClientOverrideForTesting !== undefined
+      ? supabaseClientOverrideForTesting
+      : hasServerServiceRoleSupabase()
+      ? getPrivilegedSupabaseClient()
+      : null;
+
+  let processed = 0;
+  const outcomes: Array<{ id: string; status: string }> = [];
+
+  for (const msg of incomingMessages) {
+    const result = await processIncomingWhatsAppMessage(msg, {
+      supabase: privilegedDb,
+      scrapeUrlFn: async (targetUrl: string) => {
+        const urlCheck = validateTargetUrl(targetUrl);
+        if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+          throw new Error('Blocked or invalid URL');
+        }
+        const scraped = await scrapeUrl(urlCheck.normalizedUrl, {
+          feature: 'web_retrieval',
+          timeoutMs: 15_000,
+        });
+        const imgProv = extractOpportunityImageProvenance(scraped.metadata);
+        const extracted = await extractOpportunityFromContent(
+          urlCheck.normalizedUrl,
+          scraped.markdown,
+          scraped.metadata,
+          undefined,
+          { feature: 'ai_extraction' }
+        );
+        return {
+          title: extracted.title || imgProv.sourceTitle,
+          organization: extracted.organization,
+          category: extracted.category,
+          description: extracted.description,
+          award_value: extracted.award_value || undefined,
+          eligibility: extracted.eligibility_regions?.length
+            ? extracted.eligibility_regions.join(', ')
+            : undefined,
+          requirements: extracted.requirements,
+          deadline: extracted.deadline || undefined,
+          deadline_text: extracted.deadline_text || extracted.deadline || undefined,
+          location: extracted.location || undefined,
+          image_url: imgProv.imageUrl,
+          image_origin: imgProv.imageOrigin,
+        };
+      },
+      sendOutgoingFn: config.messagingConfigured ? sendMetaWhatsAppMessage : undefined,
+    });
+    if (result.status === 'processed') processed += 1;
+    outcomes.push({ id: msg.id, status: result.status });
+  }
+
+  res.status(200).json({
+    received: true,
+    processed,
+    deliveryConfigured: config.messagingConfigured,
+    outcomes,
+  });
+});
+
+// 3. Authenticated WhatsApp connection status (real config + caller's own link only)
+app.get('/api/whatsapp/status', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
+  const config = getWhatsAppConfigStatus();
+  const db = getMemorySupabaseClient(req.headers.authorization);
+  let linked = false;
+  let phoneMasked: string | null = null;
+  let verifiedAt: string | null = null;
+
+  if (db) {
+    const { data } = await db
+      .from('whatsapp_links')
+      .select('whatsapp_phone_e164, verified_at')
+      .eq('user_id', auth.userId!)
+      .maybeSingle();
+    if (data?.whatsapp_phone_e164) {
+      linked = true;
+      phoneMasked = maskPhoneLast4(data.whatsapp_phone_e164 as string);
+      verifiedAt = (data.verified_at as string | null) || null;
+    }
+  }
+
+  res.json({
+    ...config,
+    userLink: {
+      linked,
+      phoneMasked,
+      verifiedAt,
+    },
+  });
+});
+
+// 4. Authenticated WhatsApp phone number link (strict ownership, rejects numbers owned by another user)
+app.post('/api/whatsapp/link', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
+  const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone : '';
+  const phoneE164 = normalizePhoneE164(rawPhone);
+  if (!phoneE164) {
+    res.status(400).json({ error: 'Enter a valid WhatsApp phone number including country code (e.g. +233...).' });
+    return;
+  }
+
+  const db = getMemorySupabaseClient(req.headers.authorization);
+  if (!db) {
+    res.status(503).json({ error: 'Database connection is unavailable.' });
+    return;
+  }
+
+  const { data: existing } = await db
+    .from('whatsapp_links')
+    .select('id, user_id')
+    .eq('whatsapp_phone_e164', phoneE164)
+    .maybeSingle();
+
+  if (existing?.user_id && existing.user_id !== auth.userId) {
+    res.status(409).json({ error: 'That WhatsApp number is already linked to another CLNCH account.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error } = await db
+    .from('whatsapp_links')
+    .upsert(
+      {
+        user_id: auth.userId!,
+        whatsapp_phone_e164: phoneE164,
+        verified_at: nowIso,
+        updated_at: nowIso,
+      },
+      { onConflict: 'user_id' }
+    );
+
+  if (error) {
+    res.status(500).json({ error: redactSecrets(error.message || 'Could not save WhatsApp link.') });
+    return;
+  }
+
+  res.json({
+    linked: true,
+    phoneMasked: maskPhoneLast4(phoneE164),
+    verifiedAt: nowIso,
+  });
+});
+
+// 5. Authenticated owner-scoped memory update (preserves immutable original_capture_note)
+const ALLOWED_VERIFICATION_STATUSES = new Set([
+  'source_captured',
+  'details_extracted',
+  'user_confirmed',
+  'needs_checking',
+  'verified',
+]);
+const ALLOWED_MEMORY_STATES = new Set([
+  'saved',
+  'needs_checking',
+  'ready_to_apply',
+  'in_progress',
+  'submitted',
+  'archived',
+]);
+
+app.patch('/api/opportunities/:id/memory', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
+  const opportunityId = req.params.id?.trim();
+  if (!opportunityId) {
+    res.status(400).json({ error: 'Opportunity ID is required.' });
+    return;
+  }
+
+  const db = getMemorySupabaseClient(req.headers.authorization);
+  if (!db) {
+    res.status(503).json({ error: 'Database connection is unavailable.' });
+    return;
+  }
+
+  const { data: existing, error: fetchError } = await db
+    .from('opportunities')
+    .select('id, user_id, original_capture_note, user_notes')
+    .eq('id', opportunityId)
+    .eq('user_id', auth.userId!)
+    .maybeSingle();
+
+  if (fetchError) {
+    res.status(500).json({ error: redactSecrets(fetchError.message || 'Failed to load opportunity.') });
+    return;
+  }
+  if (!existing) {
+    res.status(404).json({ error: 'Opportunity not found.' });
+    return;
+  }
+
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  let editedNote: string | null = null;
+
+  if (typeof body.user_notes === 'string' || typeof body.userNotes === 'string') {
+    const noteValue = (typeof body.user_notes === 'string' ? body.user_notes : (body.userNotes as string)).trim();
+    patch.user_notes = noteValue || null;
+    editedNote = noteValue;
+    // Never overwrite original_capture_note — it remains the immutable capture record.
+  }
+
+  const rawVerification = body.verification_status ?? body.verificationStatus;
+  if (typeof rawVerification === 'string' && ALLOWED_VERIFICATION_STATUSES.has(rawVerification)) {
+    patch.verification_status = rawVerification;
+  }
+
+  const rawMemoryState = body.memory_state ?? body.memoryState;
+  if (typeof rawMemoryState === 'string' && ALLOWED_MEMORY_STATES.has(rawMemoryState)) {
+    patch.memory_state = rawMemoryState;
+  }
+
+  if (body.user_corrections !== undefined && typeof body.user_corrections === 'object' && body.user_corrections !== null) {
+    patch.user_corrections = body.user_corrections;
+  }
+
+  const rawImageUrl = body.image_url ?? body.imageUrl;
+  if (typeof rawImageUrl === 'string') {
+    if (!rawImageUrl.trim()) {
+      patch.image_url = null;
+    } else {
+      const safeImage = sanitizeSafeHttpUrl(rawImageUrl);
+      if (!safeImage) {
+        res.status(400).json({ error: 'image_url must be a valid http or https URL.' });
+        return;
+      }
+      patch.image_url = safeImage;
+    }
+  }
+
+  const { data: updated, error: updateError } = await db
+    .from('opportunities')
+    .update(patch)
+    .eq('id', opportunityId)
+    .eq('user_id', auth.userId!)
+    .select()
+    .single();
+
+  if (updateError) {
+    res.status(500).json({ error: redactSecrets(updateError.message || 'Failed to update opportunity memory.') });
+    return;
+  }
+
+  if (editedNote !== null) {
+    await db.from('opportunity_capture_events').insert({
+      opportunity_id: opportunityId,
+      user_id: auth.userId!,
+      channel: 'web',
+      event_type: 'note_edited',
+      note_snapshot: editedNote || null,
+    });
+  }
+
+  res.json({
+    opportunity: updated,
+    originalCaptureNotePreserved: existing.original_capture_note ?? null,
+  });
 });
 
 // Structured global JSON error handler (prevents raw stack trace exposure)

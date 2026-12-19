@@ -1,3 +1,21 @@
+import type {
+  CaptureChannel,
+  OpportunityEvidenceRef,
+  OpportunityImageOrigin,
+  OpportunityMemoryState,
+  OpportunityUserCorrection,
+  OpportunityVerificationStatus,
+} from '../../shared/opportunityMemory';
+
+export type {
+  CaptureChannel,
+  OpportunityEvidenceRef,
+  OpportunityImageOrigin,
+  OpportunityMemoryState,
+  OpportunityUserCorrection,
+  OpportunityVerificationStatus,
+};
+
 export type OpportunityStatus =
   | 'saved'
   | 'pending'
@@ -10,9 +28,12 @@ export type OpportunityStatus =
   | 'archived';
 
 export type OpportunityCategory =
+  | 'scholarship'
   | 'fellowship'
   | 'grant'
   | 'accelerator'
+  | 'competition'
+  | 'programme'
   | 'job'
   | 'conference'
   | 'internship'
@@ -31,7 +52,18 @@ export interface Opportunity {
   urgency: UrgencyLevel;
   daysLeft: number;
   deadline?: string;
+  deadlineText?: string;
   link?: string;
+  sourceDomain?: string;
+  sourceTitle?: string;
+  sourceContent?: string;
+  sourceUrlNormalized?: string;
+  imageUrl?: string;
+  imageOrigin?: OpportunityImageOrigin;
+  imageStoragePath?: string;
+  imageCapturedAt?: string;
+  fundingType?: string;
+  eligibility?: string;
   requirements?: string[];
   location?: string;
   contact?: string;
@@ -39,6 +71,15 @@ export interface Opportunity {
   award_value?: string;
   eligibility_regions?: string[];
   application_url?: string;
+  verificationStatus?: OpportunityVerificationStatus;
+  memoryState?: OpportunityMemoryState;
+  evidenceRefs?: OpportunityEvidenceRef[];
+  originalCaptureNote?: string;
+  userNotes?: string;
+  userCorrections?: OpportunityUserCorrection[];
+  captureChannel?: CaptureChannel;
+  capturedAt?: string;
+  lastInvestigatedAt?: string;
   monitorStatus?: MonitorStatus;
   monitorGoal?: string;
   monitorId?: string;

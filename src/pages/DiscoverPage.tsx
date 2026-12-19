@@ -256,9 +256,12 @@ export const DEMO_DISCOVER: DiscoverItem[] = [
 ];
 
 const CATEGORY_LABEL: Record<OpportunityCategory, string> = {
+  scholarship: 'Scholarship',
   fellowship: 'Fellowship',
   grant: 'Grant',
   accelerator: 'Accelerator',
+  competition: 'Competition',
+  programme: 'Programme',
   job: 'Job',
   conference: 'Conference',
   internship: 'Internship',
@@ -266,9 +269,12 @@ const CATEGORY_LABEL: Record<OpportunityCategory, string> = {
 };
 
 const CATEGORY_ICON: Record<OpportunityCategory, typeof Briefcase> = {
+  scholarship: Bookmark,
   fellowship: Music,
   grant: Moon,
   accelerator: PartyPopper,
+  competition: Target,
+  programme: Globe,
   job: Briefcase,
   conference: PartyPopper,
   internship: UtensilsCrossed,
@@ -276,9 +282,12 @@ const CATEGORY_ICON: Record<OpportunityCategory, typeof Briefcase> = {
 };
 
 const CATEGORY_COLOR: Record<OpportunityCategory, string> = {
+  scholarship: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   fellowship: 'bg-purple-50 text-purple-700 border-purple-200',
   grant: 'bg-green-50 text-green-700 border-green-200',
   accelerator: 'bg-blue-50 text-blue-700 border-blue-200',
+  competition: 'bg-rose-50 text-rose-700 border-rose-200',
+  programme: 'bg-teal-50 text-teal-700 border-teal-200',
   job: 'bg-sky-50 text-sky-700 border-sky-200',
   conference: 'bg-amber-50 text-amber-700 border-amber-200',
   internship: 'bg-pink-50 text-pink-700 border-pink-200',

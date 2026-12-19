@@ -47,6 +47,16 @@ import {
   startTrackingOpportunity,
   type TrackedOpportunityEntry,
 } from '../utils/trackingStore';
+import {
+  CAPTURE_CHANNEL_LABELS,
+  IMAGE_ORIGIN_LABELS,
+  VERIFICATION_STATUS_LABELS,
+  sanitizeSafeHttpUrl,
+} from '../../shared/opportunityMemory';
+import {
+  ClnchAnimatedSignature,
+  detectClnchAcknowledgement,
+} from './ClnchAnimatedSignature';
 
 interface RightPanelProps {
   opp?: Opportunity;
@@ -424,6 +434,44 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
             </div>
           </div>
 
+          {/* Captured Image Provenance & Memory Status */}
+          {(() => {
+            const safeImg = sanitizeSafeHttpUrl(opp?.imageUrl);
+            const originLabel = opp?.imageOrigin ? IMAGE_ORIGIN_LABELS[opp.imageOrigin] : undefined;
+            const verificationLabel = opp?.verificationStatus
+              ? VERIFICATION_STATUS_LABELS[opp.verificationStatus]
+              : 'Source captured';
+            const channelLabel = opp?.captureChannel
+              ? CAPTURE_CHANNEL_LABELS[opp.captureChannel]
+              : 'Web';
+            return (
+              <div className="space-y-2">
+                {safeImg && (
+                  <div className="relative rounded-lg overflow-hidden border border-card-border bg-cream">
+                    <img
+                      src={safeImg}
+                      alt={opportunity.title}
+                      className="w-full h-36 object-cover"
+                      loading="lazy"
+                    />
+                    {originLabel && (
+                      <div className="px-2.5 py-1.5 bg-card-white/95 border-t border-card-border text-[10px] text-slate flex items-center justify-between">
+                        <span>{originLabel}</span>
+                        <span className="text-charcoal/70">{channelLabel}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {opp && (
+                  <div className="flex items-center justify-between px-1 text-[11px] text-slate">
+                    <span>{verificationLabel}</span>
+                    <span>Saved via {channelLabel}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Deadline & Urgency */}
           <div className="grid grid-cols-2 gap-2">
             <div className="bg-cream rounded-lg px-3 py-2.5">
@@ -432,7 +480,7 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
                 <Clock className="w-3.5 h-3.5 text-burnt-orange flex-shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-charcoal truncate">
-                    {opportunity.deadline ?? '—'}
+                    {opportunity.deadline ?? 'Not stated by source'}
                   </p>
                   {daysLeftNum !== null && (
                     <p className="text-[10px] text-slate">{daysLeftNum} days remaining</p>
@@ -471,6 +519,24 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
             <div className="bg-card-white border border-card-border rounded-lg p-3">
               <p className="text-[10px] text-slate font-medium uppercase tracking-wide mb-1">Summary</p>
               <p className="text-xs text-charcoal leading-relaxed">{opportunity.description}</p>
+            </div>
+          )}
+
+          {/* Personal Memory Notes (keeps original capture note separate from edited note) */}
+          {opp && (opp.originalCaptureNote || opp.userNotes) && (
+            <div className="border-t border-b border-card-border py-2.5 space-y-2">
+              {opp.userNotes && (
+                <div>
+                  <p className="text-[10px] text-slate font-medium uppercase tracking-wide mb-0.5">Your note</p>
+                  <p className="text-xs text-charcoal leading-relaxed">“{opp.userNotes}”</p>
+                </div>
+              )}
+              {opp.originalCaptureNote && opp.originalCaptureNote !== opp.userNotes && (
+                <div>
+                  <p className="text-[10px] text-slate font-medium uppercase tracking-wide mb-0.5">Original capture note</p>
+                  <p className="text-xs text-slate leading-relaxed italic">“{opp.originalCaptureNote}”</p>
+                </div>
+              )}
             </div>
           )}
 
@@ -659,22 +725,31 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
           </div>
 
           <div ref={chatContainerRef} className="space-y-3 mb-3 max-h-64 overflow-y-auto scrollbar-thin">
-            {chatMessages.map((msg) => (
-              <div key={msg.id} className={`flex gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
-                {msg.role === 'assistant' && (
-                  <AssistantAvatar variant="solid" size="sm" isStreaming={false} className="mt-0.5" />
-                )}
-                <div
-                  className={`rounded-xl px-3 py-2 text-xs leading-relaxed max-w-[85%] ${
-                    msg.role === 'user'
-                      ? 'bg-card-white border border-card-border text-charcoal ml-auto'
-                      : 'bg-cream-fill text-charcoal'
-                  }`}
-                >
-                  <RichMessageContent content={msg.content} role={msg.role} />
+            {chatMessages.map((msg) => {
+              const showPlaneSignature =
+                msg.role === 'assistant' && detectClnchAcknowledgement(msg.content);
+              return (
+                <div key={msg.id} className={`flex gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
+                  {msg.role === 'assistant' && (
+                    <AssistantAvatar variant="solid" size="sm" isStreaming={false} className="mt-0.5" />
+                  )}
+                  <div
+                    className={`rounded-xl px-3 py-2 text-xs leading-relaxed max-w-[85%] ${
+                      msg.role === 'user'
+                        ? 'bg-card-white border border-card-border text-charcoal ml-auto'
+                        : 'bg-cream-fill text-charcoal'
+                    }`}
+                  >
+                    {showPlaneSignature && (
+                      <span className="inline-flex items-center mr-1.5 align-middle">
+                        <ClnchAnimatedSignature size="inline" />
+                      </span>
+                    )}
+                    <RichMessageContent content={msg.content} role={msg.role} />
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             {isChatTyping && (
               <div className="flex gap-2 items-center">
                 <AssistantAvatar variant="solid" size="sm" isStreaming={true} />

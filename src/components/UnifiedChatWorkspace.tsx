@@ -106,6 +106,7 @@ import LiveVoiceVisualizer, { type VoiceState } from './LiveVoiceVisualizer';
 import IllustratedBackground from './IllustratedBackground';
 import WorkingIndicator from './WorkingIndicator';
 import PaperAirplaneIcon, { AssistantAvatar } from './PaperAirplaneIcon';
+import ClnchAnimatedSignature, { detectClnchAcknowledgement } from './ClnchAnimatedSignature';
 import ExecutionStepper from './ExecutionStepper';
 import MessageSuggestionsControl from './MessageSuggestionsControl';
 import { buildSessionExecutionSteps } from '../data/executionStepperSamples';
@@ -3197,7 +3198,15 @@ function UnifiedMessageBubble({
               )}
             </div>
           ) : (
-            <RichMessageContent content={msg.content} role={msg.role} />
+            <>
+              {!isUser && !msg.isStreaming && detectClnchAcknowledgement(msg.content) && (
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-charcoal/75">
+                  <ClnchAnimatedSignature size="inline" />
+                  <span>CLNCH</span>
+                </div>
+              )}
+              <RichMessageContent content={msg.content} role={msg.role} />
+            </>
           )}
         </div>
 
