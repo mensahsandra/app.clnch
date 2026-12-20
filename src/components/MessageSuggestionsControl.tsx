@@ -4,11 +4,13 @@ import {
   useEffect,
   useId,
   useCallback,
+  useMemo,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Lightbulb,
-  ChevronRight,
   CheckCircle2,
   Search,
   ShieldCheck,
@@ -18,6 +20,11 @@ import {
   FileText,
   Mail,
   GitCompare,
+  Target,
+  ExternalLink,
+  RefreshCw,
+  Loader2,
+  Wrench,
 } from 'lucide-react';
 import type {
   ContextualSuggestionCategory,
@@ -25,8 +32,8 @@ import type {
   ContextualSuggestionsRequest,
   ContextualSuggestionsResponse,
 } from '../types/intelligence';
+import type { ContextualAction } from '../utils/contextualActions';
 import {
-  formatSuggestionContextLabel,
   loadContextualSuggestions,
   type FallbackCapabilitiesHint,
 } from '../utils/contextualSuggestions';
@@ -36,7 +43,12 @@ export interface MessageSuggestionsControlProps {
   requestPayload: ContextualSuggestionsRequest;
   capabilitiesHint?: FallbackCapabilitiesHint;
   disabled?: boolean;
+  contextualActions?: ContextualAction[];
+  onContextualAction?: (action: ContextualAction) => void;
+  loadingActionId?: string | null;
+  onRefinePrompt?: () => void;
   onSelectSuggestion: (suggestion: ContextualSuggestionItem) => void;
+  align?: 'left' | 'right';
   fetchSuggestions?: (
     req: ContextualSuggestionsRequest,
     hint?: FallbackCapabilitiesHint,
@@ -44,29 +56,67 @@ export interface MessageSuggestionsControlProps {
   ) => Promise<ContextualSuggestionsResponse>;
 }
 
-function SuggestionCategoryIcon({ category }: { category: ContextualSuggestionCategory }) {
-  const cls = 'w-3.5 h-3.5 text-primary/80 flex-shrink-0 mt-0.5';
+interface MenuEntry {
+  key: string;
+  label: string;
+  description?: string;
+  icon: ReactNode;
+  trailing?: ReactNode;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+interface MenuGroup {
+  id: string;
+  title: string;
+  items: MenuEntry[];
+}
+
+function SuggestionIcon({ category }: { category: ContextualSuggestionCategory }) {
   switch (category) {
     case 'verify':
-      return <ShieldCheck className={cls} aria-hidden="true" />;
+      return <ShieldCheck className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" strokeWidth={1.9} aria-hidden="true" />;
     case 'eligibility':
-      return <CheckCircle2 className={cls} aria-hidden="true" />;
+      return <CheckCircle2 className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" strokeWidth={1.9} aria-hidden="true" />;
     case 'deadline':
-      return <CalendarClock className={cls} aria-hidden="true" />;
+      return <CalendarClock className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" strokeWidth={1.9} aria-hidden="true" />;
     case 'financial':
-      return <Calculator className={cls} aria-hidden="true" />;
+      return <Calculator className="w-3.5 h-3.5 text-slate flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />;
     case 'discovery':
-      return <Compass className={cls} aria-hidden="true" />;
+      return <Compass className="w-3.5 h-3.5 text-slate flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />;
     case 'compare':
-      return <GitCompare className={cls} aria-hidden="true" />;
+      return <GitCompare className="w-3.5 h-3.5 text-slate flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />;
     case 'prepare':
-      return <FileText className={cls} aria-hidden="true" />;
+      return <Wrench className="w-3.5 h-3.5 text-primary/80 flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />;
     case 'outreach':
-      return <Mail className={cls} aria-hidden="true" />;
+      return <Mail className="w-3.5 h-3.5 text-primary/80 flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />;
     case 'research':
     default:
-      return <Search className={cls} aria-hidden="true" />;
+      return <Search className="w-3.5 h-3.5 text-slate flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />;
   }
+}
+
+function ActionIcon({ action, isLoading }: { action: ContextualAction; isLoading: boolean }) {
+  if (isLoading) {
+    return <Loader2 className="w-3.5 h-3.5 text-primary animate-spin flex-shrink-0" aria-hidden="true" />;
+  }
+  switch (action.type) {
+    case 'assess':
+      return <Target className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" strokeWidth={1.9} aria-hidden="true" />;
+    case 'prepare':
+      return <FileText className="w-3.5 h-3.5 text-primary/80 flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />;
+    case 'open_url':
+      return <ExternalLink className="w-3.5 h-3.5 text-slate flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />;
+    case 'status_change':
+      return <ShieldCheck className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" strokeWidth={1.9} aria-hidden="true" />;
+    case 'ask_query':
+    default:
+      return <Lightbulb className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" strokeWidth={1.9} aria-hidden="true" />;
+  }
+}
+
+function normalizeLabelKey(label: string): string {
+  return label.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 export default function MessageSuggestionsControl({
@@ -74,25 +124,36 @@ export default function MessageSuggestionsControl({
   requestPayload,
   capabilitiesHint,
   disabled = false,
+  contextualActions,
+  onContextualAction,
+  loadingActionId,
+  onRefinePrompt,
   onSelectSuggestion,
+  align = 'left',
   fetchSuggestions = loadContextualSuggestions,
 }: MessageSuggestionsControlProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isTooltipVisible, setIsTooltipVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [openUpward, setOpenUpward] = useState(false);
+  const [activeIndex, setActiveIndex] = useState<number>(0);
   const [data, setData] = useState<ContextualSuggestionsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  } | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const cacheKeyRef = useRef<string>('');
 
   const menuId = useId();
   const tooltipId = useId();
 
-  // Compute deterministic cache key from current state so updates re-evaluate when popover opens
   const stateSignature = JSON.stringify({
     messageId,
     msgCount: requestPayload.messages.length,
@@ -114,13 +175,40 @@ export default function MessageSuggestionsControl({
     }
   }, []);
 
-  // Close on outside click/tap or Escape
+  const computeMenuPosition = useCallback(() => {
+    if (typeof window === 'undefined' || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const menuWidth = Math.min(288, window.innerWidth - 24);
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = spaceBelow < 280 && spaceAbove > spaceBelow;
+
+    let left = align === 'right' ? rect.right - menuWidth : rect.left;
+    left = Math.max(12, Math.min(left, window.innerWidth - menuWidth - 12));
+
+    if (openUp) {
+      setMenuPosition({
+        left,
+        bottom: window.innerHeight - rect.top + 6,
+        maxHeight: Math.max(180, Math.min(340, spaceAbove - 8)),
+      });
+    } else {
+      setMenuPosition({
+        left,
+        top: rect.bottom + 6,
+        maxHeight: Math.max(180, Math.min(340, spaceBelow - 8)),
+      });
+    }
+  }, [align]);
+
   useEffect(() => {
     if (!isOpen) return;
 
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node | null;
-      if (containerRef.current && target && !containerRef.current.contains(target)) {
+      const inTrigger = containerRef.current && target && containerRef.current.contains(target);
+      const inPopover = popoverRef.current && target && popoverRef.current.contains(target);
+      if (!inTrigger && !inPopover) {
         closePopover(false);
       }
     };
@@ -132,15 +220,21 @@ export default function MessageSuggestionsControl({
       }
     };
 
+    const handleReposition = () => computeMenuPosition();
+
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('touchstart', handlePointerDown, { passive: true });
     window.addEventListener('keydown', handleWindowKeyDown);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('touchstart', handlePointerDown);
       window.removeEventListener('keydown', handleWindowKeyDown);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
     };
-  }, [isOpen, closePopover]);
+  }, [isOpen, closePopover, computeMenuPosition]);
 
   const loadOnOpen = useCallback(async () => {
     if (cacheKeyRef.current === stateSignature && data) {
@@ -168,62 +262,164 @@ export default function MessageSuggestionsControl({
       return;
     }
 
-    // Decide upward vs downward placement from trigger bounding box to avoid viewport clipping
-    if (typeof window !== 'undefined' && triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      setOpenUpward(spaceBelow < 280 && rect.top > 240);
-    }
-
+    computeMenuPosition();
     setIsTooltipVisible(false);
+    setActiveIndex(0);
     setIsOpen(true);
     void loadOnOpen();
   };
 
-  // Move focus cleanly to first item once suggestions finish loading inside open menu
-  useEffect(() => {
-    if (!isOpen || isLoading) return;
-    if (data && data.suggestions.length > 0) {
-      const first = itemRefs.current[0];
-      if (first && document.activeElement === triggerRef.current) {
-        first.focus();
+  const groups = useMemo<MenuGroup[]>(() => {
+    const seenLabels = new Set<string>();
+    const quickItems: MenuEntry[] = [];
+    const prepareItems: MenuEntry[] = [];
+    const exploreItems: MenuEntry[] = [];
+    const refineItems: MenuEntry[] = [];
+
+    const addUnique = (target: MenuEntry[], entry: MenuEntry) => {
+      const norm = normalizeLabelKey(entry.label);
+      if (seenLabels.has(norm)) return;
+      seenLabels.add(norm);
+      target.push(entry);
+    };
+
+    // 1. Immediate contextual actions from this chat/opportunity context
+    if (contextualActions && contextualActions.length > 0 && onContextualAction) {
+      for (const action of contextualActions) {
+        const isActionLoading = loadingActionId === action.id;
+        const entry: MenuEntry = {
+          key: `ctx-${action.id}`,
+          label: action.label,
+          description: action.description,
+          icon: <ActionIcon action={action} isLoading={isActionLoading} />,
+          disabled: disabled || isActionLoading,
+          onSelect: () => {
+            if (disabled || isActionLoading) return;
+            closePopover(false);
+            onContextualAction(action);
+          },
+        };
+        if (action.type === 'prepare') {
+          addUnique(prepareItems, entry);
+        } else if (action.type === 'open_url') {
+          addUnique(exploreItems, entry);
+        } else {
+          addUnique(quickItems, entry);
+        }
       }
     }
-  }, [isOpen, isLoading, data]);
+
+    // 2. Context-aware suggestions returned by the suggestion engine
+    for (const suggestion of data?.suggestions || []) {
+      const entry: MenuEntry = {
+        key: `sug-${suggestion.id}`,
+        label: suggestion.label,
+        description: suggestion.requiresApproval
+          ? `${suggestion.description ? `${suggestion.description} · ` : ''}Prepares draft for approval`
+          : suggestion.description,
+        icon: <SuggestionIcon category={suggestion.category} />,
+        disabled,
+        onSelect: () => {
+          if (disabled) return;
+          closePopover(false);
+          onSelectSuggestion(suggestion);
+        },
+      };
+
+      if (
+        suggestion.category === 'verify' ||
+        suggestion.category === 'eligibility' ||
+        suggestion.category === 'deadline'
+      ) {
+        addUnique(quickItems, entry);
+      } else if (suggestion.category === 'prepare' || suggestion.category === 'outreach') {
+        addUnique(prepareItems, entry);
+      } else {
+        addUnique(exploreItems, entry);
+      }
+    }
+
+    // 3. Rewrite / Refine action
+    if (onRefinePrompt) {
+      addUnique(refineItems, {
+        key: 'refine-prompt',
+        label: 'Refine prompt',
+        description: 'Ask CLNCH to refine or deepen this response',
+        icon: <RefreshCw className="w-3.5 h-3.5 text-slate flex-shrink-0" strokeWidth={1.85} aria-hidden="true" />,
+        disabled,
+        onSelect: () => {
+          if (disabled) return;
+          closePopover(false);
+          onRefinePrompt();
+        },
+      });
+    }
+
+    const result: MenuGroup[] = [];
+    if (quickItems.length > 0) result.push({ id: 'quick', title: 'Quick Actions', items: quickItems });
+    if (exploreItems.length > 0) result.push({ id: 'explore', title: 'Explore', items: exploreItems });
+    if (prepareItems.length > 0) result.push({ id: 'prepare', title: 'Draft & Prepare', items: prepareItems });
+    if (refineItems.length > 0) result.push({ id: 'refine', title: 'Refine', items: refineItems });
+    return result;
+  }, [
+    contextualActions,
+    onContextualAction,
+    loadingActionId,
+    data,
+    disabled,
+    closePopover,
+    onSelectSuggestion,
+    onRefinePrompt,
+  ]);
+
+  const flatItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
+
+  // Keep activeIndex in bounds as async items arrive
+  useEffect(() => {
+    if (activeIndex >= flatItems.length) {
+      setActiveIndex(0);
+    }
+  }, [flatItems.length, activeIndex]);
+
+  // Focus first item when menu opens or finishes loading
+  useEffect(() => {
+    if (!isOpen || flatItems.length === 0) return;
+    if (document.activeElement === triggerRef.current) {
+      itemRefs.current[0]?.focus();
+      setActiveIndex(0);
+    }
+  }, [isOpen, flatItems.length]);
 
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const items = itemRefs.current.filter((el): el is HTMLButtonElement => Boolean(el));
-    if (items.length === 0) return;
+    const count = flatItems.length;
+    if (count === 0) return;
 
-    const currentIndex = items.findIndex((el) => el === document.activeElement);
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      const next = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
-      items[next]?.focus();
+      const next = (activeIndex + 1) % count;
+      setActiveIndex(next);
+      itemRefs.current[next]?.focus();
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      const prev = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
-      items[prev]?.focus();
+      const prev = (activeIndex - 1 + count) % count;
+      setActiveIndex(prev);
+      itemRefs.current[prev]?.focus();
     } else if (event.key === 'Home') {
       event.preventDefault();
-      items[0]?.focus();
+      setActiveIndex(0);
+      itemRefs.current[0]?.focus();
     } else if (event.key === 'End') {
       event.preventDefault();
-      items[items.length - 1]?.focus();
+      const last = count - 1;
+      setActiveIndex(last);
+      itemRefs.current[last]?.focus();
     } else if (event.key === 'Escape') {
       event.preventDefault();
       closePopover(true);
     }
   };
 
-  const handleSelectItem = (suggestion: ContextualSuggestionItem) => {
-    if (disabled) return;
-    closePopover(false);
-    onSelectSuggestion(suggestion);
-  };
-
-  const suggestions = data?.suggestions || [];
-  const contextLabel = formatSuggestionContextLabel(data?.contextKind);
+  let runningIndex = 0;
 
   return (
     <div ref={containerRef} className="relative inline-flex items-center">
@@ -239,19 +435,19 @@ export default function MessageSuggestionsControl({
           if (!isOpen) setIsTooltipVisible(true);
         }}
         onBlur={() => setIsTooltipVisible(false)}
-        aria-label="Explore suggestions"
+        aria-label="Quick actions"
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
         aria-describedby={!isOpen && isTooltipVisible ? tooltipId : undefined}
         data-testid="contextual-suggestions-trigger"
-        className={`min-h-[36px] min-w-[36px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded-md transition-colors transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35 ${
+        className={`min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/50 ${
           isOpen
-            ? 'opacity-100 bg-cream-fill text-primary'
-            : 'opacity-80 sm:opacity-60 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-slate/75 hover:text-primary hover:bg-cream-fill/70'
+            ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-500/50'
+            : 'text-amber-600/80 hover:text-amber-700 hover:bg-cream-fill/80'
         }`}
       >
-        <Lightbulb className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
+        <Lightbulb className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
       </button>
 
       {/* Compact hover/focus tooltip */}
@@ -261,80 +457,96 @@ export default function MessageSuggestionsControl({
           role="tooltip"
           className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 z-40 whitespace-nowrap rounded-md bg-charcoal px-2 py-1 text-[11px] font-medium text-card-white shadow-sm"
         >
-          Explore suggestions
+          Actions
         </div>
       )}
 
-      {/* Contextual suggestions popover */}
-      {isOpen && (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label="Explore suggestions"
-          onKeyDown={handleMenuKeyDown}
-          data-testid="contextual-suggestions-popover"
-          className={`absolute left-0 ${
-            openUpward ? 'bottom-full mb-2' : 'top-full mt-2'
-          } w-80 max-w-[calc(100vw-2.5rem)] rounded-xl border border-card-border bg-card-white p-1.5 shadow-[0_12px_32px_rgba(23,59,53,0.12)] z-40 animate-fade-in`}
-        >
-          <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-card-border/70 mb-1">
-            <span className="text-[11px] font-semibold text-slate">
-              Suggestions · {contextLabel}
-            </span>
-          </div>
-
-          {isLoading ? (
-            <div className="space-y-1.5 p-1.5" aria-busy="true" aria-label="Loading suggestions">
-              <div className="h-9 rounded-lg bg-cream-fill/55 animate-pulse" />
-              <div className="h-9 rounded-lg bg-cream-fill/45 animate-pulse" />
-              <div className="h-9 rounded-lg bg-cream-fill/35 animate-pulse" />
-            </div>
-          ) : loadError ? (
-            <p className="px-2.5 py-2 text-xs text-slate leading-relaxed">{loadError}</p>
-          ) : suggestions.length === 0 ? (
-            <p className="px-2.5 py-2.5 text-xs text-slate leading-relaxed">
-              No supported next actions are currently available for this step. Connect search or AI reasoning in Settings to unlock suggestions.
-            </p>
-          ) : (
-            <div className="space-y-0.5 max-h-[280px] overflow-y-auto">
-              {suggestions.map((suggestion, idx) => (
-                <button
-                  key={suggestion.id}
-                  ref={(el) => {
-                    itemRefs.current[idx] = el;
-                  }}
-                  type="button"
-                  role="menuitem"
-                  disabled={disabled}
-                  onClick={() => handleSelectItem(suggestion)}
-                  className="w-full min-h-[40px] flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer hover:bg-cream-fill/65 focus-visible:bg-cream-fill/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50 disabled:cursor-not-allowed group/sug"
-                >
-                  <SuggestionCategoryIcon category={suggestion.category} />
-                  <div className="flex-1 min-w-0">
-                    <span className="block text-[12.5px] font-medium text-charcoal leading-snug">
-                      {suggestion.label}
-                    </span>
-                    {suggestion.description && (
-                      <span className="block text-[11px] text-slate leading-snug mt-0.5">
-                        {suggestion.description}
-                      </span>
-                    )}
-                    {suggestion.requiresApproval && (
-                      <span className="block text-[10.5px] font-medium text-warm-accent mt-0.5">
-                        Prepares draft for approval
-                      </span>
-                    )}
+      {/* Compact grouped action popover modeled on the reference lightbulb quick-action menu */}
+      {isOpen &&
+        menuPosition &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            id={menuId}
+            role="menu"
+            aria-label="Quick actions"
+            onKeyDown={handleMenuKeyDown}
+            data-testid="contextual-suggestions-popover"
+            style={{
+              left: `${menuPosition.left}px`,
+              ...(menuPosition.top !== undefined
+                ? { top: `${menuPosition.top}px` }
+                : { bottom: `${menuPosition.bottom ?? 12}px` }),
+              maxHeight: `${menuPosition.maxHeight}px`,
+            }}
+            className="fixed w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-primary/25 bg-card-white p-1.5 shadow-[0_14px_36px_rgba(23,59,53,0.16)] z-[120] overflow-y-auto animate-fade-in"
+          >
+            {groups.length > 0 && (
+              <div className="space-y-1">
+                {groups.map((group) => (
+                  <div key={group.id} role="group" aria-label={group.title}>
+                    <div className="px-2 pt-1.5 pb-1 text-[11px] font-semibold text-slate select-none">
+                      {group.title}
+                    </div>
+                    <div className="space-y-0.5">
+                      {group.items.map((entry) => {
+                        const itemIdx = runningIndex++;
+                        const isActive = itemIdx === activeIndex;
+                        return (
+                          <button
+                            key={entry.key}
+                            ref={(el) => {
+                              itemRefs.current[itemIdx] = el;
+                            }}
+                            type="button"
+                            role="menuitem"
+                            disabled={entry.disabled}
+                            title={entry.description || entry.label}
+                            onMouseEnter={() => setActiveIndex(itemIdx)}
+                            onFocus={() => setActiveIndex(itemIdx)}
+                            onClick={entry.onSelect}
+                            className={`w-full min-h-[34px] flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-[13px] font-medium leading-snug transition-colors cursor-pointer focus-visible:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
+                              isActive
+                                ? 'bg-cream-fill/85 text-charcoal ring-1 ring-amber-500/70'
+                                : 'text-charcoal/90 hover:bg-cream-fill/55'
+                            }`}
+                          >
+                            {entry.icon}
+                            <span className="flex-1 min-w-0 truncate">{entry.label}</span>
+                            {entry.trailing}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <ChevronRight
-                    className="w-3.5 h-3.5 text-slate/50 group-hover/sug:text-primary group-focus-visible/sug:text-primary flex-shrink-0 mt-0.5 transition-colors"
-                    aria-hidden="true"
-                  />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                ))}
+              </div>
+            )}
+
+            {isLoading && (
+              <div
+                className={`space-y-1 px-1.5 ${groups.length > 0 ? 'pt-1.5 mt-1 border-t border-card-border/60' : 'py-1'}`}
+                aria-busy="true"
+                aria-label="Loading more actions"
+              >
+                <div className="h-7 rounded-md bg-cream-fill/50 animate-pulse" />
+                <div className="h-7 rounded-md bg-cream-fill/35 animate-pulse" />
+              </div>
+            )}
+
+            {!isLoading && loadError && groups.length === 0 && (
+              <p className="px-2.5 py-2 text-xs text-slate leading-relaxed">{loadError}</p>
+            )}
+
+            {!isLoading && !loadError && groups.length === 0 && (
+              <p className="px-2.5 py-2 text-xs text-slate leading-relaxed">
+                No quick actions available for this response yet.
+              </p>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

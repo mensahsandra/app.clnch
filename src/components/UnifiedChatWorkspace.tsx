@@ -100,7 +100,6 @@ import ChatTopMenus, { type WorkspaceDrawerTab } from './ChatTopMenus';
 import HumanApprovalModal from './HumanApprovalModal';
 import RichMessageContent from './RichMessageContent';
 import CaptureCard, { type CaptureCardTabId } from './CaptureCard';
-import ContextualActionsBar from './ContextualActionsBar';
 import ArtifactsPanel from './ArtifactsPanel';
 import LiveVoiceVisualizer, { type VoiceState } from './LiveVoiceVisualizer';
 import IllustratedBackground from './IllustratedBackground';
@@ -2675,6 +2674,18 @@ export default function UnifiedChatWorkspace({
                       capabilitiesHint={suggestionsCapabilitiesHint}
                       isSuggestionsDisabled={isTyping || isExecutingAction}
                       onSelectSuggestion={handleSelectContextualSuggestion}
+                      contextualActions={
+                        msg.role === 'assistant' && !msg.isError && !msg.isStreaming
+                          ? contextualActions
+                          : undefined
+                      }
+                      onContextualAction={handleContextualAction}
+                      loadingActionId={loadingActionId}
+                      onRefinePrompt={
+                        msg.role === 'assistant' && !msg.isError && !msg.isStreaming
+                          ? () => appendRefinement('Refine further')
+                          : undefined
+                      }
                     />
                   </div>
                 ))
@@ -2703,30 +2714,6 @@ export default function UnifiedChatWorkspace({
                 <div className="flex items-center gap-2 text-xs text-red-600 px-2">
                   <AlertCircle className="w-3.5 h-3.5" />
                   <span>{error}</span>
-                </div>
-              )}
-
-              {!isTyping && !isInitialLoading && lastAssistant && contextualActions.length > 0 && (
-                <div className="pl-10 pt-1 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-slate uppercase tracking-wider">
-                      Suggested Next Actions
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => appendRefinement('Refine further')}
-                      className="text-[11px] text-burnt-orange hover:underline font-medium flex items-center gap-1 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>Refine prompt</span>
-                    </button>
-                  </div>
-                  <ContextualActionsBar
-                    actions={contextualActions}
-                    onActionClick={handleContextualAction}
-                    loadingActionId={loadingActionId}
-                    disabled={isTyping}
-                  />
                 </div>
               )}
 
@@ -3128,6 +3115,10 @@ function UnifiedMessageBubble({
   capabilitiesHint,
   isSuggestionsDisabled,
   onSelectSuggestion,
+  contextualActions,
+  onContextualAction,
+  loadingActionId,
+  onRefinePrompt,
 }: {
   msg: UnifiedChatMessage;
   copied: boolean;
@@ -3139,6 +3130,10 @@ function UnifiedMessageBubble({
   capabilitiesHint?: FallbackCapabilitiesHint;
   isSuggestionsDisabled?: boolean;
   onSelectSuggestion?: (suggestion: ContextualSuggestionItem) => void;
+  contextualActions?: ContextualAction[];
+  onContextualAction?: (action: ContextualAction) => void;
+  loadingActionId?: string | null;
+  onRefinePrompt?: () => void;
 }) {
   const isUser = msg.role === 'user';
   const hasTts = typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -3250,6 +3245,10 @@ function UnifiedMessageBubble({
                 requestPayload={suggestionsRequest}
                 capabilitiesHint={capabilitiesHint}
                 disabled={isSuggestionsDisabled}
+                contextualActions={contextualActions}
+                onContextualAction={onContextualAction}
+                loadingActionId={loadingActionId}
+                onRefinePrompt={onRefinePrompt}
                 onSelectSuggestion={onSelectSuggestion}
               />
             )}

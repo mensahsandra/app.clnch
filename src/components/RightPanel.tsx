@@ -57,6 +57,8 @@ import {
   ClnchAnimatedSignature,
   detectClnchAcknowledgement,
 } from './ClnchAnimatedSignature';
+import MessageSuggestionsControl from './MessageSuggestionsControl';
+import { getContextualActions, type ContextualAction } from '../utils/contextualActions';
 
 interface RightPanelProps {
   opp?: Opportunity;
@@ -292,8 +294,8 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
     }
   };
 
-  const handleChatSend = async () => {
-    const text = chatInput.trim();
+  const sendCoachPrompt = async (promptText: string) => {
+    const text = promptText.trim();
     if (!text || isChatTyping || !opp) return;
 
     setChatError(null);
@@ -350,6 +352,10 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
     } finally {
       setIsChatTyping(false);
     }
+  };
+
+  const handleChatSend = () => {
+    void sendCoachPrompt(chatInput);
   };
 
   const toggleMic = () => {
@@ -725,27 +731,73 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
           </div>
 
           <div ref={chatContainerRef} className="space-y-3 mb-3 max-h-64 overflow-y-auto scrollbar-thin">
-            {chatMessages.map((msg) => {
+            {chatMessages.map((msg, msgIndex) => {
               const showPlaneSignature =
                 msg.role === 'assistant' && detectClnchAcknowledgement(msg.content);
+              const handlePanelContextualAction = (action: ContextualAction) => {
+                if (action.type === 'assess') {
+                  void handleAssess();
+                } else if (action.type === 'open_url' && action.targetUrl) {
+                  window.open(action.targetUrl, '_blank', 'noopener,noreferrer');
+                } else if (action.query) {
+                  void sendCoachPrompt(action.query);
+                } else {
+                  void sendCoachPrompt(action.label);
+                }
+              };
               return (
-                <div key={msg.id} className={`flex gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
+                <div key={msg.id} className={`flex gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : 'items-start'}`}>
                   {msg.role === 'assistant' && (
                     <AssistantAvatar variant="solid" size="sm" isStreaming={false} className="mt-0.5" />
                   )}
-                  <div
-                    className={`rounded-xl px-3 py-2 text-xs leading-relaxed max-w-[85%] ${
-                      msg.role === 'user'
-                        ? 'bg-card-white border border-card-border text-charcoal ml-auto'
-                        : 'bg-cream-fill text-charcoal'
-                    }`}
-                  >
-                    {showPlaneSignature && (
-                      <span className="inline-flex items-center mr-1.5 align-middle">
-                        <ClnchAnimatedSignature size="inline" />
-                      </span>
+                  <div className={`min-w-0 max-w-[85%] ${msg.role === 'user' ? 'ml-auto' : 'flex-1'}`}>
+                    <div
+                      className={`rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                        msg.role === 'user'
+                          ? 'bg-card-white border border-card-border text-charcoal'
+                          : 'bg-cream-fill text-charcoal'
+                      }`}
+                    >
+                      {showPlaneSignature && (
+                        <span className="inline-flex items-center mr-1.5 align-middle">
+                          <ClnchAnimatedSignature size="inline" />
+                        </span>
+                      )}
+                      <RichMessageContent content={msg.content} role={msg.role} />
+                    </div>
+                    {msg.role === 'assistant' && opp && (
+                      <div className="mt-1 flex items-center gap-1">
+                        <MessageSuggestionsControl
+                          messageId={msg.id}
+                          requestPayload={{
+                            messages: chatMessages
+                              .slice(0, msgIndex + 1)
+                              .map((m) => ({ role: m.role, content: m.content })),
+                            targetMessage: { id: msg.id, content: msg.content },
+                            opportunityContext: {
+                              id: opportunity.id,
+                              title: opportunity.title,
+                              org: opportunity.org,
+                              category: opportunity.category,
+                              deadline: opportunity.deadline,
+                              requirements: opportunity.requirements,
+                              description: opportunity.description,
+                              location: opportunity.location,
+                              link: opportunity.link,
+                              award_value: opportunity.award_value,
+                              eligibility_regions: opportunity.eligibility_regions,
+                              application_url: opportunity.application_url,
+                            },
+                            assessment: assessment || undefined,
+                          }}
+                          disabled={isChatTyping}
+                          contextualActions={getContextualActions(opportunity, assessment ? 'assess' : 'understand', Boolean(assessment))}
+                          onContextualAction={handlePanelContextualAction}
+                          onRefinePrompt={() => void sendCoachPrompt('Refine further and give more concrete next steps.')}
+                          onSelectSuggestion={(suggestion) => void sendCoachPrompt(suggestion.instruction)}
+                        />
+                      </div>
                     )}
-                    <RichMessageContent content={msg.content} role={msg.role} />
                   </div>
                 </div>
               );
