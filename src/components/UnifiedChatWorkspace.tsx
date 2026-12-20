@@ -34,6 +34,11 @@ import {
   PenTool,
   ChevronDown,
   Check,
+  FileText,
+  Globe,
+  Image as ImageIcon,
+  MessageSquareQuote,
+  Lightbulb,
 } from 'lucide-react';
 import { supabase } from '../services/supabase';
 import { analytics } from '../services/analytics';
@@ -108,6 +113,16 @@ import PaperAirplaneIcon, { AssistantAvatar } from './PaperAirplaneIcon';
 import ClnchAnimatedSignature, { detectClnchAcknowledgement } from './ClnchAnimatedSignature';
 import ExecutionStepper from './ExecutionStepper';
 import MessageSuggestionsControl from './MessageSuggestionsControl';
+import ContextSplitView from './ContextSplitView';
+import {
+  buildContextFromAttachment,
+  buildContextFromUrlOrSession,
+  extractFirstExternalUrl,
+  isScreenshotFilename,
+  resolveContextPillIdentity,
+  stripUrlForUserContext,
+  type ActiveChatContext,
+} from '../utils/activeContext';
 import { buildSessionExecutionSteps } from '../data/executionStepperSamples';
 import { getContextualActions, type ContextualAction } from '../utils/contextualActions';
 import type { FallbackCapabilitiesHint } from '../utils/contextualSuggestions';
@@ -136,7 +151,14 @@ export interface UnifiedChatMessage {
   createdAt: Date;
   isStreaming?: boolean;
   isError?: boolean;
-  attachments?: { name: string; previewUrl?: string }[];
+  attachments?: {
+    name: string;
+    type?: string;
+    size?: number;
+    previewUrl?: string;
+    isPastedScreenshot?: boolean;
+    textContent?: string;
+  }[];
 }
 
 interface AttachmentItem {
@@ -146,6 +168,8 @@ interface AttachmentItem {
   type: string;
   previewUrl: string;
   base64: string;
+  isPastedScreenshot?: boolean;
+  textContent?: string;
 }
 
 export interface UnifiedChatWorkspaceProps {
@@ -369,6 +393,15 @@ export default function UnifiedChatWorkspace({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartX = useRef(0);
   const dragStartWidth = useRef(0);
+
+  // X-inspired Context Split-View (upper viewer + curved lower chat surface)
+  const [activeContext, setActiveContext] = useState<ActiveChatContext | null>(null);
+  const [isSplitOpen, setIsSplitOpen] = useState(false);
+  const lastAutoContextKeyRef = useRef<string | null>(null);
+  const openContextInSplit = useCallback((ctx: ActiveChatContext) => {
+    setActiveContext(ctx);
+    setIsSplitOpen(true);
+  }, []);
 
   // Message actions & TTS
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -933,6 +966,25 @@ export default function UnifiedChatWorkspace({
     return isValidExternalPreviewUrl(candidate) ? candidate! : undefined;
   }, [opportunity?.link, activeSession?.opportunity_link]);
 
+  // Keep activeContext synchronized with the conversation's primary source without overriding dismissed view
+  useEffect(() => {
+    const derived = buildContextFromUrlOrSession({
+      url: previewUrl,
+      opportunity,
+      contentUnderstanding,
+      fallbackTitle: activeSession?.opportunity_title,
+      fallbackOrg: activeSession?.opportunity_org,
+    });
+    if (!derived) return;
+    const contextKey = `${resolvedSessionId || activeSession?.id || 'new'}::${derived.id}`;
+    if (lastAutoContextKeyRef.current === contextKey) return;
+    lastAutoContextKeyRef.current = contextKey;
+    setActiveContext((prev) => {
+      if (prev && prev.id === derived.id) return { ...prev, ...derived };
+      return prev ?? derived;
+    });
+  }, [resolvedSessionId, activeSession?.id, previewUrl, opportunity, contentUnderstanding, activeSession?.opportunity_title, activeSession?.opportunity_org]);
+
   // Inline title rename commit
   const handleCommitTitle = async () => {
     setIsEditingTitle(false);
@@ -1127,35 +1179,58 @@ export default function UnifiedChatWorkspace({
     return getContextualActions(opportunity, stage, !!assessment, contentUnderstanding);
   }, [opportunity, stage, assessment, contentUnderstanding, customSuggestedActions]);
 
-  // Screenshot file validation & paste support
-  const validateAndAddFile = (file: File) => {
+  // Screenshot, image, PDF & document validation + paste support
+  const validateAndAddFile = (file: File, options?: { isPastedScreenshot?: boolean }) => {
     setAttachmentError(null);
-    if (!file.type.startsWith('image/')) {
-      setAttachmentError('Only screenshot images (PNG, JPG, WebP) are supported.');
+    const nameLower = (file.name || '').toLowerCase();
+    const isImage = file.type.startsWith('image/');
+    const isPdf = file.type === 'application/pdf' || nameLower.endsWith('.pdf');
+    const isDoc =
+      file.type.startsWith('text/') ||
+      /\.(txt|md|doc|docx|rtf|csv)$/i.test(nameLower);
+
+    if (!isImage && !isPdf && !isDoc) {
+      setAttachmentError('Supported files: screenshots, images, PDFs, and documents.');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setAttachmentError('Screenshot size exceeds the 10MB limit.');
+      setAttachmentError('File size exceeds the 10MB limit.');
       return;
     }
 
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = reader.result as string;
-      setAttachments((prev) => [
-        ...prev,
-        {
-          id: `att-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-          name: file.name || `screenshot-${Date.now()}.png`,
-          size: file.size,
-          type: file.type || 'image/png',
-          previewUrl: dataUrl,
-          base64: dataUrl,
-        },
-      ]);
+      const shouldReadText = file.type.startsWith('text/') || /\.(txt|md|csv)$/i.test(nameLower);
+      const pushAttachment = (textContent?: string) => {
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id: `att-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+            name: file.name || (isPdf ? 'document.pdf' : `screenshot-${Date.now()}.png`),
+            size: file.size,
+            type: file.type || (isPdf ? 'application/pdf' : 'image/png'),
+            previewUrl: dataUrl,
+            base64: dataUrl,
+            isPastedScreenshot: Boolean(
+              options?.isPastedScreenshot || (isImage && isScreenshotFilename(file.name))
+            ),
+            textContent,
+          },
+        ]);
+      };
+
+      if (shouldReadText) {
+        const textReader = new FileReader();
+        textReader.onload = () => pushAttachment(typeof textReader.result === 'string' ? textReader.result : undefined);
+        textReader.onerror = () => pushAttachment(undefined);
+        textReader.readAsText(file);
+      } else {
+        pushAttachment(undefined);
+      }
     };
     reader.onerror = () => {
-      setAttachmentError('Failed to read image file.');
+      setAttachmentError('Failed to read attached file.');
     };
     reader.readAsDataURL(file);
   };
@@ -1163,7 +1238,7 @@ export default function UnifiedChatWorkspace({
   const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (files && files.length > 0) {
-      Array.from(files).forEach(validateAndAddFile);
+      Array.from<File>(files).forEach((file) => validateAndAddFile(file));
     }
     e.target.value = '';
   };
@@ -1177,7 +1252,7 @@ export default function UnifiedChatWorkspace({
       if (item.type.startsWith('image/')) {
         foundImage = true;
         const file = item.getAsFile();
-        if (file) validateAndAddFile(file);
+        if (file) validateAndAddFile(file, { isPastedScreenshot: true });
       }
     }
     if (foundImage) e.preventDefault();
@@ -1225,9 +1300,31 @@ export default function UnifiedChatWorkspace({
       createdAt: new Date(),
       attachments:
         attachedFiles.length > 0
-          ? attachedFiles.map((a) => ({ name: a.name, previewUrl: a.previewUrl }))
+          ? attachedFiles.map((a) => ({
+              name: a.name,
+              type: a.type,
+              size: a.size,
+              previewUrl: a.previewUrl,
+              isPastedScreenshot: a.isPastedScreenshot,
+              textContent: a.textContent,
+            }))
           : undefined,
     };
+
+    // Update active split-view context from shared attachment or URL (metadata-first, no invented screenshot copy)
+    if (attachedFiles.length > 0) {
+      openContextInSplit(buildContextFromAttachment(attachedFiles[0], cleanText));
+    } else {
+      const sharedUrl = extractFirstExternalUrl(cleanText);
+      if (sharedUrl) {
+        const userCtx = stripUrlForUserContext(cleanText, sharedUrl);
+        const derived = buildContextFromUrlOrSession({
+          url: sharedUrl,
+          userProvidedContext: userCtx,
+        });
+        if (derived) openContextInSplit(derived);
+      }
+    }
 
     const historySnapshot = messages.map((m) => ({ role: m.role, content: m.content }));
     setMessages((prev) => [...prev, userMsg]);
@@ -1629,10 +1726,30 @@ export default function UnifiedChatWorkspace({
         createdAt: new Date(),
         attachments:
           attachedToSend.length > 0
-            ? attachedToSend.map((a) => ({ name: a.name, previewUrl: a.previewUrl }))
+            ? attachedToSend.map((a) => ({
+                name: a.name,
+                type: a.type,
+                size: a.size,
+                previewUrl: a.previewUrl,
+                isPastedScreenshot: a.isPastedScreenshot,
+                textContent: a.textContent,
+              }))
             : undefined,
       };
       setMessages([optimisticUserMsg]);
+
+      if (attachedToSend.length > 0) {
+        openContextInSplit(buildContextFromAttachment(attachedToSend[0], text));
+      } else {
+        const sharedUrl = extractFirstExternalUrl(text);
+        if (sharedUrl) {
+          const derived = buildContextFromUrlOrSession({
+            url: sharedUrl,
+            userProvidedContext: stripUrlForUserContext(text, sharedUrl),
+          });
+          if (derived) openContextInSplit(derived);
+        }
+      }
 
       try {
         const generatedTitle = generateInquiryTitle(textToSend);
@@ -2447,17 +2564,23 @@ export default function UnifiedChatWorkspace({
 
   return (
     <div className="flex h-full w-full bg-cream overflow-hidden">
-      {/* Hidden file input for screenshot attachments */}
+      {/* Hidden file input for screenshots, images, PDFs & documents */}
       <input
         type="file"
         ref={fileInputRef}
-        accept="image/png,image/jpeg,image/webp,image/gif"
+        accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.txt,.md,.doc,.docx"
         onChange={handleFileUpload}
         className="hidden"
       />
 
-      {/* Primary Conversation Column */}
-      <div className="flex flex-col flex-1 min-w-0 h-full overflow-hidden relative">
+      {/* Primary Conversation Column wrapped inside X-inspired vertically stacked ContextSplitView */}
+      <ContextSplitView
+        context={activeContext}
+        isOpen={isSplitOpen}
+        onClose={() => setIsSplitOpen(false)}
+        onOpenContextDetails={() => handleOpenDrawerTab('context')}
+      >
+        <div className="flex flex-col flex-1 min-h-0 min-w-0 h-full overflow-hidden relative">
         <IllustratedBackground opacity={0.04} />
 
         {/* Unified Top Menus (Two-line sandwich + Title dropdown + Pin/Share/More) */}
@@ -2686,6 +2809,21 @@ export default function UnifiedChatWorkspace({
                           ? () => appendRefinement('Refine further')
                           : undefined
                       }
+                      onOpenAttachment={(att) =>
+                        openContextInSplit(
+                          buildContextFromAttachment(
+                            {
+                              name: att.name,
+                              type: att.type,
+                              size: att.size,
+                              previewUrl: att.previewUrl,
+                              isPastedScreenshot: att.isPastedScreenshot,
+                              textContent: att.textContent,
+                            },
+                            msg.content
+                          )
+                        )
+                      }
                     />
                   </div>
                 ))
@@ -2746,49 +2884,110 @@ export default function UnifiedChatWorkspace({
               </div>
             )}
 
+            {/* Floating contextual document restore control above composer (shown when split-view is dismissed) */}
+            {activeContext && !isSplitOpen && (() => {
+              const restoreIdentity = resolveContextPillIdentity(activeContext);
+              const showThumb =
+                (activeContext.type === 'screenshot' || activeContext.type === 'image') &&
+                Boolean(activeContext.mediaUrl);
+              return (
+                <div className="flex justify-end mb-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSplitOpen(true)}
+                    title={`Restore ${restoreIdentity.label}`}
+                    aria-label={`Restore active context: ${restoreIdentity.label}`}
+                    className="group relative h-10 min-w-[40px] px-2.5 rounded-full bg-card-white/95 hover:bg-cream-fill border border-card-border shadow-[0_6px_20px_rgba(23,59,53,0.12)] flex items-center gap-2 text-charcoal transition-all cursor-pointer max-w-[240px]"
+                  >
+                    {showThumb ? (
+                      <img
+                        src={activeContext.mediaUrl}
+                        alt={restoreIdentity.label}
+                        className="w-6 h-6 rounded-full object-cover flex-shrink-0 border border-card-border"
+                      />
+                    ) : activeContext.type === 'website' ? (
+                      <Globe className="w-4 h-4 text-primary flex-shrink-0" />
+                    ) : activeContext.type === 'social_post' || activeContext.type === 'selected_text' ? (
+                      <MessageSquareQuote className="w-4 h-4 text-primary flex-shrink-0" />
+                    ) : activeContext.type === 'idea' ? (
+                      <Lightbulb className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                    ) : activeContext.type === 'screenshot' || activeContext.type === 'image' ? (
+                      <ImageIcon className="w-4 h-4 text-primary flex-shrink-0" />
+                    ) : (
+                      <FileText className="w-4 h-4 text-primary flex-shrink-0" />
+                    )}
+                    <span className="text-xs font-medium text-charcoal/90 truncate">
+                      {restoreIdentity.label}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
+
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                {attachments.map((att) => (
-                  <div
-                    key={att.id}
-                    className="flex items-center gap-2 p-1.5 pr-2 bg-card-white border border-card-border rounded-xl text-xs shadow-2xs"
-                  >
-                    <img
-                      src={att.previewUrl}
-                      alt={att.name}
-                      className="w-8 h-8 rounded-lg object-cover"
-                    />
-                    <div className="min-w-0 max-w-[120px]">
-                      <p className="truncate font-medium text-charcoal">{att.name}</p>
-                      <p className="text-[10px] text-slate">
-                        {(att.size / 1024).toFixed(0)} KB
-                        {geminiConfigured ? (
-                          <span className="ml-1 text-emerald-600 font-medium">· Vision</span>
-                        ) : (
-                          <span className="ml-1 text-amber-600 font-medium">· Attached</span>
-                        )}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveAttachment(att.id)}
-                      className="p-1 text-slate hover:text-charcoal hover:bg-cream rounded-md cursor-pointer"
-                      title="Remove attachment"
+                {attachments.map((att) => {
+                  const isImg = att.type.startsWith('image/');
+                  return (
+                    <div
+                      key={att.id}
+                      onClick={() => openContextInSplit(buildContextFromAttachment(att, input))}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openContextInSplit(buildContextFromAttachment(att, input));
+                        }
+                      }}
+                      className="flex items-center gap-2 p-1.5 pr-2 bg-card-white border border-card-border rounded-xl text-xs shadow-2xs cursor-pointer hover:border-primary/40 transition-colors"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
+                      {isImg ? (
+                        <img
+                          src={att.previewUrl}
+                          alt={att.name}
+                          className="w-8 h-8 rounded-lg object-cover flex-shrink-0"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded-lg bg-cream-fill flex items-center justify-center flex-shrink-0 text-primary">
+                          <FileText className="w-4 h-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0 max-w-[140px]">
+                        <p className="truncate font-medium text-charcoal">{att.name}</p>
+                        <p className="text-[10px] text-slate">
+                          {(att.size / 1024).toFixed(0)} KB
+                          {isImg && geminiConfigured ? (
+                            <span className="ml-1 text-emerald-600 font-medium">· Vision</span>
+                          ) : (
+                            <span className="ml-1 text-amber-600 font-medium">· Attached</span>
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveAttachment(att.id);
+                        }}
+                        className="p-1 text-slate hover:text-charcoal hover:bg-cream rounded-md cursor-pointer"
+                        title="Remove attachment"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
             <div className="bg-[#FDFBF5] border border-[#E3DCC9] rounded-[28px] shadow-[0_8px_28px_rgba(0,63,138,0.08)] px-2.5 py-1.5 flex items-center gap-1.5 focus-within:border-[#0066D6]/45 focus-within:ring-2 focus-within:ring-[#0066D6]/14 transition-all">
-              {/* + Attach Screenshot */}
+              {/* + Attach Screenshot, Image, PDF or Document */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title="Attach screenshot or image"
-                aria-label="Attach screenshot or image"
+                title="Attach screenshot, image, PDF, or document"
+                aria-label="Attach screenshot, image, PDF, or document"
                 className="w-8 h-8 rounded-full flex items-center justify-center text-[#3D4B43] hover:text-[#0066D6] hover:bg-[#E5F3FC] transition-colors flex-shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
@@ -3003,7 +3202,8 @@ export default function UnifiedChatWorkspace({
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      </ContextSplitView>
 
       {/* Draggable splitter + Artifacts & Context Drawer */}
       {showDetail && (
@@ -3045,7 +3245,20 @@ export default function UnifiedChatWorkspace({
             recommendedSteps={resolvedRecommendedSteps}
             onToggleChecklistItem={handleToggleChecklistItem}
             onAddChecklistItem={handleAddChecklistItem}
-            onOpenLiveTab={() => setCaptureCardTab('live')}
+            onOpenLiveTab={() => {
+              const ctx = buildContextFromUrlOrSession({
+                url: previewUrl,
+                opportunity,
+                contentUnderstanding,
+                fallbackTitle: activeSession?.opportunity_title,
+                fallbackOrg: activeSession?.opportunity_org,
+              });
+              if (ctx) {
+                openContextInSplit(ctx);
+              } else {
+                setCaptureCardTab('live');
+              }
+            }}
             onClose={() => setShowDetail(false)}
             panelWidth={detailWidth}
             onWidthChange={setDetailWidth}
@@ -3119,6 +3332,7 @@ function UnifiedMessageBubble({
   onContextualAction,
   loadingActionId,
   onRefinePrompt,
+  onOpenAttachment,
 }: {
   msg: UnifiedChatMessage;
   copied: boolean;
@@ -3134,6 +3348,7 @@ function UnifiedMessageBubble({
   onContextualAction?: (action: ContextualAction) => void;
   loadingActionId?: string | null;
   onRefinePrompt?: () => void;
+  onOpenAttachment?: (att: NonNullable<UnifiedChatMessage['attachments']>[number]) => void;
 }) {
   const isUser = msg.role === 'user';
   const hasTts = typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -3155,23 +3370,37 @@ function UnifiedMessageBubble({
         >
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
-              {msg.attachments.map((att, i) => (
-                <div
-                  key={i}
-                  className="rounded-lg overflow-hidden border border-card-border bg-cream max-w-[140px]"
-                >
-                  {att.previewUrl && (
-                    <img
-                      src={att.previewUrl}
-                      alt={att.name}
-                      className="h-20 w-full object-cover"
-                    />
-                  )}
-                  <span className="block px-2 py-0.5 text-[10px] truncate text-slate">
-                    {att.name}
-                  </span>
-                </div>
-              ))}
+              {msg.attachments.map((att, i) => {
+                const isImg =
+                  !att.type || att.type.startsWith('image/') || att.previewUrl?.startsWith('data:image/');
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => onOpenAttachment?.(att)}
+                    title={`Open ${att.name}`}
+                    className="rounded-lg overflow-hidden border border-card-border bg-cream max-w-[160px] text-left cursor-pointer hover:border-primary/50 transition-colors"
+                  >
+                    {att.previewUrl && isImg ? (
+                      <img
+                        src={att.previewUrl}
+                        alt={att.name}
+                        className="h-20 w-full object-cover"
+                      />
+                    ) : (
+                      <div className="h-12 w-full px-3 flex items-center gap-2 bg-card-white text-primary">
+                        <FileText className="w-4 h-4 flex-shrink-0" />
+                        <span className="text-[11px] font-medium truncate text-charcoal">{att.name}</span>
+                      </div>
+                    )}
+                    {isImg && (
+                      <span className="block px-2 py-0.5 text-[10px] truncate text-slate">
+                        {att.isPastedScreenshot ? 'Screenshot' : att.name}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
 
