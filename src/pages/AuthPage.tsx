@@ -1,10 +1,11 @@
-import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { analytics } from '../services/analytics';
 import ClnchLogo from '../components/ClnchLogo';
+import AuthStickerBackground from '../components/AuthStickerBackground';
 import {
   Rocket,
   CheckCircle2,
@@ -21,9 +22,6 @@ import {
   Loader2,
   ArrowUpRight,
 } from 'lucide-react';
-
-const BACKGROUND_VIDEO_SRC =
-  '/assets/aistudio/videoplayback_60e9387c.mp4';
 
 const SOCIAL_HUB = [
   { icon: Instagram, label: 'Instagram', handle: '@clnch.app', url: '#', color: 'hover:text-pink-400 hover:border-pink-400/30 hover:bg-pink-400/8' },
@@ -52,7 +50,7 @@ function AnimatedLogo() {
       onMouseLeave={() => setIsHovered(false)}
       onClick={handleClick}
     >
-      <div className="relative w-8 h-8 md:w-9 md:h-9 rounded-lg bg-white/95 border border-white/25 shadow-sm flex items-center justify-center overflow-hidden">
+      <div className="relative w-8 h-8 md:w-9 md:h-9 rounded-lg bg-white border border-[#E6DFD4] shadow-sm flex items-center justify-center overflow-hidden">
         <motion.div
           animate={{
             scale: isClicked ? [1, 1.12, 0.96, 1] : active ? 1.06 : 1,
@@ -70,7 +68,7 @@ function AnimatedLogo() {
         </motion.div>
       </div>
 
-      <span className="text-lg md:text-xl font-black tracking-tighter text-white group-hover:text-[#0DDCF2] transition-colors duration-300">
+      <span className="text-lg md:text-xl font-black tracking-tighter text-[#222222] group-hover:text-[#0066D6] transition-colors duration-300">
         CLNCH.app
       </span>
     </div>
@@ -101,9 +99,9 @@ function KikaiTranslation({ side = 'left' }: { side?: 'left' | 'right' }) {
       onMouseLeave={() => setIsHovered(false)}
       onClick={(e) => { e.stopPropagation(); setIsOpen(!isOpen); }}
     >
-      <span className="flex items-center gap-1.5 text-white/65 hover:text-white transition-colors text-[9px] font-bold uppercase tracking-widest whitespace-nowrap">
+      <span className="flex items-center gap-1.5 text-[#5c534a] hover:text-[#222222] transition-colors text-[9px] font-bold uppercase tracking-widest whitespace-nowrap">
         Kikai-tsukamu (機会をつかむ)
-        <Rocket className="w-3 h-3 text-[#28C8F4] shrink-0" />
+        <Rocket className="w-3 h-3 text-[#0066D6] shrink-0" />
       </span>
       <AnimatePresence>
         {show && (
@@ -146,14 +144,6 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   const [feedbackWhatsapp, setFeedbackWhatsapp] = useState('');
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const clnchRef = useRef<HTMLSpanElement>(null);
-  const [maskParams, setMaskParams] = useState<{
-    panelW: number; panelH: number;
-    textX: number; textBaseline: number;
-    fontSize: number; letterSpacing: number;
-  } | null>(null);
   const { signIn, signUp } = useAuth();
   const navigate = useNavigate();
 
@@ -172,58 +162,6 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
     },
     [navigate]
   );
-
-  useLayoutEffect(() => {
-    const compute = () => {
-      const panel = panelRef.current;
-      const text = clnchRef.current;
-      if (!panel || !text) return;
-      const pr = panel.getBoundingClientRect();
-      const tr = text.getBoundingClientRect();
-      const fs = parseFloat(getComputedStyle(text).fontSize);
-      setMaskParams({
-        panelW: pr.width,
-        panelH: pr.height,
-        textX: tr.left - pr.left,
-        textBaseline: tr.bottom - pr.top,
-        fontSize: fs,
-        letterSpacing: fs * -0.04,
-      });
-    };
-    compute();
-    // Re-measure on resize and after fonts load
-    const ro = new ResizeObserver(compute);
-    if (panelRef.current) ro.observe(panelRef.current);
-    document.fonts.ready.then(compute);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReducedMotion) {
-      video.pause();
-      return;
-    }
-
-    const startPlayback = () => {
-      video.playbackRate = 1;
-      video.play().catch(() => {});
-    };
-
-    if (video.readyState >= 1) {
-      startPlayback();
-    } else {
-      video.addEventListener('loadedmetadata', startPlayback, { once: true });
-      return () => video.removeEventListener('loadedmetadata', startPlayback);
-    }
-  }, []);
-
 
   const handleGoogleSignIn = useCallback(async () => {
     if (!isSupabaseConfigured) {
@@ -312,25 +250,10 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   }, [feedbackName, feedbackWhatsapp, navigate]);
 
   return (
-    <div className="relative h-screen w-full font-sans text-white selection:bg-white/20 bg-black overflow-hidden">
+    <div className="relative h-screen w-full font-sans text-[#222222] selection:bg-[#0066D6]/15 bg-[#f6f1e8] overflow-hidden">
 
-      {/* Video background */}
-      <div className="absolute inset-0 z-0 overflow-hidden bg-[#0d1f35]">
-        <video
-          ref={videoRef}
-          src={BACKGROUND_VIDEO_SRC}
-          className="absolute inset-0 w-full h-full object-cover"
-          muted
-          loop
-          playsInline
-          autoPlay
-          preload="auto"
-          aria-hidden="true"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/10 to-black/55 pointer-events-none"
-        />
+      <div className="absolute inset-0 z-0 overflow-hidden">
+        <AuthStickerBackground />
       </div>
 
       {/* Split layout */}
@@ -338,75 +261,30 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
 
         {/* ── LEFT PANEL ── */}
         <div
-          ref={panelRef}
-          className="relative w-full lg:w-1/2 h-full flex flex-col overflow-hidden border-b lg:border-b-0 lg:border-r border-white/5"
+          className="relative w-full lg:w-1/2 h-full flex flex-col overflow-hidden border-b lg:border-b-0 lg:border-r border-[#e6dfd4]/80"
         >
 
-          {/*
-            Inline SVG mask: defines the CLNCH cookie-cutter stencil.
-            White rect = keep frosted glass. Black text = punch hole → raw video shows through.
-            Coordinates are measured from the actual DOM at runtime so the font matches exactly.
-          */}
-          <svg style={{ position: 'absolute', width: 0, height: 0 }} aria-hidden="true">
-            <defs>
-              <mask
-                id="clnchMask"
-                maskUnits="userSpaceOnUse"
-                x={0} y={0}
-                width={maskParams?.panelW ?? 800}
-                height={maskParams?.panelH ?? 900}
-              >
-                <rect x={0} y={0} width={maskParams?.panelW ?? 800} height={maskParams?.panelH ?? 900} fill="white" />
-                {maskParams && (
-                  <text
-                    x={maskParams.textX}
-                    y={maskParams.textBaseline}
-                    fontFamily="Inter, sans-serif"
-                    fontWeight={900}
-                    fontSize={maskParams.fontSize}
-                    letterSpacing={maskParams.letterSpacing}
-                    fill="black"
-                    dominantBaseline="auto"
-                  >
-                    CLNCH
-                  </text>
-                )}
-              </mask>
-            </defs>
-          </svg>
-
-          {/* Frosted glass overlay — mask punches out CLNCH letter shapes → raw video visible inside */}
+          {/* Soft panel so the form stays readable over the illustrated field */}
           <div
-            className="absolute inset-0 z-0"
-            style={{
-              backgroundColor: 'rgba(10, 22, 38, 0.42)',
-              backdropFilter: 'blur(20px)',
-              WebkitBackdropFilter: 'blur(20px)',
-              mask: 'url(#clnchMask)',
-              WebkitMask: 'url(#clnchMask)',
-            }}
+            className="absolute inset-0 z-0 bg-transparent lg:bg-[#f6f1e8]/88 lg:backdrop-blur-[10px]"
+            aria-hidden="true"
           />
 
           {/* Content layer */}
           <div
-            className="relative z-10 flex flex-col h-full overflow-y-auto no-scrollbar"
-            style={{ paddingTop: '56px' }}
+            className="relative z-10 flex flex-col h-full overflow-y-auto no-scrollbar pt-[196px] lg:pt-14"
           >
             <div className="flex flex-col px-6 md:px-10 pt-2 pb-8">
 
-              {/* CLNCH text — transparent anchor for mask measurement + accent line */}
               <div className="relative mb-5">
-                <div className="absolute left-0 top-0 bottom-0 w-px bg-white/40" />
+                <div className="absolute left-0 top-0 bottom-0 w-px bg-[#cfc4b6]" />
                 <span
-                  ref={clnchRef}
-                  aria-hidden="true"
-                  className="block pointer-events-none select-none"
+                  className="block pointer-events-none select-none text-[#222222]"
                   style={{
                     fontSize: 'clamp(64px, 11.5vw, 148px)',
                     fontWeight: 900,
                     letterSpacing: '-0.04em',
                     lineHeight: 1,
-                    color: 'transparent',
                   }}
                 >
                   CLNCH
@@ -423,18 +301,18 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="w-full max-w-md rounded-2xl border border-white/15 relative overflow-hidden"
-                    style={{ background: 'rgba(10, 18, 16, 0.56)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
+                    className="w-full max-w-md rounded-2xl border border-[#e6dfd4] relative overflow-hidden shadow-[0_18px_40px_rgba(70,48,28,0.08)]"
+                    style={{ background: 'rgba(255, 253, 249, 0.94)' }}
                   >
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-[#00B4F0]/12 rounded-full blur-3xl pointer-events-none" />
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-[#0066D6]/8 rounded-full blur-3xl pointer-events-none" />
                     <div className="p-5 flex flex-col gap-4">
 
                       {/* Header */}
                       <div>
-                        <h2 className="text-xl font-bold tracking-tight text-white mb-1">
+                        <h2 className="text-xl font-bold tracking-tight text-[#222222] mb-1">
                           Welcome to CLNCH.
                         </h2>
-                        <p className="text-xs text-white/75 leading-relaxed">
+                        <p className="text-xs text-[#5c534a] leading-relaxed">
                           {mode === 'signup'
                             ? 'Create your account to get started. CLNCH keeps your data on your device.'
                             : 'Sign in to get started. CLNCH keeps your data on your device.'}
@@ -443,7 +321,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
 
                       {/* Login / Sign up selector */}
                       <div
-                        className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white/8 border border-white/10"
+                        className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#f3eee6] border border-[#e6dfd4]"
                         role="tablist"
                         aria-label="Choose login or sign up"
                       >
@@ -455,7 +333,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                           className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                             mode === 'login'
                               ? 'bg-[#0066D6] text-white shadow-sm'
-                              : 'text-white/70 hover:text-white hover:bg-white/6'
+                              : 'text-[#5c534a] hover:text-[#222222] hover:bg-[#f3eee6]'
                           }`}
                         >
                           Log in
@@ -468,7 +346,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                           className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                             mode === 'signup'
                               ? 'bg-[#0066D6] text-white shadow-sm'
-                              : 'text-white/70 hover:text-white hover:bg-white/6'
+                              : 'text-[#5c534a] hover:text-[#222222] hover:bg-[#f3eee6]'
                           }`}
                         >
                           Sign up
@@ -480,7 +358,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                         type="button"
                         disabled={submitting}
                         onClick={handleGoogleSignIn}
-                        className="w-full bg-white text-neutral-900 hover:bg-neutral-100 py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-3 transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60"
+                        className="w-full bg-white text-neutral-900 hover:bg-[#f7f3ec] border border-[#e6dfd4] py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-3 transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60"
                       >
                         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
                           <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -493,27 +371,27 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
 
                       {/* Divider */}
                       <div className="flex items-center gap-3">
-                        <div className="h-px flex-grow bg-white/20" />
-                        <span className="text-[10px] text-white/65">or</span>
-                        <div className="h-px flex-grow bg-white/20" />
+                        <div className="h-px flex-grow bg-[#e6dfd4]" />
+                        <span className="text-[10px] text-[#6b6258]">or</span>
+                        <div className="h-px flex-grow bg-[#e6dfd4]" />
                       </div>
 
                       {/* Email + password form */}
                       <form onSubmit={handleSubmit} className="flex flex-col gap-3">
                         <div className="relative">
-                          <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 pointer-events-none" />
+                          <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8a8076] pointer-events-none" />
                           <input
                             type="email"
                             required
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="you@email.com"
-                            className="auth-form-input w-full rounded-xl py-3 pl-11 pr-4 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
-                            style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
+                            className="auth-form-input w-full rounded-xl py-3 pl-11 pr-4 text-sm text-[#222222] placeholder-[#8a8076] focus:outline-none focus:border-[#0066D6]/70 transition-all caret-[#222222]"
+                            style={{ background: '#fffdf9', border: '1px solid #e6dfd4', color: '#222222' }}
                           />
                         </div>
                         <div className="relative">
-                          <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 pointer-events-none" />
+                          <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8a8076] pointer-events-none" />
                           <input
                             id="auth-password"
                             type={passwordVisible ? 'text' : 'password'}
@@ -521,8 +399,8 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="Password"
-                            className="auth-form-input w-full rounded-xl py-3 pl-11 pr-12 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
-                            style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
+                            className="auth-form-input w-full rounded-xl py-3 pl-11 pr-12 text-sm text-[#222222] placeholder-[#8a8076] focus:outline-none focus:border-[#0066D6]/70 transition-all caret-[#222222]"
+                            style={{ background: '#fffdf9', border: '1px solid #e6dfd4', color: '#222222' }}
                           />
                           <button
                             type="button"
@@ -530,7 +408,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                             aria-label={passwordVisible ? 'Hide password' : 'Show password'}
                             aria-pressed={passwordVisible}
                             aria-controls="auth-password"
-                            className="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-md p-1 text-white/75 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#28C8F4] transition-colors cursor-pointer"
+                            className="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-md p-1 text-[#5c534a] hover:text-[#222222] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0066D6] transition-colors cursor-pointer"
                           >
                             {passwordVisible ? (
                               <EyeOff aria-hidden="true" className="w-4 h-4" />
@@ -541,7 +419,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                         </div>
 
                         {error && (
-                          <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2 text-xs text-red-400">
+                          <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-xs text-red-700">
                             {error}
                           </motion.p>
                         )}
@@ -555,14 +433,14 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                         </button>
 
                         {/* Mode toggle link */}
-                        <p className="text-center text-xs text-white/70">
+                        <p className="text-center text-xs text-[#5c534a]">
                           {mode === 'signup' ? (
                             <>Already have an account?{' '}
-                              <button type="button" onClick={() => switchMode('login')} className="text-[#28C8F4] hover:underline cursor-pointer font-medium">Sign in</button>
+                              <button type="button" onClick={() => switchMode('login')} className="text-[#0066D6] hover:underline cursor-pointer font-medium">Sign in</button>
                             </>
                           ) : (
                             <>Don&apos;t have an account?{' '}
-                              <button type="button" onClick={() => switchMode('signup')} className="text-[#28C8F4] hover:underline cursor-pointer font-medium">Create account</button>
+                              <button type="button" onClick={() => switchMode('signup')} className="text-[#0066D6] hover:underline cursor-pointer font-medium">Create account</button>
                             </>
                           )}
                         </p>
@@ -578,13 +456,13 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="w-full max-w-md rounded-2xl border border-white/15 overflow-hidden relative"
-                    style={{ background: 'rgba(10, 18, 16, 0.56)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
+                    className="w-full max-w-md rounded-2xl border border-[#e6dfd4] overflow-hidden relative shadow-[0_18px_40px_rgba(70,48,28,0.08)]"
+                    style={{ background: 'rgba(255, 253, 249, 0.94)' }}
                   >
                     <div className="absolute top-0 inset-x-0 h-0.5 bg-gradient-to-r from-[#0066D6] to-[#14D6B8]" />
                     <div className="p-5">
-                      <h3 className="text-base font-bold tracking-tight mb-1 text-white">You&apos;re in!</h3>
-                      <p className="text-xs text-white/60 leading-relaxed mb-5">Before you dive in — would you like to help us shape CLNCH? It only takes 30 seconds.</p>
+                      <h3 className="text-base font-bold tracking-tight mb-1 text-[#222222]">You&apos;re in!</h3>
+                      <p className="text-xs text-[#5c534a] leading-relaxed mb-5">Before you dive in — would you like to help us shape CLNCH? It only takes 30 seconds.</p>
                       <div className="flex flex-col gap-2">
                         <button
                           onClick={() => handleOnboardingChoice('yes')}
@@ -594,7 +472,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                         </button>
                         <button
                           onClick={() => handleOnboardingChoice('no')}
-                          className="w-full bg-white/8 hover:bg-white/14 border border-white/10 text-white/70 hover:text-white py-3 rounded-xl font-medium text-sm transition-all cursor-pointer"
+                          className="w-full bg-[#f3eee6] hover:bg-[#ebe4d8] border border-[#e6dfd4] text-[#5c534a] hover:text-[#222222] py-3 rounded-xl font-medium text-sm transition-all cursor-pointer"
                         >
                           No thanks, take me in
                         </button>
@@ -610,42 +488,42 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="w-full max-w-md rounded-2xl border border-white/15 overflow-hidden"
-                    style={{ background: 'rgba(10, 18, 16, 0.56)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
+                    className="w-full max-w-md rounded-2xl border border-[#e6dfd4] overflow-hidden shadow-[0_18px_40px_rgba(70,48,28,0.08)]"
+                    style={{ background: 'rgba(255, 253, 249, 0.94)' }}
                   >
                     <div className="p-5 flex flex-col gap-4">
                       <div>
-                        <h3 className="text-lg font-bold tracking-tight text-white mb-2">Help us improve CLNCH</h3>
-                        <p className="text-xs text-white/60 leading-relaxed">
+                        <h3 className="text-lg font-bold tracking-tight text-[#222222] mb-2">Help us improve CLNCH</h3>
+                        <p className="text-xs text-[#5c534a] leading-relaxed">
                           CLNCH is in active development and we talk to early users a lot. Leave your details if you&apos;re open to us reaching out for user testing and feedback. Both fields are optional, and that&apos;s all they&apos;re used for.
                         </p>
                       </div>
 
                       <div className="flex flex-col gap-3">
                         <div>
-                          <label className="text-[9px] font-bold text-white/60 uppercase tracking-widest mb-1.5 block">
-                            Name <span className="text-white/35 normal-case tracking-normal font-normal">(optional)</span>
+                          <label className="text-[9px] font-bold text-[#6b6258] uppercase tracking-widest mb-1.5 block">
+                            Name <span className="text-[#8a8076] normal-case tracking-normal font-normal">(optional)</span>
                           </label>
                           <input
                             type="text"
                             value={feedbackName}
                             onChange={(e) => setFeedbackName(e.target.value)}
                             placeholder="Your name"
-                            className="w-full rounded-xl py-3 px-4 text-sm placeholder-white/35 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
-                            style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
+                            className="w-full rounded-xl py-3 px-4 text-sm placeholder-[#8a8076] focus:outline-none focus:border-[#0066D6]/70 transition-all caret-[#222222]"
+                            style={{ background: '#fffdf9', border: '1px solid #e6dfd4', color: '#222222' }}
                           />
                         </div>
                         <div>
-                          <label className="text-[9px] font-bold text-white/60 uppercase tracking-widest mb-1.5 block">
-                            WhatsApp Number <span className="text-white/35 normal-case tracking-normal font-normal">(optional)</span>
+                          <label className="text-[9px] font-bold text-[#6b6258] uppercase tracking-widest mb-1.5 block">
+                            WhatsApp Number <span className="text-[#8a8076] normal-case tracking-normal font-normal">(optional)</span>
                           </label>
                           <input
                             type="tel"
                             value={feedbackWhatsapp}
                             onChange={(e) => setFeedbackWhatsapp(e.target.value)}
                             placeholder="+1 234 567 8900"
-                            className="w-full rounded-xl py-3 px-4 text-sm placeholder-white/35 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
-                            style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
+                            className="w-full rounded-xl py-3 px-4 text-sm placeholder-[#8a8076] focus:outline-none focus:border-[#0066D6]/70 transition-all caret-[#222222]"
+                            style={{ background: '#fffdf9', border: '1px solid #e6dfd4', color: '#222222' }}
                           />
                         </div>
                       </div>
@@ -667,17 +545,17 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                     key="success"
                     initial={{ opacity: 0, scale: 0.95 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className="w-full max-w-md rounded-2xl border border-[#28C8F4]/30 p-6 text-center relative overflow-hidden"
-                    style={{ background: 'rgba(255,255,255,0.07)' }}
+                    className="w-full max-w-md rounded-2xl border border-[#0066D6]/25 p-6 text-center relative overflow-hidden shadow-[0_18px_40px_rgba(70,48,28,0.08)]"
+                    style={{ background: 'rgba(255, 253, 249, 0.94)' }}
                   >
                     <div className="absolute top-0 inset-x-0 h-0.5 bg-gradient-to-r from-[#0066D6] to-[#14D6B8]" />
                     <div className="flex justify-center mb-3">
-                      <div className="w-12 h-12 bg-[#0066D6]/15 rounded-full flex items-center justify-center border border-[#28C8F4]/35">
-                        <CheckCircle2 className="w-6 h-6 text-[#28C8F4]" />
+                      <div className="w-12 h-12 bg-[#0066D6]/10 rounded-full flex items-center justify-center border border-[#0066D6]/25">
+                        <CheckCircle2 className="w-6 h-6 text-[#0066D6]" />
                       </div>
                     </div>
-                    <h3 className="text-base font-bold tracking-tight mb-1">Welcome to CLNCH</h3>
-                    <p className="text-xs text-white/60 leading-relaxed">Taking you to your workspace...</p>
+                    <h3 className="text-base font-bold tracking-tight mb-1 text-[#222222]">Welcome to CLNCH</h3>
+                    <p className="text-xs text-[#5c534a] leading-relaxed">Taking you to your workspace...</p>
                   </motion.div>
                 )}
 
@@ -689,28 +567,10 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
         {/* ── RIGHT PANEL ── */}
         <div className="relative hidden lg:flex w-1/2 h-full flex-col overflow-hidden">
 
-          {/* Decorative crosshair / target rings */}
-          <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-            <div className="relative w-full h-full">
-              {/* Outer ring */}
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[52vh] h-[52vh] border border-white/10 rounded-full" />
-              {/* Inner ring */}
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[28vh] h-[28vh] border border-white/10 rounded-full" />
-              {/* Cross hairs */}
-              <div className="absolute top-1/2 left-[20%] right-[20%] h-px bg-white/10 -translate-y-1/2" />
-              <div className="absolute left-1/2 top-[20%] bottom-[20%] w-px bg-white/10 -translate-x-1/2" />
-              {/* Accent dots */}
-              <div className="absolute top-[14%] left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#28C8F4]/70" />
-              <div className="absolute top-[30%] right-[18%] w-1 h-1 rounded-full bg-[#14D6B8]/50" />
-              <div className="absolute top-[22%] right-[28%] w-1 h-1 rounded-full bg-[#28C8F4]/35" />
-              <div className="absolute top-[40%] left-[12%] w-1 h-1 rounded-full bg-[#14D6B8]/35" />
-            </div>
-          </div>
-
           {/* CONNECT WITH US — vertical right edge label */}
           <div className="absolute right-6 top-1/2 -translate-y-1/2 z-10 pointer-events-none">
             <span
-              className="text-[9px] font-bold uppercase tracking-[0.35em] text-white/55"
+              className="text-[9px] font-bold uppercase tracking-[0.35em] text-[#8a8076]"
               style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
             >
               Connect With Us
@@ -720,7 +580,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
           {/* Social hub — horizontal row at the bottom */}
           <div className="absolute bottom-0 inset-x-0 z-10">
             {/* Social cards row */}
-            <div className="flex border-t border-white/8">
+            <div className="flex border-t border-[#e6dfd4]">
               {SOCIAL_HUB.map((item, i) => (
                 <motion.a
                   key={item.label}
@@ -730,23 +590,23 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.15 + i * 0.07 }}
-                  className={`group flex-1 flex flex-col items-center gap-1.5 py-4 px-3 border-r border-white/12 last:border-r-0 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 active:translate-y-0 ${item.color}`}
-                  style={{ background: 'rgba(8, 16, 14, 0.48)' }}
+                  className={`group flex-1 flex flex-col items-center gap-1.5 py-4 px-3 border-r border-[#e6dfd4] last:border-r-0 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 active:translate-y-0 ${item.color}`}
+                  style={{ background: 'rgba(255, 253, 249, 0.82)' }}
                 >
-                  <div className="w-8 h-8 rounded-xl bg-white/8 border border-white/15 flex items-center justify-center group-hover:border-current transition-colors">
-                    <item.icon className="w-4 h-4 text-white/90 group-hover:text-inherit transition-colors" />
+                  <div className="w-8 h-8 rounded-xl bg-white border border-[#e6dfd4] flex items-center justify-center group-hover:border-current transition-colors">
+                    <item.icon className="w-4 h-4 text-[#3f3832] group-hover:text-inherit transition-colors" />
                   </div>
-                  <span className="text-[9px] font-bold uppercase tracking-widest text-white/90 group-hover:text-inherit transition-colors">{item.label}</span>
-                  <span className="text-[10px] text-white/75 font-mono group-hover:text-white transition-colors">{item.handle}</span>
+                  <span className="text-[9px] font-bold uppercase tracking-widest text-[#3f3832] group-hover:text-inherit transition-colors">{item.label}</span>
+                  <span className="text-[10px] text-[#6b6258] font-mono group-hover:text-[#222222] transition-colors">{item.handle}</span>
                 </motion.a>
               ))}
             </div>
 
             {/* Footer strip: Explore + Kikai */}
-            <div className="flex items-center justify-between px-5 py-2.5 border-t border-white/12 bg-black/45 backdrop-blur-md">
+            <div className="flex items-center justify-between px-5 py-2.5 border-t border-[#e6dfd4] bg-[#fffdf9]/90 backdrop-blur-md">
               <a
                 href="#"
-                className="text-[9px] font-bold uppercase tracking-widest text-white/85 hover:text-white transition-colors flex items-center gap-1"
+                className="text-[9px] font-bold uppercase tracking-widest text-[#5c534a] hover:text-[#222222] transition-colors flex items-center gap-1"
               >
                 Explore Our Page <ArrowUpRight className="w-3 h-3" />
               </a>
@@ -760,7 +620,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
       <nav className="fixed top-0 left-0 w-full z-50 flex items-center justify-between px-6 md:px-10 py-5 pointer-events-none">
         <AnimatedLogo />
         <button
-          className="lg:hidden p-2 text-white/80 hover:text-white pointer-events-auto"
+          className="lg:hidden p-2 text-[#3f3832] hover:text-[#222222] pointer-events-auto"
           onClick={() => setIsMenuOpen(true)}
         >
           <Menu className="w-6 h-6" />
@@ -775,11 +635,11 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: '100%' }}
             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className="fixed inset-0 z-[100] bg-neutral-950 pointer-events-auto flex flex-col"
+            className="fixed inset-0 z-[100] bg-[#f6f1e8] pointer-events-auto flex flex-col"
           >
             <div className="flex items-center justify-between px-6 py-6">
               <AnimatedLogo />
-              <button onClick={() => setIsMenuOpen(false)} className="p-2 text-white/80 hover:text-white">
+              <button onClick={() => setIsMenuOpen(false)} className="p-2 text-[#3f3832] hover:text-[#222222]">
                 <CloseIcon className="w-7 h-7" />
               </button>
             </div>
@@ -794,18 +654,18 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                   onClick={() => setIsMenuOpen(false)}
                   className="flex items-center gap-4 group"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center group-hover:bg-[#0066D6]/15 group-hover:border-[#28C8F4]/35 transition-colors">
-                    <Icon className="w-5 h-5 text-[#28C8F4]" />
+                  <div className="w-11 h-11 rounded-xl bg-white border border-[#e6dfd4] flex items-center justify-center group-hover:bg-[#0066D6]/10 group-hover:border-[#0066D6]/35 transition-colors">
+                    <Icon className="w-5 h-5 text-[#0066D6]" />
                   </div>
                   <div className="flex flex-col">
-                    <span className="text-xl font-bold tracking-tighter">{label}</span>
-                    <span className="text-xs text-white/50 font-mono">{handle}</span>
+                    <span className="text-xl font-bold tracking-tighter text-[#222222]">{label}</span>
+                    <span className="text-xs text-[#6b6258] font-mono">{handle}</span>
                   </div>
                 </motion.a>
               ))}
             </div>
-            <div className="px-10 py-6 border-t border-white/10 flex flex-col gap-3">
-              <a href="#" className="text-[10px] font-bold uppercase tracking-widest text-white/50 hover:text-white transition-colors flex items-center gap-1 w-fit">
+            <div className="px-10 py-6 border-t border-[#e6dfd4] flex flex-col gap-3">
+              <a href="#" className="text-[10px] font-bold uppercase tracking-widest text-[#6b6258] hover:text-[#222222] transition-colors flex items-center gap-1 w-fit">
                 Explore Our Page <ArrowUpRight className="w-3 h-3" />
               </a>
               <KikaiTranslation side="left" />
