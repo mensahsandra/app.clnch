@@ -4,32 +4,32 @@ const STICKERS = {
   plane: {
     webp: '/assets/auth-stickers/paper-airplane.webp',
     png: '/assets/auth-stickers/paper-airplane.png',
-    width: 76,
-    height: 56,
+    width: 152,
+    height: 111,
   },
   wordmark: {
     webp: '/assets/auth-stickers/clnch-wordmark.webp',
     png: '/assets/auth-stickers/clnch-wordmark.png',
-    width: 107,
-    height: 49,
+    width: 264,
+    height: 111,
   },
   board: {
     webp: '/assets/auth-stickers/opportunity-board.webp',
     png: '/assets/auth-stickers/opportunity-board.png',
-    width: 108,
-    height: 73,
+    width: 312,
+    height: 204,
   },
   folder: {
     webp: '/assets/auth-stickers/cv-folder.webp',
     png: '/assets/auth-stickers/cv-folder.png',
-    width: 96,
-    height: 78,
+    width: 276,
+    height: 214,
   },
   education: {
     webp: '/assets/auth-stickers/education-research.webp',
     png: '/assets/auth-stickers/education-research.png',
-    width: 109,
-    height: 84,
+    width: 316,
+    height: 227,
   },
 } as const;
 
@@ -186,12 +186,12 @@ export default function AuthStickerBackground() {
               x="168"
               y="8"
               width="48"
-              height="36"
+              height="35"
               transform="rotate(-16 192 26)"
             />
           ) : (
             <g>
-              <image href={STICKERS.plane.png} x="-24" y="-18" width="48" height="36" />
+              <image href={STICKERS.plane.png} x="-24" y="-18" width="48" height="35" />
               <animateMotion dur="12s" repeatCount="indefinite" rotate="auto" path={MOBILE_PATH} />
             </g>
           )}
