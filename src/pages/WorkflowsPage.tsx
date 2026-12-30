@@ -1231,7 +1231,7 @@ export default function WorkflowsPage() {
                     <div>
                       <span className="font-semibold text-charcoal block">Email Alerts</span>
                       <span className="text-[10px] text-slate/70">
-                        {selectedWf.recipientEmail || 'sandramensah7.SM@gmail.com'}
+                        {selectedWf.recipientEmail || 'No email set'}
                       </span>
                     </div>
                   </div>

@@ -33,6 +33,8 @@ import {
   type StoredGoal,
 } from '../services/goalService';
 import type { Opportunity } from '../types';
+import { persistCaptureRecord } from '../services/workspacePersistence';
+import { savePendingCapture } from '../services/pendingCapture';
 
 type CaptureStatus = 'idle' | 'processing' | 'success' | 'error';
 
@@ -168,12 +170,51 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
             application_url: oppFields.application_url || null,
             urgency: oppFields.urgency || 'Low',
             user_id: user.id,
+            source_domain: (() => {
+              try {
+                return new URL(url).hostname.replace(/^www\./, '');
+              } catch {
+                return null;
+              }
+            })(),
+            source_title: oppFields.title || null,
+            source_content: extraction.page_content || oppFields.description || null,
+            original_capture_note: context?.description?.trim() || null,
+            user_notes: context?.description?.trim() || null,
+            capture_channel: 'web',
+            verification_status: extraction.source === 'gemini' ? 'details_extracted' : 'source_captured',
+            memory_state: oppFields.deadline ? 'saved' : 'needs_checking',
+            captured_at: new Date().toISOString(),
           })
           .select()
           .maybeSingle();
 
         if (!insertError && data) {
           oppId = data.id;
+        } else if (insertError) {
+          const fallback = await supabase
+            .from('opportunities')
+            .insert({
+              title: oppFields.title,
+              link: oppFields.link,
+              organization: oppFields.org,
+              category: oppFields.category,
+              requirements: oppFields.requirements ?? [],
+              deadline: oppFields.deadline || null,
+              status: 'saved',
+              location: oppFields.location || null,
+              description: oppFields.description || null,
+              award_value: oppFields.award_value || null,
+              eligibility_regions: oppFields.eligibility_regions || [],
+              application_url: oppFields.application_url || null,
+              urgency: oppFields.urgency || 'Low',
+              user_id: user.id,
+            })
+            .select()
+            .maybeSingle();
+          if (!fallback.error && fallback.data) {
+            oppId = fallback.data.id;
+          }
         }
       }
 
@@ -184,7 +225,7 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
         category: oppFields.category || 'fellowship',
         status: 'saved',
         urgency: oppFields.urgency || 'Low',
-        daysLeft: oppFields.daysLeft ?? 30,
+        daysLeft: oppFields.daysLeft ?? 0,
         deadline: oppFields.deadline,
         link: oppFields.link || url,
         requirements: oppFields.requirements,
@@ -236,6 +277,52 @@ export function FastCaptureProvider({ children }: { children: ReactNode }) {
         await appendSessionMessage(session.id, 'user', context.description.trim());
       }
       await appendSessionMessage(session.id, 'assistant', welcomeText);
+
+      if (user?.id) {
+        await persistCaptureRecord({
+          userId: user.id,
+          legacyId: `sess-${session.id}`,
+          captureType: context?.screenshots?.length ? 'screenshot' : 'link',
+          title: opp.title,
+          sourceUrl: url,
+          sourceLabel: opp.org,
+          rawContent: extraction.page_content || opp.description,
+          userReason: context?.description,
+          sessionId: session.id,
+          opportunityId: opp.id.startsWith('fc-') ? undefined : opp.id,
+        });
+      }
+
+      if (context?.screenshots?.length) {
+        const attachments = await Promise.all(
+          context.screenshots.slice(0, 4).map(
+            (file) =>
+              new Promise<{ name: string; type: string; dataUrl: string }>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () =>
+                  resolve({
+                    name: file.name,
+                    type: file.type || 'image/png',
+                    dataUrl: String(reader.result || ''),
+                  });
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(file);
+              })
+          )
+        );
+        savePendingCapture(session.id, {
+          why: context.description,
+          attachments,
+          sourceUrl: url,
+          title: opp.title,
+        });
+      } else if (context?.description) {
+        savePendingCapture(session.id, {
+          why: context.description,
+          sourceUrl: url,
+          title: opp.title,
+        });
+      }
 
       // Classify captured opportunity and link cleanly ONLY when user explicitly selects
       // a goal or when the classified domain strictly matches an existing user goal.

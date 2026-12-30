@@ -446,7 +446,7 @@ function extractHeuristically(
     award_value = awardMatch[0].trim();
   }
 
-  let location = 'Global';
+  let location: string | undefined;
   if (/remote/i.test(lowerText)) {
     location = 'Remote';
   } else if (/hybrid/i.test(lowerText)) {
@@ -463,7 +463,7 @@ function extractHeuristically(
     location,
     description: description.slice(0, 1500),
     award_value,
-    eligibility_regions: ['Global'],
+    eligibility_regions: undefined,
     application_url: url,
     link: url,
     page_content: markdown.slice(0, 16000),
@@ -534,12 +534,12 @@ ${markdown.slice(0, 24000)}
           requirements: Array.isArray(parsed.requirements) ? parsed.requirements : [],
           deadline: parsed.deadline || undefined,
           deadline_text: parsed.deadline_text || undefined,
-          location: parsed.location || 'Global',
+          location: typeof parsed.location === 'string' && parsed.location.trim() ? parsed.location.trim() : undefined,
           description: parsed.description || metadata.description || '',
           award_value: parsed.award_value || undefined,
           eligibility_regions: Array.isArray(parsed.eligibility_regions)
-            ? parsed.eligibility_regions
-            : ['Global'],
+            ? parsed.eligibility_regions.filter((region: unknown) => typeof region === 'string' && region.trim())
+            : undefined,
           application_url: parsed.application_url || undefined,
           link: url,
           page_content: markdown.slice(0, 16000),
@@ -570,7 +570,13 @@ export async function chatWithOpportunityCoach(
   attachments?: Array<{ name?: string; type?: string; dataUrl?: string }>,
   tracking?: AiTrackingContext,
   threadContext?: ThreadContext,
-  options?: { taskMode?: string; deepThink?: boolean }
+  options?: {
+    taskMode?: string;
+    deepThink?: boolean;
+    confirmedMemories?: import('./context-builder.ts').ConfirmedMemoryPromptFact[];
+    includeMemoryContext?: boolean;
+    activeCapture?: import('./context-builder.ts').ActiveCapturePromptContext | null;
+  }
 ): Promise<{ reply: string; source: string }> {
   const systemPrompt = buildAssistantSystemPrompt({
     opportunity,
@@ -580,6 +586,9 @@ export async function chatWithOpportunityCoach(
     assessment,
     threadContext,
     taskMode: options?.taskMode,
+    confirmedMemories: options?.confirmedMemories,
+    includeMemoryContext: options?.includeMemoryContext,
+    activeCapture: options?.activeCapture,
   });
 
   const historyFormatted = conversationHistory

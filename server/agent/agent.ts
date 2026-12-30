@@ -15,7 +15,6 @@ import { chatWithOpportunityCoach } from '../ai-service';
 import {
   deriveHumanConversationTitle,
   generateContextualSuggestedActions,
-  buildNaturalInitialResponse,
 } from './inquiry-context';
 import type { RetrieveWebOutput } from './tools/retrieve-web.tool';
 import { posthogTelemetry, UsageStoreUnavailableError } from '../usage';
@@ -76,6 +75,8 @@ export class ClnchAgent {
 
       const urlMatch = input.inquiry.match(/https?:\/\/[^\s]+/i);
       const isDirectUrl = Boolean(urlMatch);
+      let retrievedPageContent: string | undefined;
+      let urlAlreadyRetrieved = false;
 
       // Check if URL context needs retrieval
       if (isDirectUrl && this.registry.has('retrieve_web')) {
@@ -176,19 +177,11 @@ export class ClnchAgent {
             };
           }
 
-          // Generate natural conversational response
-          state.emitProgress('Synthesizing response and recommendations...');
-          let initialResponse = buildNaturalInitialResponse(
-            understanding,
-            scraped.markdown.slice(0, 800),
-            input.inquiry
-          );
+          retrievedPageContent = scraped.markdown;
+          urlAlreadyRetrieved = true;
           if (scraped.status === 'partial' && scraped.provenance?.limitations?.length) {
-            initialResponse += `\n\nNote: ${scraped.provenance.limitations[0]}`;
+            retrievedPageContent += `\n\nRetrieval limitation: ${scraped.provenance.limitations[0]}`;
           }
-
-          state.complete(initialResponse);
-          return state.toResult();
         } else {
           const errorCode = String(toolResult.metadata?.errorCode || '');
           const errorMsg = toolResult.error || 'Live content retrieval failed.';
@@ -198,40 +191,26 @@ export class ClnchAgent {
             errorCode === 'SSRF_BLOCKED' ||
             errorCode === 'INVALID_URL' ||
             errorCode === 'UNTRUSTED_ACTION_BLOCKED' ||
-            /prohibited|invalid url|blocked/i.test(errorMsg)
+            /prohibited|invalid url|blocked|restricted internal/i.test(errorMsg)
           ) {
-            state.fail(errorMsg);
+            state.fail(
+              `I could not retrieve the live page at ${targetUrl}. I will not guess facts from the URL alone.`
+            );
             return state.toResult();
           }
 
-          // Graceful handling when external URL cannot be live-scraped (e.g. offline sandbox or external block)
-          // Communicate uncertainty transparently and avoid fabricating page facts.
-          state.emitProgress('Analyzing URL context and structure...');
-          const fallbackText = `${pathHint ? `${pathHint} ` : ''}${host}`;
-
-          const understanding = this.decisionPolicy.classifyContent
-            ? await this.decisionPolicy.classifyContent({
-                title: pathHint || host,
-                text: fallbackText,
-                url: targetUrl,
-                siteName: host,
-              })
-            : {
-                category: 'webpage' as const,
-                isOpportunity: false,
-                title: pathHint || host,
-                summary: `Unretrieved webpage reference at ${targetUrl}`,
-                sourceUrl: targetUrl,
-              };
-
-          state.contentUnderstanding = understanding;
-          state.conversationTitle = deriveHumanConversationTitle(understanding, input.inquiry);
-          state.suggestedActions = generateContextualSuggestedActions(understanding, input.inquiry);
-
+          state.contentUnderstanding = {
+            category: 'webpage',
+            isOpportunity: false,
+            title: host,
+            summary: `Live page content could not be retrieved from ${targetUrl}.`,
+            sourceUrl: targetUrl,
+          };
+          state.conversationTitle = host;
           state.addArtifact({
             id: `art_src_${Date.now()}`,
             category: 'sources',
-            title: understanding.title,
+            title: host,
             type: 'webpage',
             url: targetUrl,
             content: `Source link at ${targetUrl} (live retrieval unavailable: ${errorMsg})`,
@@ -243,32 +222,9 @@ export class ClnchAgent {
             },
             createdAt: new Date().toISOString(),
           });
-
-          state.addArtifact({
-            id: `art_res_${Date.now() + 1}`,
-            category: 'research',
-            title: `${understanding.category === 'portfolio' ? 'Showcase Overview' : 'Page Context'}`,
-            type: 'structured_notes',
-            content: `${understanding.summary} (Note: Live page content could not be retrieved: ${errorMsg})`,
-            metadata: { category: understanding.category, retrieved: false },
-            createdAt: new Date().toISOString(),
-          });
-
-          if (understanding.isOpportunity) {
-            state.context.opportunity = {
-              title: understanding.title,
-              org: host,
-              category: understanding.category,
-              link: targetUrl,
-              description: understanding.summary,
-            };
-          }
-
-          state.emitProgress('Synthesizing response and recommendations...');
-          const initialResponse =
-            buildNaturalInitialResponse(understanding, undefined, input.inquiry) +
-            `\n\nI could not retrieve the full live webpage right now (${errorMsg}), so these initial observations come only from the URL context rather than verified page text.`;
-          state.complete(initialResponse);
+          state.complete(
+            `I could not retrieve the live page at ${targetUrl} (${errorMsg}). I will not guess facts from the URL alone. You can paste the relevant text, attach a screenshot or PDF, or try the link again.`
+          );
           return state.toResult();
         }
       }
@@ -292,14 +248,79 @@ export class ClnchAgent {
         state.context
       );
 
-      let retrievedPageContent: string | undefined;
-
       // Check if capability is available in registry
-      if (capabilityDecision.capability !== 'none' && this.registry.has(capabilityDecision.capability)) {
+      if (
+        capabilityDecision.capability !== 'none' &&
+        this.registry.has(capabilityDecision.capability) &&
+        !(urlAlreadyRetrieved && capabilityDecision.capability === 'retrieve_web')
+      ) {
         const toolName = capabilityDecision.capability;
         const toolDef = this.registry.get(toolName);
 
-        // Security check: Mutation & Approval requirement
+        // Draft first, then pause for approval. Preparation itself is not a mutation.
+        if (toolDef?.security.requiresApproval && toolName === 'prepare_action') {
+          state.emitProgress('Preparing a draft for your review...');
+          const execId = state.recordToolStart(toolName, {
+            actionType: 'draft_answer',
+            userGoal: input.inquiry,
+            ...(capabilityDecision.parameters || {}),
+          });
+          const startTime = Date.now();
+          const toolResult = await this.registry.execute(
+            toolName,
+            {
+              actionType: (capabilityDecision.parameters?.actionType as string) || 'draft_answer',
+              userGoal: (capabilityDecision.parameters?.userGoal as string) || input.inquiry,
+              ...(capabilityDecision.parameters || {}),
+            },
+            state.context
+          );
+          state.recordToolCompletion(execId, toolResult, Date.now() - startTime);
+
+          const prepared = (toolResult.data as { preparedAction?: Record<string, unknown> } | undefined)?.preparedAction;
+          const draftText =
+            (typeof prepared?.description === 'string' && prepared.description) ||
+            (typeof prepared?.title === 'string' && prepared.title) ||
+            toolResult.error ||
+            'A draft could not be generated.';
+
+          const approvalAction: PendingHumanApprovalAction = {
+            id: typeof prepared?.id === 'string' ? prepared.id : `act_${Date.now()}`,
+            toolName,
+            title: typeof prepared?.title === 'string' ? prepared.title : 'Review prepared draft',
+            description: draftText,
+            consequence:
+              (typeof prepared?.consequence === 'string' && prepared.consequence) ||
+              toolDef.security.consequence ||
+              'Nothing is sent or changed until you approve.',
+            targetPayload: {
+              ...(typeof prepared?.targetPayload === 'object' && prepared.targetPayload
+                ? (prepared.targetPayload as Record<string, unknown>)
+                : {}),
+              actionType: prepared?.actionType || 'draft_answer',
+              status: 'pending_approval',
+              draft: draftText,
+            },
+            createdAt: new Date().toISOString(),
+          };
+
+          state.addArtifact({
+            id: `art_draft_${Date.now()}`,
+            category: 'drafts',
+            title: approvalAction.title,
+            type: 'prepared_action',
+            content: draftText,
+            metadata: approvalAction.targetPayload,
+            createdAt: new Date().toISOString(),
+          });
+
+          state.finalResponse = toolResult.success
+            ? `I prepared a draft for you to review. Nothing has been sent or changed.\n\n${draftText}`
+            : `I could not finish the draft (${draftText}). Nothing has been sent or changed.`;
+          state.requireHumanApproval(approvalAction);
+          return state.toResult();
+        }
+
         if (toolDef?.security.requiresApproval) {
           const approvalAction: PendingHumanApprovalAction = {
             id: `act_${Date.now()}`,
@@ -311,7 +332,7 @@ export class ClnchAgent {
             createdAt: new Date().toISOString(),
           };
 
-          const draftArtifact: Artifact = {
+          state.addArtifact({
             id: `art_draft_${Date.now()}`,
             category: 'drafts',
             title: approvalAction.title,
@@ -319,8 +340,7 @@ export class ClnchAgent {
             content: `Prepared for approval: ${approvalAction.description}`,
             metadata: approvalAction.targetPayload,
             createdAt: new Date().toISOString(),
-          };
-          state.addArtifact(draftArtifact);
+          });
 
           state.requireHumanApproval(approvalAction);
           return state.toResult();
@@ -480,6 +500,27 @@ export class ClnchAgent {
           ? (input.parameters?.attachments as Array<{ name?: string; type?: string; dataUrl?: string }>)
           : undefined;
 
+        const includeMemoryContext = input.parameters?.includeMemoryContext !== false;
+        const confirmedMemories = Array.isArray(input.parameters?.confirmedMemories)
+          ? (input.parameters?.confirmedMemories as Array<{
+              title: string;
+              content: string;
+              sourceName?: string;
+              sourceUrl?: string;
+            }>)
+          : [];
+        const activeCapture =
+          input.parameters?.activeCapture && typeof input.parameters.activeCapture === 'object'
+            ? (input.parameters.activeCapture as {
+                title?: string;
+                sourceUrl?: string;
+                sourceLabel?: string;
+                why?: string;
+                captureType?: string;
+                rawContent?: string;
+              })
+            : null;
+
         const coachResponse = await chatWithOpportunityCoach(
           input.inquiry,
           state.context.opportunity || {},
@@ -499,6 +540,9 @@ export class ClnchAgent {
           {
             taskMode: state.taskMode,
             deepThink: Boolean(input.parameters?.deepThink),
+            confirmedMemories,
+            includeMemoryContext,
+            activeCapture,
           }
         );
 

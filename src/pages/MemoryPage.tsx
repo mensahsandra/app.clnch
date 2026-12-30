@@ -154,7 +154,9 @@ export default function MemoryPage() {
         <div className="flex-1 overflow-y-auto divide-y divide-card-border/60">
           {filteredMemories.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate">
-              No memory items match your filter.
+              {memories.length === 0
+                ? 'No memories yet. Add a fact you want CLNCH to remember.'
+                : 'No memory items match your filter.'}
             </div>
           ) : (
             filteredMemories.map((mem) => {

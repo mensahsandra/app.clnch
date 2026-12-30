@@ -509,6 +509,9 @@ export function getStoredGoals(userId?: string | null): StoredGoal[] {
 function saveStoredGoals(userId: string | null | undefined, goals: StoredGoal[]): void {
   const key = `${EXPLICIT_GOALS_PREFIX}${scopeKey(userId)}`;
   writeJson(key, goals, GOALS_UPDATED_EVENT);
+  if (userId) {
+    void import('./workspacePersistence').then(({ persistGoals }) => persistGoals(userId, goals));
+  }
 }
 
 /**
@@ -766,6 +769,9 @@ export function linkItemToGoal(
     ...filtered,
   ];
   writeJson(`${GOAL_LINKS_PREFIX}${scopeKey(userId)}`, next, GOAL_LINKS_UPDATED_EVENT);
+  if (userId) {
+    void import('./workspacePersistence').then(({ persistGoalLinks }) => persistGoalLinks(userId, next));
+  }
 
   // Clear from explicitly unlinked if user just linked it
   const unlinked = getExplicitlyUnlinkedSet(userId);
@@ -791,6 +797,9 @@ export function unlinkItemFromGoal(
     return false;
   });
   writeJson(`${GOAL_LINKS_PREFIX}${scopeKey(userId)}`, next, GOAL_LINKS_UPDATED_EVENT);
+  if (userId) {
+    void import('./workspacePersistence').then(({ persistGoalLinks }) => persistGoalLinks(userId, next));
+  }
 
   const unlinked = getExplicitlyUnlinkedSet(userId);
   unlinked.add(linkId);

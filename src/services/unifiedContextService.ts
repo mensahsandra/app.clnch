@@ -200,6 +200,20 @@ function writeJson<T>(key: string, value: T): void {
   } catch {
     /* ignore storage quota errors */
   }
+  const userId = key.includes(':') ? key.split(':').slice(1).join(':') : '';
+  if (!userId || userId === 'anon') return;
+  void import('./workspacePersistence').then((store) => {
+    if (key.startsWith('clnch_standalone_captures_v1:')) {
+      return store.persistStandaloneCaptures(userId, value as never);
+    }
+    if (key.startsWith('clnch_custom_threads_v1:')) {
+      return store.persistCustomThreads(userId, value as never);
+    }
+    if (key.startsWith('clnch_capture_thread_links_v1:')) {
+      return store.persistCaptureThreadLinks(userId, value as never);
+    }
+    return undefined;
+  });
 }
 
 const NODE_COLORS_BY_TYPE: Record<CaptureMediaType, TrailNodeColor> = {
