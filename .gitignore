@@ -6,4 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
-.env
+api/_server.mjs
+.data/

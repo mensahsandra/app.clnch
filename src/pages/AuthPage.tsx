@@ -2,8 +2,9 @@ import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
-import Hls from 'hls.js';
-import { supabase } from '../services/supabase';
+import { supabase, isSupabaseConfigured } from '../services/supabase';
+import { analytics } from '../services/analytics';
+import ClnchLogo from '../components/ClnchLogo';
 import {
   Rocket,
   CheckCircle2,
@@ -15,12 +16,14 @@ import {
   AtSign,
   Mail,
   Lock,
+  Eye,
+  EyeOff,
   Loader2,
   ArrowUpRight,
 } from 'lucide-react';
 
-const VIDEO_URL =
-  'https://stream.mux.com/Q3hYHAcLU82ceOUgwDeO4HiwOc3WZn9JD02PugwzxHOI.m3u8';
+const BACKGROUND_VIDEO_SRC =
+  '/assets/aistudio/videoplayback_60e9387c.mp4';
 
 const SOCIAL_HUB = [
   { icon: Instagram, label: 'Instagram', handle: '@clnch.app', url: '#', color: 'hover:text-pink-400 hover:border-pink-400/30 hover:bg-pink-400/8' },
@@ -30,7 +33,7 @@ const SOCIAL_HUB = [
 ];
 
 
-// ── Animated Logo (morph: grid → blob) ──────────────────────────────────────
+// ── Animated Logo (airplane middle → top-right takeoff) ─────────────────────
 function AnimatedLogo() {
   const [isHovered, setIsHovered] = useState(false);
   const [isClicked, setIsClicked] = useState(false);
@@ -49,52 +52,25 @@ function AnimatedLogo() {
       onMouseLeave={() => setIsHovered(false)}
       onClick={handleClick}
     >
-      <div className="relative w-6 h-6 md:w-7 md:h-7 flex items-center justify-center">
-        {/* State A: 2×2 square grid */}
+      <div className="relative w-8 h-8 md:w-9 md:h-9 rounded-lg bg-white/95 border border-white/25 shadow-sm flex items-center justify-center overflow-hidden">
         <motion.div
-          className="grid grid-cols-2 gap-0.5 absolute"
-          animate={{ scale: active ? 0 : 1, opacity: active ? 0 : 1, rotate: active ? -45 : 0 }}
-          transition={{ duration: 0.25, ease: 'easeInOut' }}
+          animate={{
+            scale: isClicked ? [1, 1.12, 0.96, 1] : active ? 1.06 : 1,
+            y: active ? -1 : 0,
+            x: active ? 1 : 0,
+          }}
+          transition={{ type: 'spring', stiffness: 320, damping: 18 }}
+          className="w-7 h-7 flex items-center justify-center"
         >
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="w-2.5 h-2.5 md:w-3 md:h-3 bg-[#E06D14] rounded-[1px] transition-all duration-300 group-hover:rounded-full"
-            />
-          ))}
+          <ClnchLogo
+            variant={active ? 'top-right' : 'middle'}
+            alt="CLNCH"
+            className="w-6 h-6 object-contain"
+          />
         </motion.div>
-
-        {/* State B: cute blob */}
-        <AnimatePresence>
-          {active && (
-            <motion.div
-              initial={{ scale: 0, opacity: 0, rotate: 45 }}
-              animate={{
-                scale: isClicked ? [1.15, 0.85, 1.05, 0.95, 1] : 1,
-                opacity: 1,
-                rotate: 0,
-                y: isClicked ? [0, -4, 2, -1, 0] : 0,
-              }}
-              exit={{ scale: 0, opacity: 0, rotate: -45 }}
-              transition={{ type: 'spring', stiffness: 350, damping: 15 }}
-              className="absolute w-7 h-7 md:w-8 md:h-8 flex items-center justify-center overflow-visible"
-            >
-              <svg viewBox="0 0 100 100" className="w-full h-full select-none overflow-visible" style={{ filter: 'drop-shadow(0 2px 8px rgba(224,109,20,0.45))' }}>
-                <path d="M 50,14 C 76,14 86,30 86,58 C 86,81 74,84 50,84 C 26,84 14,81 14,58 C 14,30 24,14 50,14 Z" fill="#E06D14" stroke="#1a0a00" strokeWidth="6" strokeLinejoin="round" />
-                <ellipse cx="34" cy="52" rx="10" ry="14" fill="#1a0a00" />
-                <circle cx="32" cy="46" r="3.5" fill="#fff" />
-                <ellipse cx="66" cy="52" rx="10" ry="14" fill="#1a0a00" />
-                <circle cx="64" cy="46" r="3.5" fill="#fff" />
-                <ellipse cx="20" cy="62" rx="5.5" ry="3.5" fill="#f09060" />
-                <ellipse cx="80" cy="62" rx="5.5" ry="3.5" fill="#f09060" />
-                <path d="M 43,65 Q 50,71 57,65" fill="none" stroke="#1a0a00" strokeWidth="5" strokeLinecap="round" />
-              </svg>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
 
-      <span className="text-lg md:text-xl font-black tracking-tighter text-white group-hover:text-[#E06D14] transition-colors duration-300">
+      <span className="text-lg md:text-xl font-black tracking-tighter text-white group-hover:text-[#0DDCF2] transition-colors duration-300">
         CLNCH.app
       </span>
     </div>
@@ -127,7 +103,7 @@ function KikaiTranslation({ side = 'left' }: { side?: 'left' | 'right' }) {
     >
       <span className="flex items-center gap-1.5 text-white/65 hover:text-white transition-colors text-[9px] font-bold uppercase tracking-widest whitespace-nowrap">
         Kikai-tsukamu (機会をつかむ)
-        <Rocket className="w-3 h-3 text-[#E06D14] shrink-0" />
+        <Rocket className="w-3 h-3 text-[#28C8F4] shrink-0" />
       </span>
       <AnimatePresence>
         {show && (
@@ -141,9 +117,9 @@ function KikaiTranslation({ side = 'left' }: { side?: 'left' | 'right' }) {
             <div className={`absolute top-full w-3 h-3 bg-neutral-900 border-r border-b border-white/10 rotate-45 -translate-y-1.5 ${side === 'right' ? 'right-4' : 'left-4'}`} />
             <p className="text-[11px] leading-relaxed text-white/90">
               Translates to{' '}
-              <span className="text-[#E06D14] font-semibold">"to seize the opportunity"</span>{' '}
+              <span className="text-[#28C8F4] font-semibold">"to seize the opportunity"</span>{' '}
               or{' '}
-              <span className="text-[#E06D14] font-semibold">"clinch the chance"</span>.
+              <span className="text-[#28C8F4] font-semibold">"clinch the chance"</span>.
             </p>
           </motion.div>
         )}
@@ -160,6 +136,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   const [mode, setMode] = useState<'signup' | 'login'>(initialMode ?? 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -224,35 +201,52 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (Hls.isSupported()) {
-      const hls = new Hls();
-      hls.loadSource(VIDEO_URL);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        video.playbackRate = 0.7;
-        video.play().catch(() => {});
-      });
-      return () => hls.destroy();
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = VIDEO_URL;
-      video.addEventListener('loadedmetadata', () => {
-        video.playbackRate = 0.7;
-        video.play().catch(() => {});
-      });
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) {
+      video.pause();
+      return;
+    }
+
+    const startPlayback = () => {
+      video.playbackRate = 1;
+      video.play().catch(() => {});
+    };
+
+    if (video.readyState >= 1) {
+      startPlayback();
+    } else {
+      video.addEventListener('loadedmetadata', startPlayback, { once: true });
+      return () => video.removeEventListener('loadedmetadata', startPlayback);
     }
   }, []);
 
 
   const handleGoogleSignIn = useCallback(async () => {
+    if (!isSupabaseConfigured) {
+      setError('Supabase is not configured in this deployment build (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+      return;
+    }
     setSubmitting(true);
     setError('');
+    analytics.trackAuthEvent('oauth_started', { provider: 'google' });
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo: window.location.origin + '/' },
       });
-      if (error) { setError(error.message); setSubmitting(false); }
-    } catch {
+      if (error) {
+        analytics.trackAuthEvent('auth_failed', { mode: 'oauth', provider: 'google' });
+        analytics.trackError('auth_google_oauth', error);
+        setError(error.message);
+        setSubmitting(false);
+      }
+    } catch (err) {
+      analytics.trackAuthEvent('auth_failed', { mode: 'oauth', provider: 'google' });
+      analytics.trackError('auth_google_oauth', err);
       setError('Failed to initiate Google sign in');
       setSubmitting(false);
     }
@@ -261,6 +255,10 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (!isSupabaseConfigured) {
+      setError('Supabase is not configured in this deployment build (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).');
+      return;
+    }
     if (password.length < 6) { setError('Password must be at least 6 characters'); return; }
     setSubmitting(true);
     try {
@@ -278,7 +276,8 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
         } else if (needsConfirmation) {
           setError('Check your email for a confirmation link, then come back to sign in.');
         } else {
-          setShowOnboardingPrompt(true);
+          setSuccess(true);
+          setTimeout(() => navigate('/onboarding'), 400);
         }
       }
     } catch {
@@ -316,8 +315,22 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
     <div className="relative h-screen w-full font-sans text-white selection:bg-white/20 bg-black overflow-hidden">
 
       {/* Video background */}
-      <div className="absolute inset-0 z-0">
-        <video ref={videoRef} className="absolute inset-0 w-full h-full object-cover scale-x-[-1]" muted loop playsInline autoPlay />
+      <div className="absolute inset-0 z-0 overflow-hidden bg-[#0d1f35]">
+        <video
+          ref={videoRef}
+          src={BACKGROUND_VIDEO_SRC}
+          className="absolute inset-0 w-full h-full object-cover"
+          muted
+          loop
+          playsInline
+          autoPlay
+          preload="auto"
+          aria-hidden="true"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/10 to-black/55 pointer-events-none"
+        />
       </div>
 
       {/* Split layout */}
@@ -366,7 +379,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
           <div
             className="absolute inset-0 z-0"
             style={{
-              backgroundColor: 'rgba(131, 131, 131, 0.3)',
+              backgroundColor: 'rgba(10, 22, 38, 0.42)',
               backdropFilter: 'blur(20px)',
               WebkitBackdropFilter: 'blur(20px)',
               mask: 'url(#clnchMask)',
@@ -410,10 +423,10 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="w-full max-w-md rounded-2xl border border-white/10 relative overflow-hidden"
-                    style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)' }}
+                    className="w-full max-w-md rounded-2xl border border-white/15 relative overflow-hidden"
+                    style={{ background: 'rgba(10, 18, 16, 0.56)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
                   >
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-[#E06D14]/8 rounded-full blur-3xl pointer-events-none" />
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-[#00B4F0]/12 rounded-full blur-3xl pointer-events-none" />
                     <div className="p-5 flex flex-col gap-4">
 
                       {/* Header */}
@@ -421,7 +434,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                         <h2 className="text-xl font-bold tracking-tight text-white mb-1">
                           Welcome to CLNCH.
                         </h2>
-                        <p className="text-xs text-white/60 leading-relaxed">
+                        <p className="text-xs text-white/75 leading-relaxed">
                           {mode === 'signup'
                             ? 'Create your account to get started. CLNCH keeps your data on your device.'
                             : 'Sign in to get started. CLNCH keeps your data on your device.'}
@@ -441,7 +454,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                           onClick={() => switchMode('login')}
                           className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                             mode === 'login'
-                              ? 'bg-[#E06D14] text-white shadow-sm'
+                              ? 'bg-[#0066D6] text-white shadow-sm'
                               : 'text-white/70 hover:text-white hover:bg-white/6'
                           }`}
                         >
@@ -454,7 +467,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                           onClick={() => switchMode('signup')}
                           className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                             mode === 'signup'
-                              ? 'bg-[#E06D14] text-white shadow-sm'
+                              ? 'bg-[#0066D6] text-white shadow-sm'
                               : 'text-white/70 hover:text-white hover:bg-white/6'
                           }`}
                         >
@@ -480,9 +493,9 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
 
                       {/* Divider */}
                       <div className="flex items-center gap-3">
-                        <div className="h-px flex-grow bg-white/15" />
-                        <span className="text-[10px] text-white/45">or</span>
-                        <div className="h-px flex-grow bg-white/15" />
+                        <div className="h-px flex-grow bg-white/20" />
+                        <span className="text-[10px] text-white/65">or</span>
+                        <div className="h-px flex-grow bg-white/20" />
                       </div>
 
                       {/* Email + password form */}
@@ -495,21 +508,36 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="you@email.com"
-                            className="w-full rounded-xl py-3 pl-11 pr-4 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#E06D14]/70 transition-all caret-white"
+                            className="auth-form-input w-full rounded-xl py-3 pl-11 pr-4 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
                             style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
                           />
                         </div>
                         <div className="relative">
                           <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40 pointer-events-none" />
                           <input
-                            type="password"
+                            id="auth-password"
+                            type={passwordVisible ? 'text' : 'password'}
                             required
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="Password"
-                            className="w-full rounded-xl py-3 pl-11 pr-4 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#E06D14]/70 transition-all caret-white"
+                            className="auth-form-input w-full rounded-xl py-3 pl-11 pr-12 text-sm text-white placeholder-white/40 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
                             style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
                           />
+                          <button
+                            type="button"
+                            onClick={() => setPasswordVisible((visible) => !visible)}
+                            aria-label={passwordVisible ? 'Hide password' : 'Show password'}
+                            aria-pressed={passwordVisible}
+                            aria-controls="auth-password"
+                            className="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-md p-1 text-white/75 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#28C8F4] transition-colors cursor-pointer"
+                          >
+                            {passwordVisible ? (
+                              <EyeOff aria-hidden="true" className="w-4 h-4" />
+                            ) : (
+                              <Eye aria-hidden="true" className="w-4 h-4" />
+                            )}
+                          </button>
                         </div>
 
                         {error && (
@@ -521,20 +549,20 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                         <button
                           type="submit"
                           disabled={submitting}
-                          className="w-full bg-[#E06D14] hover:bg-[#c95e0e] text-white py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] disabled:opacity-60"
+                          className="w-full bg-[#0066D6] hover:bg-[#0052B0] text-white py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] disabled:opacity-60"
                         >
                           {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : mode === 'signup' ? 'Create account' : 'Sign in'}
                         </button>
 
                         {/* Mode toggle link */}
-                        <p className="text-center text-xs text-white/50">
+                        <p className="text-center text-xs text-white/70">
                           {mode === 'signup' ? (
                             <>Already have an account?{' '}
-                              <button type="button" onClick={() => switchMode('login')} className="text-[#E06D14] hover:underline cursor-pointer font-medium">Sign in</button>
+                              <button type="button" onClick={() => switchMode('login')} className="text-[#28C8F4] hover:underline cursor-pointer font-medium">Sign in</button>
                             </>
                           ) : (
                             <>Don&apos;t have an account?{' '}
-                              <button type="button" onClick={() => switchMode('signup')} className="text-[#E06D14] hover:underline cursor-pointer font-medium">Create account</button>
+                              <button type="button" onClick={() => switchMode('signup')} className="text-[#28C8F4] hover:underline cursor-pointer font-medium">Create account</button>
                             </>
                           )}
                         </p>
@@ -550,17 +578,17 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="w-full max-w-md rounded-2xl border border-white/10 overflow-hidden relative"
-                    style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)' }}
+                    className="w-full max-w-md rounded-2xl border border-white/15 overflow-hidden relative"
+                    style={{ background: 'rgba(10, 18, 16, 0.56)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
                   >
-                    <div className="absolute top-0 inset-x-0 h-0.5 bg-gradient-to-r from-[#E06D14] to-amber-400" />
+                    <div className="absolute top-0 inset-x-0 h-0.5 bg-gradient-to-r from-[#0066D6] to-[#14D6B8]" />
                     <div className="p-5">
                       <h3 className="text-base font-bold tracking-tight mb-1 text-white">You&apos;re in!</h3>
                       <p className="text-xs text-white/60 leading-relaxed mb-5">Before you dive in — would you like to help us shape CLNCH? It only takes 30 seconds.</p>
                       <div className="flex flex-col gap-2">
                         <button
                           onClick={() => handleOnboardingChoice('yes')}
-                          className="w-full bg-[#E06D14] hover:bg-[#c95e0e] text-white py-3 rounded-xl font-bold text-sm transition-all cursor-pointer active:scale-[0.98]"
+                          className="w-full bg-[#0066D6] hover:bg-[#0052B0] text-white py-3 rounded-xl font-bold text-sm transition-all cursor-pointer active:scale-[0.98]"
                         >
                           Yes, happy to help
                         </button>
@@ -582,8 +610,8 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="w-full max-w-md rounded-2xl border border-white/10 overflow-hidden"
-                    style={{ background: 'rgba(255,255,255,0.08)', backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)' }}
+                    className="w-full max-w-md rounded-2xl border border-white/15 overflow-hidden"
+                    style={{ background: 'rgba(10, 18, 16, 0.56)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }}
                   >
                     <div className="p-5 flex flex-col gap-4">
                       <div>
@@ -603,7 +631,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                             value={feedbackName}
                             onChange={(e) => setFeedbackName(e.target.value)}
                             placeholder="Your name"
-                            className="w-full rounded-xl py-3 px-4 text-sm placeholder-white/35 focus:outline-none focus:border-[#E06D14]/70 transition-all caret-white"
+                            className="w-full rounded-xl py-3 px-4 text-sm placeholder-white/35 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
                             style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
                           />
                         </div>
@@ -616,7 +644,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                             value={feedbackWhatsapp}
                             onChange={(e) => setFeedbackWhatsapp(e.target.value)}
                             placeholder="+1 234 567 8900"
-                            className="w-full rounded-xl py-3 px-4 text-sm placeholder-white/35 focus:outline-none focus:border-[#E06D14]/70 transition-all caret-white"
+                            className="w-full rounded-xl py-3 px-4 text-sm placeholder-white/35 focus:outline-none focus:border-[#28C8F4]/70 transition-all caret-white"
                             style={{ background: 'rgba(255,255,255,0.10)', border: '1px solid rgba(255,255,255,0.15)', color: '#ffffff' }}
                           />
                         </div>
@@ -625,7 +653,7 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                       <button
                         onClick={handleFeedbackSubmit}
                         disabled={feedbackSubmitting}
-                        className="w-full bg-[#E06D14] hover:bg-[#c95e0e] text-white py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] disabled:opacity-60"
+                        className="w-full bg-[#0066D6] hover:bg-[#0052B0] text-white py-3 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] disabled:opacity-60"
                       >
                         {feedbackSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
                       </button>
@@ -639,13 +667,13 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                     key="success"
                     initial={{ opacity: 0, scale: 0.95 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className="w-full max-w-md rounded-2xl border border-[#E06D14]/30 p-6 text-center relative overflow-hidden"
+                    className="w-full max-w-md rounded-2xl border border-[#28C8F4]/30 p-6 text-center relative overflow-hidden"
                     style={{ background: 'rgba(255,255,255,0.07)' }}
                   >
-                    <div className="absolute top-0 inset-x-0 h-0.5 bg-gradient-to-r from-[#E06D14] to-amber-400" />
+                    <div className="absolute top-0 inset-x-0 h-0.5 bg-gradient-to-r from-[#0066D6] to-[#14D6B8]" />
                     <div className="flex justify-center mb-3">
-                      <div className="w-12 h-12 bg-[#E06D14]/10 rounded-full flex items-center justify-center border border-[#E06D14]/30">
-                        <CheckCircle2 className="w-6 h-6 text-[#E06D14]" />
+                      <div className="w-12 h-12 bg-[#0066D6]/15 rounded-full flex items-center justify-center border border-[#28C8F4]/35">
+                        <CheckCircle2 className="w-6 h-6 text-[#28C8F4]" />
                       </div>
                     </div>
                     <h3 className="text-base font-bold tracking-tight mb-1">Welcome to CLNCH</h3>
@@ -672,10 +700,10 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
               <div className="absolute top-1/2 left-[20%] right-[20%] h-px bg-white/10 -translate-y-1/2" />
               <div className="absolute left-1/2 top-[20%] bottom-[20%] w-px bg-white/10 -translate-x-1/2" />
               {/* Accent dots */}
-              <div className="absolute top-[14%] left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#E06D14]/70" />
-              <div className="absolute top-[30%] right-[18%] w-1 h-1 rounded-full bg-[#E06D14]/40" />
-              <div className="absolute top-[22%] right-[28%] w-1 h-1 rounded-full bg-[#E06D14]/30" />
-              <div className="absolute top-[40%] left-[12%] w-1 h-1 rounded-full bg-[#E06D14]/30" />
+              <div className="absolute top-[14%] left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#28C8F4]/70" />
+              <div className="absolute top-[30%] right-[18%] w-1 h-1 rounded-full bg-[#14D6B8]/50" />
+              <div className="absolute top-[22%] right-[28%] w-1 h-1 rounded-full bg-[#28C8F4]/35" />
+              <div className="absolute top-[40%] left-[12%] w-1 h-1 rounded-full bg-[#14D6B8]/35" />
             </div>
           </div>
 
@@ -702,23 +730,23 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 0.15 + i * 0.07 }}
-                  className={`group flex-1 flex flex-col items-center gap-1.5 py-4 px-3 border-r border-white/8 last:border-r-0 bg-white/4 backdrop-blur-sm transition-all duration-300 hover:-translate-y-1 active:translate-y-0 ${item.color}`}
-                  style={{ background: 'rgba(255,255,255,0.04)' }}
+                  className={`group flex-1 flex flex-col items-center gap-1.5 py-4 px-3 border-r border-white/12 last:border-r-0 backdrop-blur-md transition-all duration-300 hover:-translate-y-1 active:translate-y-0 ${item.color}`}
+                  style={{ background: 'rgba(8, 16, 14, 0.48)' }}
                 >
-                  <div className="w-8 h-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center group-hover:border-current transition-colors">
-                    <item.icon className="w-4 h-4 text-white/85 group-hover:text-inherit transition-colors" />
+                  <div className="w-8 h-8 rounded-xl bg-white/8 border border-white/15 flex items-center justify-center group-hover:border-current transition-colors">
+                    <item.icon className="w-4 h-4 text-white/90 group-hover:text-inherit transition-colors" />
                   </div>
-                  <span className="text-[9px] font-bold uppercase tracking-widest text-white/85 group-hover:text-inherit transition-colors">{item.label}</span>
-                  <span className="text-[10px] text-white/65 font-mono group-hover:text-white transition-colors">{item.handle}</span>
+                  <span className="text-[9px] font-bold uppercase tracking-widest text-white/90 group-hover:text-inherit transition-colors">{item.label}</span>
+                  <span className="text-[10px] text-white/75 font-mono group-hover:text-white transition-colors">{item.handle}</span>
                 </motion.a>
               ))}
             </div>
 
             {/* Footer strip: Explore + Kikai */}
-            <div className="flex items-center justify-between px-5 py-2.5 border-t border-white/8 bg-black/20 backdrop-blur-sm">
+            <div className="flex items-center justify-between px-5 py-2.5 border-t border-white/12 bg-black/45 backdrop-blur-md">
               <a
                 href="#"
-                className="text-[9px] font-bold uppercase tracking-widest text-white/80 hover:text-white transition-colors flex items-center gap-1"
+                className="text-[9px] font-bold uppercase tracking-widest text-white/85 hover:text-white transition-colors flex items-center gap-1"
               >
                 Explore Our Page <ArrowUpRight className="w-3 h-3" />
               </a>
@@ -766,8 +794,8 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
                   onClick={() => setIsMenuOpen(false)}
                   className="flex items-center gap-4 group"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center group-hover:bg-[#E06D14]/10 group-hover:border-[#E06D14]/30 transition-colors">
-                    <Icon className="w-5 h-5 text-[#E06D14]" />
+                  <div className="w-11 h-11 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center group-hover:bg-[#0066D6]/15 group-hover:border-[#28C8F4]/35 transition-colors">
+                    <Icon className="w-5 h-5 text-[#28C8F4]" />
                   </div>
                   <div className="flex flex-col">
                     <span className="text-xl font-bold tracking-tighter">{label}</span>

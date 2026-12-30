@@ -53,11 +53,6 @@ export async function callGemini(opts: AIOptions): Promise<AIResult> {
       parts: [{ text: m.content }],
     })),
   ];
-  const input = [
-    ...(opts.system ? [{ role: "system", content: opts.system }] : []),
-    ...opts.messages,
-  ];
-
   let lastError: unknown;
 
   for (const model of GEMINI_CANDIDATE_MODELS) {
@@ -89,8 +84,6 @@ export async function callGemini(opts: AIOptions): Promise<AIResult> {
         context: observation,
         model,
         provider: "gemini",
-        input,
-        output: text,
         latency: (performance.now() - startedAt) / 1000,
         maxTokens: opts.maxTokens ?? 1200,
         httpStatus: status,
@@ -105,7 +98,6 @@ export async function callGemini(opts: AIOptions): Promise<AIResult> {
         context: observation,
         model,
         provider: "gemini",
-        input,
         latency: (performance.now() - startedAt) / 1000,
         maxTokens: opts.maxTokens ?? 1200,
         httpStatus: status,
@@ -135,10 +127,6 @@ export async function callClaude(opts: AIOptions): Promise<AIResult> {
 
   const model = opts.model ?? "claude-sonnet-4-20250514";
   const maxTokens = opts.maxTokens ?? 1024;
-  const input = [
-    ...(opts.system ? [{ role: "system", content: opts.system }] : []),
-    ...opts.messages,
-  ];
   const startedAt = performance.now();
   let status: number | undefined;
 
@@ -170,8 +158,6 @@ export async function callClaude(opts: AIOptions): Promise<AIResult> {
       context: observation,
       model,
       provider: "anthropic",
-      input,
-      output: text,
       latency: (performance.now() - startedAt) / 1000,
       maxTokens,
       httpStatus: status,
@@ -184,7 +170,6 @@ export async function callClaude(opts: AIOptions): Promise<AIResult> {
       context: observation,
       model,
       provider: "anthropic",
-      input,
       latency: (performance.now() - startedAt) / 1000,
       maxTokens,
       httpStatus: status,

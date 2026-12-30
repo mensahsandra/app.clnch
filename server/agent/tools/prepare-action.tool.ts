@@ -1,3 +1,4 @@
+import { UsageStoreUnavailableError } from '../../usage';
 import { prepareActionFromIntent, type PreparedActionData } from '../../ai-service';
 import type { OpportunityContext } from '../../context-builder';
 import type { ToolDefinition, ToolResult, AgentContext } from '../types';
@@ -77,7 +78,13 @@ export const prepareActionTool: ToolDefinition<PrepareActionInput, PrepareAction
         input.userGoal.trim(),
         context.userProfile,
         context.voiceProfile,
-        input.parameters
+        input.parameters,
+        {
+          userId: context.userId,
+          accountId: context.accountId,
+          sessionId: context.sessionId,
+          feature: 'ai_action_prep',
+        }
       );
 
       // Force status to pending_approval — strictly no execution
@@ -103,6 +110,9 @@ export const prepareActionTool: ToolDefinition<PrepareActionInput, PrepareAction
         },
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const message = err instanceof Error ? err.message : String(err);
       return {
         success: false,

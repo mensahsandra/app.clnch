@@ -15,7 +15,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useMemory } from '../context/MemoryContext';
-import posthog, { isPostHogConfigured } from '../posthog';
+import { analytics } from '../services/analytics';
 
 export default function ImportsPage() {
   const { imports, addImport, commitImportToMemory, deleteImport } = useMemory();
@@ -54,9 +54,7 @@ export default function ImportsPage() {
         status: 'ready',
         extractedText: simulatedText,
       });
-      if (isPostHogConfigured) {
-        posthog.capture('document_imported');
-      }
+      analytics.capture('document_imported');
 
       setIsUploading(false);
     }, 800);
@@ -233,9 +231,7 @@ export default function ImportsPage() {
                   <button
                     onClick={() => {
                       commitImportToMemory(selectedRecord.id);
-                      if (isPostHogConfigured) {
-                        posthog.capture('import_committed_to_memory');
-                      }
+                      analytics.capture('import_committed_to_memory');
                     }}
                     className="px-4 py-2 bg-burnt-orange text-white rounded-xl text-xs font-semibold hover:bg-burnt-orange/90 transition-colors shadow-xs flex items-center gap-1.5"
                   >

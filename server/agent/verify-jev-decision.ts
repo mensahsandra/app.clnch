@@ -102,15 +102,15 @@ async function runStep3Verification() {
   const mockContext: AgentContext = {
     sessionId: 'sess_test_jev',
     userId: 'usr_test_jev',
-    lifecycleStage: 'inquiry',
+    currentStage: 'inquiry',
     opportunity: {
-      id: 'opp_123',
       title: 'Innovate UK Smart Grant',
-      funder: 'Innovate UK',
-      award_ceiling: 500000,
-      opportunity_url: 'https://innovateuk.ukri.org',
+      org: 'Innovate UK',
+      award_value: '500000',
+      link: 'https://innovateuk.ukri.org',
     },
     conversationHistory: [],
+    metadata: { opportunityId: 'opp_123' },
   };
 
   // Eligibility intent
@@ -157,8 +157,9 @@ async function runStep3Verification() {
   // Capability 4: Missing opportunity context fallback
   const emptyContext: AgentContext = {
     sessionId: 'sess_empty',
-    lifecycleStage: 'inquiry',
+    currentStage: 'inquiry',
     conversationHistory: [],
+    metadata: {},
   };
   const cap4 = await jevPolicy.selectNextCapability('Tell me about the criteria', emptyContext);
   assert(cap4.capability === 'get_context', `Missing opportunity context directs to get_context (actual: ${cap4.capability})`);
@@ -232,14 +233,20 @@ async function runStep3Verification() {
     inquiry: 'Draft our technical innovation proposal for Section 2',
     sessionId: 'sess_e2e_jev',
     userId: 'usr_e2e_jev',
-    context: mockContext,
+    opportunityContext: mockContext.opportunity,
+    conversationHistory: mockContext.conversationHistory,
+    currentStage: mockContext.currentStage,
   };
 
   const draftResult = await agentWithJev.execute(draftingInput);
   assert(draftResult.status === 'WAITING_FOR_APPROVAL', `Consequential drafting triggers WAITING_FOR_APPROVAL (actual: ${draftResult.status})`);
   assert(Boolean(draftResult.pendingApproval), 'Result contains pendingApproval action object');
   assert(draftResult.pendingApproval?.toolName === 'prepare_action', 'Approval is requested for prepare_action tool');
-  assert(draftResult.pendingApproval?.title.includes('prepare_action'), 'Approval title formatted');
+  assert(
+    Boolean(draftResult.pendingApproval?.title) &&
+      !String(draftResult.pendingApproval?.title).includes('prepare_action'),
+    'Approval title uses the prepared draft, not a raw tool name'
+  );
   assert((draftResult.steps?.length || 0) >= 2, `Recorded execution steps (count: ${draftResult.steps?.length})`);
   assert(draftResult.steps?.[0]?.status === 'UNDERSTANDING', 'First step was UNDERSTANDING');
   assert(draftResult.steps?.[1]?.status === 'PLANNING', 'Second step was PLANNING');
@@ -249,7 +256,9 @@ async function runStep3Verification() {
     inquiry: 'What are the main details of this Innovate UK Smart Grant?',
     sessionId: 'sess_e2e_jev_read',
     userId: 'usr_e2e_jev',
-    context: mockContext,
+    opportunityContext: mockContext.opportunity,
+    conversationHistory: mockContext.conversationHistory,
+    currentStage: mockContext.currentStage,
   };
 
   const contextResult = await agentWithJev.execute(contextInput);

@@ -1,3 +1,5 @@
+import { getValidAccessToken } from './supabase';
+
 export interface ConnectedAccount {
   id: string;
   appName: string;
@@ -130,42 +132,70 @@ export const INTEGRATION_SPECS: Record<string, ServicePermissionSpec> = {
     howToRevoke: 'Disconnect from Settings → Connectors or revoke bot integration in Slack App Directory.',
     status: 'supported',
   },
+  googledocs: {
+    id: 'googledocs',
+    name: 'Google Docs',
+    category: 'Productivity',
+    icon: 'file-text',
+    subtitle: 'Search Docs, create documents, read or export content, and prepare application drafts with approval.',
+    description: 'Search Docs, read or export essays, and prepare application drafts with approval.',
+    whatCanAccess: 'Google Docs files authorized through your Google account.',
+    whyAccessUseful: 'Pulls existing statements, CVs, and research drafts straight into opportunity prep.',
+    readPermissions: ['Search and read authorized Google Docs'],
+    writePermissions: ['Create or update document drafts (subject to human approval)'],
+    howToRevoke: 'Disconnect from Settings → Connectors or remove CLNCH from Google Account permissions.',
+    status: 'supported',
+  },
+  linkedin: {
+    id: 'linkedin',
+    name: 'LinkedIn',
+    category: 'Professional Network',
+    icon: 'linkedin',
+    subtitle: 'Inspect profile and company context, and prepare posts or outreach drafts with approval.',
+    description: 'Reference your public profile and company context when preparing applications.',
+    whatCanAccess: 'Authorized LinkedIn profile details and share actions.',
+    whyAccessUseful: 'Keeps role history and networking follow-ups aligned with tracked opportunities.',
+    readPermissions: ['Read authorized profile information'],
+    writePermissions: ['Prepare posts or messages (subject to human approval)'],
+    howToRevoke: 'Disconnect from Settings → Connectors or LinkedIn Permitted Services.',
+    status: 'supported',
+  },
 };
 
-export function getLocalComposioKey(): string {
+export function clearStaleLocalComposioKey(): void {
   try {
-    return localStorage.getItem(LOCAL_STORAGE_COMPOSIO_KEY) || '';
+    localStorage.removeItem(LOCAL_STORAGE_COMPOSIO_KEY);
   } catch {
-    return '';
+    /* ignore */
   }
 }
 
-export function setLocalComposioKey(key: string): void {
-  try {
-    if (key.trim()) {
-      localStorage.setItem(LOCAL_STORAGE_COMPOSIO_KEY, key.trim());
-    } else {
-      localStorage.removeItem(LOCAL_STORAGE_COMPOSIO_KEY);
-    }
-  } catch (err) {
-    console.error('Failed to save Composio key locally:', err);
-  }
-}
-
-function getRequestHeaders(): Record<string, string> {
+async function getRequestHeaders(forceRefreshAuth = false): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const key = getLocalComposioKey();
-  if (key) {
-    headers['x-composio-key'] = key;
+  const token = await getValidAccessToken(forceRefreshAuth);
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
   }
   return headers;
 }
 
+async function fetchWithAuthRetry(url: string, init: RequestInit): Promise<Response> {
+  const headers = await getRequestHeaders(false);
+  let res = await fetch(url, { ...init, headers });
+  if (res.status === 401) {
+    const refreshedHeaders = await getRequestHeaders(true);
+    if (refreshedHeaders['Authorization']) {
+      res = await fetch(url, { ...init, headers: refreshedHeaders });
+    }
+  }
+  return res;
+}
+
 export async function checkComposioStatus(): Promise<ComposioStatusResponse> {
+  clearStaleLocalComposioKey();
   try {
-    const res = await fetch('/api/composio/status', {
-      headers: getRequestHeaders(),
-    });
+    const headers = await getRequestHeaders(false);
+    const res = await fetch('/api/composio/status', { headers });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -174,31 +204,16 @@ export async function checkComposioStatus(): Promise<ComposioStatusResponse> {
     return {
       configured: false,
       status: 'error',
-      message: err instanceof Error ? err.message : 'Unable to connect to Composio service',
+      message: err instanceof Error ? err.message : 'Unable to connect to integrations service',
       connectedAccounts: [],
     };
   }
 }
 
-export async function syncComposioKeyToServer(key: string): Promise<boolean> {
-  setLocalComposioKey(key);
-  try {
-    const res = await fetch('/api/composio/key', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: key }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 export async function connectComposioApp(appName: string): Promise<{ redirectUrl?: string; error?: string }> {
   try {
-    const res = await fetch('/api/composio/connect', {
+    const res = await fetchWithAuthRetry('/api/composio/connect', {
       method: 'POST',
-      headers: getRequestHeaders(),
       body: JSON.stringify({
         appName,
         redirectUrl: window.location.origin + '/settings?tab=connectors',
@@ -216,9 +231,8 @@ export async function connectComposioApp(appName: string): Promise<{ redirectUrl
 
 export async function disconnectComposioApp(connectionId: string): Promise<{ success: boolean; message: string; error?: string }> {
   try {
-    const res = await fetch('/api/composio/disconnect', {
+    const res = await fetchWithAuthRetry('/api/composio/disconnect', {
       method: 'POST',
-      headers: getRequestHeaders(),
       body: JSON.stringify({ connectionId }),
     });
     const data = await res.json();
@@ -226,7 +240,7 @@ export async function disconnectComposioApp(connectionId: string): Promise<{ suc
   } catch (err) {
     return {
       success: false,
-      message: 'Failed to communicate with disconnect endpoint.',
+      message: 'Failed to disconnect account.',
       error: err instanceof Error ? err.message : 'Network error',
     };
   }
@@ -235,7 +249,7 @@ export async function disconnectComposioApp(connectionId: string): Promise<{ suc
 // Custom Connectors
 export async function getCustomConnectors(): Promise<CustomConnector[]> {
   try {
-    const res = await fetch('/api/connectors/custom');
+    const res = await fetchWithAuthRetry('/api/connectors/custom', { method: 'GET' });
     if (!res.ok) return [];
     const data = await res.json();
     return data.connectors || [];
@@ -256,12 +270,31 @@ export async function testCustomConnector(params: {
   discoveredTools?: Array<{ name: string; description: string; permissions: 'read' | 'write' | 'both' }>;
 }> {
   try {
-    const res = await fetch('/api/connectors/custom/test', {
+    const res = await fetchWithAuthRetry('/api/connectors/custom/test', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
-    return await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      return {
+        success: false,
+        status: 'error',
+        message: data.error || 'Your session expired. Please sign out and sign back in.',
+      };
+    }
+    if (!res.ok && !data.message) {
+      return {
+        success: false,
+        status: 'error',
+        message: data.error || `Test failed with HTTP ${res.status}.`,
+      };
+    }
+    return {
+      success: Boolean(data.success),
+      status: data.status === 'connected' ? 'connected' : 'error',
+      message: data.message || data.error || 'Unable to verify endpoint.',
+      discoveredTools: data.discoveredTools,
+    };
   } catch (err) {
     return {
       success: false,
@@ -280,12 +313,11 @@ export async function saveCustomConnector(params: {
   description?: string;
 }): Promise<{ success: boolean; connector?: CustomConnector; error?: string }> {
   try {
-    const res = await fetch('/api/connectors/custom', {
+    const res = await fetchWithAuthRetry('/api/connectors/custom', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return { success: false, error: data.error || 'Failed to save connector.' };
     }
@@ -297,7 +329,10 @@ export async function saveCustomConnector(params: {
 
 export async function deleteCustomConnector(id: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/connectors/custom/${id}`, { method: 'DELETE' });
+    const res = await fetchWithAuthRetry(`/api/connectors/custom/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) return false;
     const data = await res.json();
     return !!data.success;
   } catch {

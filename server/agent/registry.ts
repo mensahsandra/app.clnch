@@ -1,14 +1,18 @@
+import { UsageStoreUnavailableError } from '../usage';
 import type {
   AgentContext,
+  CoreCapabilityName,
   ToolDefinition,
   ToolResult,
 } from './types';
+
+export type { CoreCapabilityName };
 
 /**
  * Standard capability names identified in the Phase 3B Step 0 audit.
  * These will be wired to existing CLNCH services in Step 2.
  */
-export const CORE_CAPABILITY_NAMES = [
+export const CORE_CAPABILITY_NAMES: readonly CoreCapabilityName[] = [
   'retrieve_web',
   'get_context',
   'get_profile',
@@ -16,8 +20,6 @@ export const CORE_CAPABILITY_NAMES = [
   'prepare_action',
   'request_approval',
 ] as const;
-
-export type CoreCapabilityName = (typeof CORE_CAPABILITY_NAMES)[number];
 
 export class ToolRegistry {
   private tools: Map<string, ToolDefinition<any, any>> = new Map();
@@ -147,6 +149,9 @@ export class ToolRegistry {
       const result = await tool.execute(input, context);
       return result;
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const message = err instanceof Error ? err.message : String(err);
       return {
         success: false,

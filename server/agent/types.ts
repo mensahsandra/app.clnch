@@ -6,6 +6,16 @@ import type {
   AssessmentResult,
 } from '../context-builder';
 
+export type { ConversationMessage };
+
+export type CoreCapabilityName =
+  | 'retrieve_web'
+  | 'get_context'
+  | 'get_profile'
+  | 'assess_fit'
+  | 'prepare_action'
+  | 'request_approval';
+
 export type InquiryLifecycleStage =
   | 'inquiry'
   | 'understand'
@@ -14,6 +24,14 @@ export type InquiryLifecycleStage =
   | 'monitor'
   | 'act'
   | 'complete';
+
+export type ClnchTaskMode =
+  | 'auto'
+  | 'research'
+  | 'find_opportunities'
+  | 'find_people'
+  | 'analyze'
+  | 'create';
 
 /**
  * Recognizable content categories.
@@ -101,11 +119,13 @@ export interface AgentInput {
   inquiry: string;
   sessionId?: string;
   userId?: string;
+  accountId?: string;
   opportunityContext?: OpportunityContext;
   conversationHistory?: ConversationMessage[];
   userProfile?: UserProfileContext;
   voiceProfile?: VoiceProfileContext;
   currentStage?: InquiryLifecycleStage;
+  taskMode?: ClnchTaskMode;
   parameters?: Record<string, unknown>;
   onProgress?: (event: ProgressEvent) => void;
 }
@@ -113,11 +133,13 @@ export interface AgentInput {
 export interface AgentContext {
   sessionId: string;
   userId?: string;
+  accountId?: string;
   opportunity?: OpportunityContext;
   userProfile?: UserProfileContext;
   voiceProfile?: VoiceProfileContext;
   conversationHistory: ConversationMessage[];
   currentStage: InquiryLifecycleStage;
+  taskMode?: ClnchTaskMode;
   activeTaskId?: string;
   metadata: Record<string, unknown>;
   contentUnderstanding?: ContentUnderstanding;
@@ -202,6 +224,7 @@ export interface AgentResult {
   sessionId: string;
   responseMessage: string;
   currentStage: InquiryLifecycleStage;
+  taskMode?: ClnchTaskMode;
   needsUserInput: boolean;
   requiresHumanApproval: boolean;
   pendingApproval?: PendingHumanApprovalAction;
@@ -222,4 +245,49 @@ export interface AgentError {
   message: string;
   toolName?: string;
   details?: unknown;
+}
+
+export type ContextualSuggestionCategory =
+  | 'verify'
+  | 'eligibility'
+  | 'deadline'
+  | 'financial'
+  | 'discovery'
+  | 'research'
+  | 'compare'
+  | 'prepare'
+  | 'outreach';
+
+export interface ContextualSuggestionCapabilityFlags {
+  authenticated: boolean;
+  registeredTools: string[];
+  webDiscoveryReady: boolean;
+  webExtractionReady: boolean;
+  geminiReady: boolean;
+  fitAssessmentReady: boolean;
+  prepareActionReady: boolean;
+  profileContextReady: boolean;
+  composioConnectedApps: string[];
+}
+
+export interface ContextualSuggestionItem {
+  id: string;
+  label: string;
+  description?: string;
+  instruction: string;
+  category: ContextualSuggestionCategory;
+  taskMode: ClnchTaskMode;
+  requiresApproval: boolean;
+  requiredCapabilities: string[];
+  usesProfile?: boolean;
+  targetUrl?: string;
+  priority: number;
+}
+
+export interface ContextualSuggestionsResponse {
+  suggestions: ContextualSuggestionItem[];
+  contextKind: string;
+  availableCapabilities: ContextualSuggestionCapabilityFlags;
+  filteredCompletedIds: string[];
+  generatedAt: string;
 }

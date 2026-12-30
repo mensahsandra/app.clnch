@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import TopBar, { type ViewMode } from '../components/TopBar';
-import OpportunityCard from '../components/OpportunityCard';
+import OpportunityMemoryCard from '../components/OpportunityMemoryCard';
 import RightPanel from '../components/RightPanel';
 import DraggableSplitter from '../components/DraggableSplitter';
 import QuickTip from '../components/QuickTip';
@@ -172,7 +172,7 @@ export default function FoundPage() {
               <button
                 type="button"
                 onClick={() => navigate('/tracking')}
-                className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#B85712] hover:underline whitespace-nowrap flex-shrink-0 cursor-pointer"
+                className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-primary hover:underline whitespace-nowrap flex-shrink-0 cursor-pointer"
               >
                 <Target className="w-3.5 h-3.5" />
                 <span>Tracking view</span>
@@ -188,17 +188,21 @@ export default function FoundPage() {
                 />
               ) : (
                 <div
-                  className={`grid gap-3 ${
-                    viewMode === 'grid' ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3' : 'grid-cols-1'
+                  className={`grid gap-6 ${
+                    viewMode === 'grid'
+                      ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3 items-start'
+                      : 'grid-cols-1 max-w-4xl'
                   }`}
                 >
                   {filtered.map((opp) => (
-                    <OpportunityCard
-                      key={opp.id}
-                      opp={opp}
-                      onClick={() => handleSelect(opp)}
-                      isSelected={selectedOpportunity?.id === opp.id}
-                    />
+                    <div key={opp.id} className="min-w-0">
+                      <OpportunityMemoryCard
+                        opp={opp}
+                        layout={viewMode}
+                        onClick={() => handleSelect(opp)}
+                        isSelected={selectedOpportunity?.id === opp.id}
+                      />
+                    </div>
                   ))}
                 </div>
               )}

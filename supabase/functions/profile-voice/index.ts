@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
 import { handleOptions, errorResponse, jsonResponse, callClaude } from "../_shared/ai-provider.ts";
+import { assertNoForgedUserId, requireVerifiedEdgeUser } from "../_shared/auth.ts";
 import {
   captureAiGeneration,
   createAiObservationContext,
@@ -23,44 +23,34 @@ async function transcribeAudio(
   formData.append("language", "en");
 
   const startedAt = performance.now();
-  let status: number | undefined;
-  try {
-    const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
-      body: formData,
-    });
-    status = response.status;
+  const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
+    body: formData,
+  });
 
-    if (!response.ok) {
-      const err = await response.text();
-      throw new Error(`Whisper transcription failed: ${err}`);
-    }
-
-    const data = await response.json();
-    const text = data.text as string;
+  if (!response.ok) {
+    const err = await response.text();
     captureAiGeneration({
       context: observation,
       model: "whisper-1",
       provider: "openai",
-      input: [{ role: "user", content: "Audio transcription request" }],
-      output: text,
       latency: (performance.now() - startedAt) / 1000,
-      httpStatus: status,
+      httpStatus: response.status,
+      error: new Error(`Whisper transcription failed: ${err}`),
     });
-    return text;
-  } catch (error) {
-    captureAiGeneration({
-      context: observation,
-      model: "whisper-1",
-      provider: "openai",
-      input: [{ role: "user", content: "Audio transcription request" }],
-      latency: (performance.now() - startedAt) / 1000,
-      httpStatus: status,
-      error,
-    });
-    throw error;
+    throw new Error(`Whisper transcription failed: ${err}`);
   }
+
+  const data = await response.json();
+  captureAiGeneration({
+    context: observation,
+    model: "whisper-1",
+    provider: "openai",
+    latency: (performance.now() - startedAt) / 1000,
+    httpStatus: response.status,
+  });
+  return data.text as string;
 }
 
 async function buildToneProfile(
@@ -91,11 +81,8 @@ Deno.serve(async (req: Request) => {
     return errorResponse(405, "Method not allowed");
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !supabaseServiceKey) {
-    return errorResponse(500, "Supabase environment configuration missing");
-  }
+  const auth = await requireVerifiedEdgeUser(req);
+  if (auth instanceof Response) return auth;
 
   try {
     const contentType = req.headers.get("content-type") ?? "";
@@ -104,6 +91,9 @@ Deno.serve(async (req: Request) => {
     }
 
     const formData = await req.formData();
+    const forgedCheck = assertNoForgedUserId(formData.get("userId"), auth.userId);
+    if (forgedCheck) return forgedCheck;
+
     const voiceSample = formData.get("voiceSample") as File | null;
     const durationStr = formData.get("duration") as string | null;
 
@@ -115,15 +105,7 @@ Deno.serve(async (req: Request) => {
       type: voiceSample.type || "audio/wav",
     });
 
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-    const authHeader = req.headers.get("Authorization");
-    let userId: string | null = null;
-    if (authHeader) {
-      const { data } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
-      userId = data.user?.id ?? null;
-    }
-
-    const observation = createAiObservationContext(userId ?? undefined);
+    const observation = createAiObservationContext(auth.userId);
     const transcript = await transcribeAudio(audioBlob, observation);
 
     let toneProfileSchema: string;
@@ -131,18 +113,19 @@ Deno.serve(async (req: Request) => {
       toneProfileSchema = await buildToneProfile(transcript, observation);
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
-      if (message.includes("ANTHROPIC_API_KEY")) {
+      if (message.includes("ANTHROPIC_API_KEY") || message.includes("GEMINI_API_KEY")) {
         toneProfileSchema = "STYLING PROMPT SCHEMA: Write in a direct, data-first style that leads with evidence before assertions. Use structured sentences with clear subject-verb-object order, and favor concrete professional language over abstract descriptors. Maintain a confident yet collaborative tone, referencing cross-domain impact and quantifiable outcomes where possible.";
       } else {
         throw err;
       }
     }
 
-    const { error: dbError } = await supabase.from("voice_profiles").insert({
-      user_id: userId,
+    const parsedDuration = durationStr ? parseInt(durationStr, 10) : null;
+    const { error: dbError } = await auth.supabaseAdmin.from("voice_profiles").insert({
+      user_id: auth.userId,
       transcript,
       tone_schema: toneProfileSchema,
-      duration_seconds: durationStr ? parseInt(durationStr) : null,
+      duration_seconds: parsedDuration !== null && Number.isFinite(parsedDuration) ? parsedDuration : null,
     });
 
     if (dbError) {

@@ -23,6 +23,7 @@ import {
   Target,
   AlertCircle,
 } from 'lucide-react';
+import { AssistantAvatar } from './PaperAirplaneIcon';
 import { type Opportunity } from '../types';
 import {
   chatWithAssistant,
@@ -46,6 +47,18 @@ import {
   startTrackingOpportunity,
   type TrackedOpportunityEntry,
 } from '../utils/trackingStore';
+import {
+  CAPTURE_CHANNEL_LABELS,
+  IMAGE_ORIGIN_LABELS,
+  VERIFICATION_STATUS_LABELS,
+  sanitizeSafeHttpUrl,
+} from '../../shared/opportunityMemory';
+import {
+  ClnchAnimatedSignature,
+  detectClnchAcknowledgement,
+} from './ClnchAnimatedSignature';
+import MessageSuggestionsControl from './MessageSuggestionsControl';
+import { getContextualActions, type ContextualAction } from '../utils/contextualActions';
 
 interface RightPanelProps {
   opp?: Opportunity;
@@ -281,8 +294,8 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
     }
   };
 
-  const handleChatSend = async () => {
-    const text = chatInput.trim();
+  const sendCoachPrompt = async (promptText: string) => {
+    const text = promptText.trim();
     if (!text || isChatTyping || !opp) return;
 
     setChatError(null);
@@ -339,6 +352,10 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
     } finally {
       setIsChatTyping(false);
     }
+  };
+
+  const handleChatSend = () => {
+    void sendCoachPrompt(chatInput);
   };
 
   const toggleMic = () => {
@@ -404,24 +421,62 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
                   <button
                     type="button"
                     onClick={() => navigate(`/tracking?opp=${encodeURIComponent(opportunity.id)}`)}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-[#FAF0E4] text-[#B85712] border border-[#E7C6A8] hover:bg-[#F5E3CC] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-cream-fill text-charcoal border border-sage-accent/45 hover:bg-soft-green/60 cursor-pointer"
                   >
-                    <Target className="w-3 h-3" />
+                    <Target className="w-3 h-3 text-primary" />
                     <span>Tracking · {TRACKING_STAGE_LABELS[trackedEntry.stage]}</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => startTrackingOpportunity(user?.id, opportunity.id, { stage: 'considering' })}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-[#F2ECE0] text-charcoal border border-[#E2D9C9] hover:bg-[#EAE1D2] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-cream text-charcoal border border-card-border hover:bg-cream-fill/60 cursor-pointer"
                   >
-                    <Target className="w-3 h-3 text-[#B85712]" />
+                    <Target className="w-3 h-3 text-warm-accent" />
                     <span>Start tracking</span>
                   </button>
                 )
               )}
             </div>
           </div>
+
+          {/* Captured Image Provenance & Memory Status */}
+          {(() => {
+            const safeImg = sanitizeSafeHttpUrl(opp?.imageUrl);
+            const originLabel = opp?.imageOrigin ? IMAGE_ORIGIN_LABELS[opp.imageOrigin] : undefined;
+            const verificationLabel = opp?.verificationStatus
+              ? VERIFICATION_STATUS_LABELS[opp.verificationStatus]
+              : 'Source captured';
+            const channelLabel = opp?.captureChannel
+              ? CAPTURE_CHANNEL_LABELS[opp.captureChannel]
+              : 'Web';
+            return (
+              <div className="space-y-2">
+                {safeImg && (
+                  <div className="relative rounded-lg overflow-hidden border border-card-border bg-cream">
+                    <img
+                      src={safeImg}
+                      alt={opportunity.title}
+                      className="w-full h-36 object-cover"
+                      loading="lazy"
+                    />
+                    {originLabel && (
+                      <div className="px-2.5 py-1.5 bg-card-white/95 border-t border-card-border text-[10px] text-slate flex items-center justify-between">
+                        <span>{originLabel}</span>
+                        <span className="text-charcoal/70">{channelLabel}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {opp && (
+                  <div className="flex items-center justify-between px-1 text-[11px] text-slate">
+                    <span>{verificationLabel}</span>
+                    <span>Saved via {channelLabel}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Deadline & Urgency */}
           <div className="grid grid-cols-2 gap-2">
@@ -431,7 +486,7 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
                 <Clock className="w-3.5 h-3.5 text-burnt-orange flex-shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-charcoal truncate">
-                    {opportunity.deadline ?? '—'}
+                    {opportunity.deadline ?? 'Not stated by source'}
                   </p>
                   {daysLeftNum !== null && (
                     <p className="text-[10px] text-slate">{daysLeftNum} days remaining</p>
@@ -470,6 +525,24 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
             <div className="bg-card-white border border-card-border rounded-lg p-3">
               <p className="text-[10px] text-slate font-medium uppercase tracking-wide mb-1">Summary</p>
               <p className="text-xs text-charcoal leading-relaxed">{opportunity.description}</p>
+            </div>
+          )}
+
+          {/* Personal Memory Notes (keeps original capture note separate from edited note) */}
+          {opp && (opp.originalCaptureNote || opp.userNotes) && (
+            <div className="border-t border-b border-card-border py-2.5 space-y-2">
+              {opp.userNotes && (
+                <div>
+                  <p className="text-[10px] text-slate font-medium uppercase tracking-wide mb-0.5">Your note</p>
+                  <p className="text-xs text-charcoal leading-relaxed">“{opp.userNotes}”</p>
+                </div>
+              )}
+              {opp.originalCaptureNote && opp.originalCaptureNote !== opp.userNotes && (
+                <div>
+                  <p className="text-[10px] text-slate font-medium uppercase tracking-wide mb-0.5">Original capture note</p>
+                  <p className="text-xs text-slate leading-relaxed italic">“{opp.originalCaptureNote}”</p>
+                </div>
+              )}
             </div>
           )}
 
@@ -658,29 +731,80 @@ export default function RightPanel({ opp, onClose, panelWidth, onWidthChange }: 
           </div>
 
           <div ref={chatContainerRef} className="space-y-3 mb-3 max-h-64 overflow-y-auto scrollbar-thin">
-            {chatMessages.map((msg) => (
-              <div key={msg.id} className={`flex gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
-                {msg.role === 'assistant' && (
-                  <div className="w-6 h-6 bg-gradient-to-br from-burnt-orange to-orange-400 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <Sparkles className="w-3 h-3 text-white" />
+            {chatMessages.map((msg, msgIndex) => {
+              const showPlaneSignature =
+                msg.role === 'assistant' && detectClnchAcknowledgement(msg.content);
+              const handlePanelContextualAction = (action: ContextualAction) => {
+                if (action.type === 'assess') {
+                  void handleAssess();
+                } else if (action.type === 'open_url' && action.targetUrl) {
+                  window.open(action.targetUrl, '_blank', 'noopener,noreferrer');
+                } else if (action.query) {
+                  void sendCoachPrompt(action.query);
+                } else {
+                  void sendCoachPrompt(action.label);
+                }
+              };
+              return (
+                <div key={msg.id} className={`flex gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : 'items-start'}`}>
+                  {msg.role === 'assistant' && (
+                    <AssistantAvatar variant="solid" size="sm" isStreaming={false} className="mt-0.5" />
+                  )}
+                  <div className={`min-w-0 max-w-[85%] ${msg.role === 'user' ? 'ml-auto' : 'flex-1'}`}>
+                    <div
+                      className={`rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                        msg.role === 'user'
+                          ? 'bg-card-white border border-card-border text-charcoal'
+                          : 'bg-cream-fill text-charcoal'
+                      }`}
+                    >
+                      {showPlaneSignature && (
+                        <span className="inline-flex items-center mr-1.5 align-middle">
+                          <ClnchAnimatedSignature size="inline" />
+                        </span>
+                      )}
+                      <RichMessageContent content={msg.content} role={msg.role} />
+                    </div>
+                    {msg.role === 'assistant' && opp && (
+                      <div className="mt-1 flex items-center gap-1">
+                        <MessageSuggestionsControl
+                          messageId={msg.id}
+                          requestPayload={{
+                            messages: chatMessages
+                              .slice(0, msgIndex + 1)
+                              .map((m) => ({ role: m.role, content: m.content })),
+                            targetMessage: { id: msg.id, content: msg.content },
+                            opportunityContext: {
+                              id: opportunity.id,
+                              title: opportunity.title,
+                              org: opportunity.org,
+                              category: opportunity.category,
+                              deadline: opportunity.deadline,
+                              requirements: opportunity.requirements,
+                              description: opportunity.description,
+                              location: opportunity.location,
+                              link: opportunity.link,
+                              award_value: opportunity.award_value,
+                              eligibility_regions: opportunity.eligibility_regions,
+                              application_url: opportunity.application_url,
+                            },
+                            assessment: assessment || undefined,
+                          }}
+                          disabled={isChatTyping}
+                          contextualActions={getContextualActions(opportunity, assessment ? 'assess' : 'understand', Boolean(assessment))}
+                          onContextualAction={handlePanelContextualAction}
+                          onRefinePrompt={() => void sendCoachPrompt('Refine further and give more concrete next steps.')}
+                          onSelectSuggestion={(suggestion) => void sendCoachPrompt(suggestion.instruction)}
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
-                <div
-                  className={`rounded-xl px-3 py-2 text-xs leading-relaxed max-w-[85%] ${
-                    msg.role === 'user'
-                      ? 'bg-card-white border border-card-border text-charcoal ml-auto'
-                      : 'bg-cream-fill text-charcoal'
-                  }`}
-                >
-                  <RichMessageContent content={msg.content} role={msg.role} />
                 </div>
-              </div>
-            ))}
+              );
+            })}
             {isChatTyping && (
               <div className="flex gap-2 items-center">
-                <div className="w-6 h-6 bg-gradient-to-br from-burnt-orange to-orange-400 rounded-full flex items-center justify-center flex-shrink-0">
-                  <Sparkles className="w-3 h-3 text-white" />
-                </div>
+                <AssistantAvatar variant="solid" size="sm" isStreaming={true} />
                 <div className="bg-cream-fill rounded-xl px-3 py-2.5">
                   <div className="flex gap-1">
                     {[0, 1, 2].map((i) => (

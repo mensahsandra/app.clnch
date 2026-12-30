@@ -1,13 +1,30 @@
 import { supabase } from './supabase';
 import type { InquiryStage, ApplicationSession, ApplicationAnswer } from '../types';
-import type { AssessmentResultData, ClnchPreparedAction } from '../types/intelligence';
+import type {
+  Artifact,
+  AssessmentResultData,
+  CaptureChecklistItem,
+  CaptureChecklistStatus,
+  ClnchPreparedAction,
+  ContentUnderstanding,
+  ContextualSuggestedAction,
+} from '../types/intelligence';
 
 export interface LocalSessionMetadata {
   inquiryQuery?: string;
   stage?: InquiryStage;
   assessment?: AssessmentResultData;
   preparedActions?: ClnchPreparedAction[];
+  artifacts?: Artifact[];
+  contentUnderstanding?: ContentUnderstanding;
+  suggestedActions?: ContextualSuggestedAction[];
+  checklistItems?: CaptureChecklistItem[];
+  checklistStatus?: CaptureChecklistStatus;
+  checklistUpdatedAt?: string;
+  recommendedSteps?: string[];
   notes?: string;
+  projectId?: string;
+  projectTitle?: string;
 }
 
 const LOCAL_STORAGE_METADATA_KEY = 'clnch_session_metadata_map';
@@ -26,14 +43,36 @@ export function getSessionMetadata(sessionId: string): LocalSessionMetadata {
   return map[sessionId] || {};
 }
 
+function isLocalOnlySessionId(sessionId: string): boolean {
+  return !sessionId || sessionId.startsWith('sess_') || sessionId.startsWith('http_');
+}
+
+function persistMetadataToSupabase(sessionId: string, merged: LocalSessionMetadata): void {
+  if (isLocalOnlySessionId(sessionId)) return;
+  void supabase
+    .from('application_sessions')
+    .update({
+      metadata: merged,
+      last_active_at: new Date().toISOString(),
+    })
+    .eq('id', sessionId)
+    .then(({ error }) => {
+      if (error) {
+        console.warn('[sessionService] Failed DB metadata sync:', error.message);
+      }
+    });
+}
+
 export function saveSessionMetadata(sessionId: string, patch: Partial<LocalSessionMetadata>): void {
   try {
     const map = getLocalMetadataMap();
-    map[sessionId] = {
+    const merged: LocalSessionMetadata = {
       ...map[sessionId],
       ...patch,
     };
+    map[sessionId] = merged;
     localStorage.setItem(LOCAL_STORAGE_METADATA_KEY, JSON.stringify(map));
+    persistMetadataToSupabase(sessionId, merged);
   } catch (err) {
     console.error('Failed to save session metadata locally:', err);
   }
@@ -121,6 +160,24 @@ export async function createConversationSession(params: {
  * Loads a conversation session by its ID
  */
 export async function getConversationSession(sessionId: string): Promise<ApplicationSession | null> {
+  if (isLocalOnlySessionId(sessionId)) {
+    const meta = getSessionMetadata(sessionId);
+    if (meta.inquiryQuery) {
+      return {
+        id: sessionId,
+        opportunity_title: meta.inquiryQuery,
+        opportunity_org: 'General Inquiry',
+        status: 'active',
+        inquiry_query: meta.inquiryQuery,
+        current_stage: meta.stage || 'inquiry',
+        last_message_preview: meta.inquiryQuery.slice(0, 120),
+        last_active_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+      };
+    }
+    return null;
+  }
+
   const { data, error } = await supabase
     .from('application_sessions')
     .select('*')
@@ -146,13 +203,33 @@ export async function getConversationSession(sessionId: string): Promise<Applica
     return null;
   }
 
-  const session = data as ApplicationSession;
-  const meta = getSessionMetadata(sessionId);
-  if (meta.inquiryQuery && !session.inquiry_query) {
-    session.inquiry_query = meta.inquiryQuery;
+  const session = data as ApplicationSession & { metadata?: LocalSessionMetadata };
+  const dbMeta =
+    session.metadata && typeof session.metadata === 'object' ? session.metadata : undefined;
+  const localMeta = getSessionMetadata(sessionId);
+
+  if (dbMeta) {
+    const dbUpdated = dbMeta.checklistUpdatedAt ? Date.parse(dbMeta.checklistUpdatedAt) : 0;
+    const localUpdated = localMeta.checklistUpdatedAt ? Date.parse(localMeta.checklistUpdatedAt) : 0;
+    const merged: LocalSessionMetadata =
+      localUpdated > dbUpdated
+        ? { ...dbMeta, ...localMeta }
+        : { ...localMeta, ...dbMeta };
+    try {
+      const map = getLocalMetadataMap();
+      map[sessionId] = merged;
+      localStorage.setItem(LOCAL_STORAGE_METADATA_KEY, JSON.stringify(map));
+    } catch {
+      /* ignore local quota errors */
+    }
   }
-  if (meta.stage && !session.current_stage) {
-    session.current_stage = meta.stage;
+
+  const effectiveMeta = getSessionMetadata(sessionId);
+  if (effectiveMeta.inquiryQuery && !session.inquiry_query) {
+    session.inquiry_query = effectiveMeta.inquiryQuery;
+  }
+  if (effectiveMeta.stage && !session.current_stage) {
+    session.current_stage = effectiveMeta.stage;
   }
 
   return session;
@@ -162,6 +239,10 @@ export async function getConversationSession(sessionId: string): Promise<Applica
  * Load all messages for a session
  */
 export async function getSessionAnswers(sessionId: string): Promise<ApplicationAnswer[]> {
+  if (isLocalOnlySessionId(sessionId)) {
+    return [];
+  }
+
   const { data, error } = await supabase
     .from('application_answers')
     .select('*')
@@ -183,26 +264,36 @@ export async function appendSessionMessage(
   role: 'user' | 'assistant',
   content: string
 ): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-
-  const insertData: Record<string, unknown> = {
-    session_id: sessionId,
-    role,
-    content,
-  };
-  if (user?.id) {
-    insertData.user_id = user.id;
+  if (isLocalOnlySessionId(sessionId)) {
+    return;
   }
 
-  await supabase.from('application_answers').insert(insertData);
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user?.id) {
+    console.warn('[sessionService] Skipping appendSessionMessage: no authenticated Supabase user.');
+    return;
+  }
 
-  await supabase
+  const { error: insertError } = await supabase.from('application_answers').insert({
+    session_id: sessionId,
+    user_id: user.id,
+    role,
+    content,
+  });
+  if (insertError) {
+    console.warn('[sessionService] Failed to persist application_answers message:', insertError.message);
+  }
+
+  const { error: sessionErr } = await supabase
     .from('application_sessions')
     .update({
       last_message_preview: content.slice(0, 120),
       last_active_at: new Date().toISOString(),
     })
     .eq('id', sessionId);
+  if (sessionErr) {
+    console.warn('[sessionService] Failed to update session preview:', sessionErr.message);
+  }
 }
 
 /**
@@ -218,19 +309,25 @@ export async function updateSessionStage(
     ...additionalMeta,
   });
 
+  if (isLocalOnlySessionId(sessionId)) return;
+
   try {
-    await supabase
+    const { error } = await supabase
       .from('application_sessions')
       .update({
         last_active_at: new Date().toISOString(),
       })
       .eq('id', sessionId);
+    if (error) {
+      console.warn('[sessionService] Failed to touch session in DB:', error.message);
+    }
   } catch (err) {
     console.warn('Failed to touch session in DB:', err);
   }
 }
 
 const PINNED_STORAGE_KEY = 'clnch_pinned_session_ids';
+const LOCKED_STORAGE_KEY = 'clnch_locked_session_ids';
 
 export function getPinnedSessionIds(): string[] {
   try {
@@ -253,6 +350,27 @@ export function togglePinSessionId(sessionId: string): boolean {
   }
 }
 
+export function getLockedSessionIds(): string[] {
+  try {
+    const raw = localStorage.getItem(LOCKED_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function toggleLockSessionId(sessionId: string): boolean {
+  try {
+    const current = getLockedSessionIds();
+    const isLocked = current.includes(sessionId);
+    const updated = isLocked ? current.filter((id) => id !== sessionId) : [sessionId, ...current];
+    localStorage.setItem(LOCKED_STORAGE_KEY, JSON.stringify(updated));
+    return !isLocked;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Updates a conversation title persistently
  */
@@ -261,6 +379,7 @@ export async function updateSessionTitle(sessionId: string, newTitle: string): P
   if (!cleanTitle) return false;
 
   saveSessionMetadata(sessionId, { inquiryQuery: cleanTitle });
+  if (isLocalOnlySessionId(sessionId)) return true;
 
   try {
     const { error } = await supabase
@@ -285,6 +404,8 @@ export async function updateSessionStatus(
   sessionId: string,
   status: 'active' | 'archived' | 'filed'
 ): Promise<boolean> {
+  if (isLocalOnlySessionId(sessionId)) return true;
+
   try {
     const { error } = await supabase
       .from('application_sessions')
@@ -306,14 +427,18 @@ export async function updateSessionStatus(
  */
 export async function deleteConversationSession(sessionId: string): Promise<boolean> {
   try {
-    // 1. Delete answers
-    await supabase.from('application_answers').delete().eq('session_id', sessionId);
-    // 2. Delete session
-    const { error } = await supabase.from('application_sessions').delete().eq('id', sessionId);
-    // 3. Remove pin if pinned
+    let deleteSucceeded = true;
+    if (!isLocalOnlySessionId(sessionId)) {
+      await supabase.from('application_answers').delete().eq('session_id', sessionId);
+      const { error } = await supabase.from('application_sessions').delete().eq('id', sessionId);
+      deleteSucceeded = !error;
+    }
+    // Remove pin & lock if present
     const pinned = getPinnedSessionIds().filter((id) => id !== sessionId);
     localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(pinned));
-    return !error;
+    const locked = getLockedSessionIds().filter((id) => id !== sessionId);
+    localStorage.setItem(LOCKED_STORAGE_KEY, JSON.stringify(locked));
+    return deleteSucceeded;
   } catch (err) {
     console.warn('Failed to delete session in DB:', err);
     return false;

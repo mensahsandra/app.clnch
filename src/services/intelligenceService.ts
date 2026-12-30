@@ -1,4 +1,5 @@
-import { supabase } from './supabase';
+import { getValidAccessToken } from './supabase';
+import { analytics } from './analytics';
 import type { Opportunity, OpportunityCategory } from '../types';
 import type {
   ClnchInput,
@@ -43,13 +44,110 @@ export interface PrepareActionResponse {
   source: string;
 }
 
+export interface CheckUrlPreview {
+  title?: string;
+  author?: string;
+  siteName?: string;
+  snippet?: string;
+}
+
+export interface CheckUrlResult {
+  valid: boolean;
+  normalizedUrl: string;
+  hostname: string;
+  reachable: boolean;
+  httpStatus?: number;
+  sourceType: 'x_post' | 'webpage';
+  preview?: CheckUrlPreview;
+  prefetchedMarkdown?: string;
+  prefetchedMetadata?: {
+    title?: string;
+    description?: string;
+    ogSiteName?: string;
+  };
+}
+
+export interface RetrieveSourceResult {
+  url: string;
+  markdown: string;
+  metadata: {
+    title?: string;
+    description?: string;
+    ogSiteName?: string;
+  };
+  source: string;
+  retrievalMetadata?: Record<string, unknown>;
+}
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const { data: { session } } = await supabase.auth.getSession();
-  if (session?.access_token) {
-    headers['Authorization'] = `Bearer ${session.access_token}`;
+  const token = await getValidAccessToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const distinctId = analytics.getDistinctId();
+  if (distinctId) {
+    headers['X-PostHog-Distinct-Id'] = distinctId;
   }
   return headers;
+}
+
+export async function checkCaptureUrl(url: string): Promise<CheckUrlResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/extract/check-url', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `URL check failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+export async function retrieveCaptureSource(params: {
+  url: string;
+  prefetchedMarkdown?: string;
+  prefetchedMetadata?: { title?: string; description?: string; ogSiteName?: string };
+}): Promise<RetrieveSourceResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/extract/retrieve', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Source retrieval failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+export async function analyzeCaptureSource(params: {
+  url: string;
+  markdown: string;
+  metadata?: { title?: string; description?: string; ogSiteName?: string };
+  contextHints?: { description?: string; categoryHints?: string[] };
+  retrievalMetadata?: Record<string, unknown>;
+}): Promise<ExtractionResult> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/extract/analyze', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Source analysis failed (${response.status})`);
+  }
+
+  return response.json();
 }
 
 // 1. Web Extraction (URL -> Firecrawl -> Gemini structured opportunity)
@@ -91,7 +189,28 @@ export async function chatWithAssistant(
   },
   conversationHistory?: { role: 'user' | 'assistant'; content: string }[],
   pageContent?: string,
-  assessment?: AssessmentResult
+  assessment?: AssessmentResult,
+  threadContext?: {
+    id: string;
+    title: string;
+    purpose: string;
+    threadType?: string;
+    status?: string;
+    captures?: Array<{
+      id: string;
+      title: string;
+      captureType: string;
+      sourceLabel?: string;
+      sourceUrl?: string;
+      userReason?: string;
+      aiInterpretation?: string;
+      rawContent?: string;
+    }>;
+    notes?: Array<{ title: string; body: string }>;
+    decisions?: Array<{ title: string; rationale?: string; outcome: string }>;
+    nextSteps?: Array<{ label: string; completed: boolean }>;
+    conversations?: Array<{ title: string; preview?: string }>;
+  }
 ): Promise<ChatReply> {
   const headers = await getAuthHeaders();
   const response = await fetch('/api/chat', {
@@ -103,6 +222,7 @@ export async function chatWithAssistant(
       conversationHistory,
       pageContent,
       assessment,
+      threadContext,
     }),
   });
 
@@ -211,28 +331,104 @@ export async function executeAgentInquiry(
     opportunityContext?: Record<string, unknown>;
     conversationHistory?: { role: 'user' | 'assistant'; content: string }[];
     currentStage?: string;
+    taskMode?: import('../types/intelligence').ClnchTaskMode;
     parameters?: Record<string, unknown>;
     signal?: AbortSignal;
+    onProgress?: (statusText: string) => void;
   }
 ): Promise<import('../types/intelligence').AgentInquiryResult> {
   const headers = await getAuthHeaders();
+  const resolvedTaskMode =
+    context?.taskMode ||
+    (typeof context?.parameters?.taskMode === 'string'
+      ? (context.parameters.taskMode as import('../types/intelligence').ClnchTaskMode)
+      : 'auto');
+
+  const body = JSON.stringify({
+    inquiry,
+    sessionId,
+    opportunityContext: context?.opportunityContext,
+    conversationHistory: context?.conversationHistory,
+    currentStage: context?.currentStage,
+    taskMode: resolvedTaskMode,
+    parameters: context?.parameters,
+  });
+
+  try {
+    const streamResponse = await fetch('/api/agent/inquiry/stream', {
+      method: 'POST',
+      headers,
+      signal: context?.signal,
+      body,
+    });
+
+    if (streamResponse.ok && streamResponse.body) {
+      const reader = streamResponse.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let result: import('../types/intelligence').AgentInquiryResult | null = null;
+      let streamError: string | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+        for (const chunk of chunks) {
+          const eventMatch = chunk.match(/^event:\s*(.+)$/m);
+          const dataMatch = chunk.match(/^data:\s*(.+)$/m);
+          if (!dataMatch) continue;
+          const payload = JSON.parse(dataMatch[1]);
+          if (eventMatch?.[1] === 'progress' && payload?.statusText) {
+            context?.onProgress?.(String(payload.statusText));
+          } else if (eventMatch?.[1] === 'result') {
+            result = payload;
+          } else if (eventMatch?.[1] === 'error') {
+            streamError = payload?.error || 'Agent inquiry failed';
+          }
+        }
+      }
+
+      if (streamError) throw new Error(streamError);
+      if (result) return result;
+    }
+  } catch (err) {
+    if (context?.signal?.aborted) throw err;
+    // Fall through to the JSON endpoint if streaming is unavailable.
+  }
+
   const response = await fetch('/api/agent/inquiry', {
     method: 'POST',
     headers,
     signal: context?.signal,
-    body: JSON.stringify({
-      inquiry,
-      sessionId,
-      opportunityContext: context?.opportunityContext,
-      conversationHistory: context?.conversationHistory,
-      currentStage: context?.currentStage,
-      parameters: context?.parameters,
-    }),
+    body,
   });
 
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || `Agent inquiry failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+// 6b. Contextual Suggestions Control (deterministic, capability-aware, zero LLM calls)
+export async function fetchContextualSuggestions(
+  payload: import('../types/intelligence').ContextualSuggestionsRequest,
+  signal?: AbortSignal
+): Promise<import('../types/intelligence').ContextualSuggestionsResponse> {
+  const headers = await getAuthHeaders();
+  const response = await fetch('/api/agent/suggestions', {
+    method: 'POST',
+    headers,
+    signal,
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Suggestions lookup failed (${response.status})`);
   }
 
   return response.json();
@@ -252,7 +448,7 @@ export function normalizeCategory(raw: string): OpportunityCategory {
 export function extractionToOpportunity(extraction: ExtractionResult): Partial<Opportunity> {
   const days = extraction.deadline
     ? Math.max(0, Math.ceil((new Date(extraction.deadline).getTime() - Date.now()) / 86400000))
-    : 30;
+    : 0;
 
   return {
     title: extraction.title,

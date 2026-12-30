@@ -1,3 +1,4 @@
+import { UsageStoreUnavailableError } from '../../usage';
 import { assessOpportunityEligibility } from '../../ai-service';
 import type { OpportunityContext, AssessmentResult } from '../../context-builder';
 import type { ToolDefinition, ToolResult, AgentContext } from '../types';
@@ -51,7 +52,12 @@ export const assessFitTool: ToolDefinition<AssessFitInput, AssessFitOutput> = {
 
     try {
       const userProfile = context.userProfile;
-      const result = await assessOpportunityEligibility(oppToAssess, userProfile);
+      const result = await assessOpportunityEligibility(oppToAssess, userProfile, {
+        userId: context.userId,
+        accountId: context.accountId,
+        sessionId: context.sessionId,
+        feature: 'ai_assessment',
+      });
 
       return {
         success: true,
@@ -68,6 +74,9 @@ export const assessFitTool: ToolDefinition<AssessFitInput, AssessFitOutput> = {
         },
       };
     } catch (err: unknown) {
+      if (err instanceof UsageStoreUnavailableError) {
+        throw err;
+      }
       const message = err instanceof Error ? err.message : String(err);
       return {
         success: false,

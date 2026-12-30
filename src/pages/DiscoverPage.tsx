@@ -28,7 +28,7 @@ import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useOpportunities } from '../context/OpportunitiesContext';
 import { useMonitoring } from '../context/MonitoringContext';
-import posthog, { isPostHogConfigured } from '../posthog';
+import { analytics } from '../services/analytics';
 import { CheckCircle2, Info, ArrowUpDown, RotateCcw, Target, Sparkles } from 'lucide-react';
 import { matchDiscoverItemToProfile, type ProfileMatchResult } from '../utils/profileMatching';
 import {
@@ -256,9 +256,12 @@ export const DEMO_DISCOVER: DiscoverItem[] = [
 ];
 
 const CATEGORY_LABEL: Record<OpportunityCategory, string> = {
+  scholarship: 'Scholarship',
   fellowship: 'Fellowship',
   grant: 'Grant',
   accelerator: 'Accelerator',
+  competition: 'Competition',
+  programme: 'Programme',
   job: 'Job',
   conference: 'Conference',
   internship: 'Internship',
@@ -266,9 +269,12 @@ const CATEGORY_LABEL: Record<OpportunityCategory, string> = {
 };
 
 const CATEGORY_ICON: Record<OpportunityCategory, typeof Briefcase> = {
+  scholarship: Bookmark,
   fellowship: Music,
   grant: Moon,
   accelerator: PartyPopper,
+  competition: Target,
+  programme: Globe,
   job: Briefcase,
   conference: PartyPopper,
   internship: UtensilsCrossed,
@@ -276,9 +282,12 @@ const CATEGORY_ICON: Record<OpportunityCategory, typeof Briefcase> = {
 };
 
 const CATEGORY_COLOR: Record<OpportunityCategory, string> = {
+  scholarship: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   fellowship: 'bg-purple-50 text-purple-700 border-purple-200',
   grant: 'bg-green-50 text-green-700 border-green-200',
   accelerator: 'bg-blue-50 text-blue-700 border-blue-200',
+  competition: 'bg-rose-50 text-rose-700 border-rose-200',
+  programme: 'bg-teal-50 text-teal-700 border-teal-200',
   job: 'bg-sky-50 text-sky-700 border-sky-200',
   conference: 'bg-amber-50 text-amber-700 border-amber-200',
   internship: 'bg-pink-50 text-pink-700 border-pink-200',
@@ -358,12 +367,14 @@ export default function DiscoverPage() {
 
     const newOpp = createOpportunityFromDiscover(item);
     addOpportunity(newOpp);
-    if (isPostHogConfigured) {
-      posthog.capture('opportunity_saved', {
-        opportunity_category: item.category,
-        is_demo: Boolean(item.isDemo),
-      });
-    }
+    analytics.trackFeatureUsage('discover', 'opportunity_saved', {
+      category: item.category,
+      is_demo: Boolean(item.isDemo),
+    });
+    analytics.capture('opportunity_saved', {
+      opportunity_category: item.category,
+      is_demo: Boolean(item.isDemo),
+    });
     return newOpp;
   };
 
@@ -372,12 +383,13 @@ export default function DiscoverPage() {
     const opp = handleSaveToOpportunities(item);
     const updated = startTrackingOpportunity(user?.id, opp.id, { stage: 'considering' });
     setTrackedMap(updated);
-    if (isPostHogConfigured) {
-      posthog.capture('opportunity_tracking_started', {
-        opportunity_category: item.category,
-        is_demo: Boolean(item.isDemo),
-      });
-    }
+    analytics.trackFeatureUsage('discover', 'pursuit_started', {
+      category: item.category,
+    });
+    analytics.capture('opportunity_tracking_started', {
+      opportunity_category: item.category,
+      is_demo: Boolean(item.isDemo),
+    });
   };
 
   const getPursuitEntry = (item: DiscoverItem): TrackedOpportunityEntry | undefined => {
@@ -399,13 +411,15 @@ export default function DiscoverPage() {
         category: trackItem.category,
         email,
       });
-      if (isPostHogConfigured) {
-        posthog.capture('opportunity_monitor_created', {
-          opportunity_category: trackItem.category,
-        });
-      }
+      analytics.trackFeatureUsage('discover', 'page_watch_started', {
+        category: trackItem.category,
+      });
+      analytics.capture('opportunity_monitor_created', {
+        opportunity_category: trackItem.category,
+      });
       setTrackItem(null);
-    } catch {
+    } catch (err) {
+      analytics.trackError('discover_monitor', err);
       /* keep modal open on error */
     } finally {
       setTrackLoading(false);
@@ -564,7 +578,7 @@ export default function DiscoverPage() {
                 onClick={() => setShowMatchedOnly(!showMatchedOnly)}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                   showMatchedOnly
-                    ? 'bg-[#DCE4CC] text-[#45562E] border-[#C4D2AC]'
+                    ? 'bg-[#E5F3FC] text-[#004B9E] border-[#8CCCF2]'
                     : 'bg-card-white text-slate border-card-border hover:bg-cream-fill'
                 }`}
                 title="Show opportunities matching your profile signals"
@@ -782,10 +796,10 @@ function DiscoverCard({
             <button
               type="button"
               onClick={onOpenTracking}
-              className="flex items-center gap-1 text-[10px] font-semibold text-[#B85712] bg-[#FAF0E4] px-2 py-0.5 rounded-md border border-[#E7C6A8] cursor-pointer"
+              className="flex items-center gap-1 text-[10px] font-semibold text-primary bg-cream-fill px-2 py-0.5 rounded-md border border-sage-accent/45 cursor-pointer"
               title="Open in Tracking"
             >
-              <Target className="w-3 h-3" />
+              <Target className="w-3 h-3 text-warm-accent" />
               <span>{TRACKING_STAGE_LABELS[pursuitEntry.stage]}</span>
             </button>
           )}
@@ -916,21 +930,21 @@ function DiscoverCard({
           <button
             type="button"
             onClick={onOpenTracking}
-            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#FAF0E4] border border-[#E7C6A8] text-[#B85712] text-xs font-semibold hover:bg-[#F5E3CC] transition-colors cursor-pointer"
+            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-cream-fill border border-sage-accent/50 text-charcoal text-xs font-semibold hover:bg-soft-green/60 transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-1.5">
-              <Target className="w-3.5 h-3.5" />
+              <Target className="w-3.5 h-3.5 text-primary" />
               <span>Tracking · {TRACKING_STAGE_LABELS[pursuitEntry.stage]}</span>
             </span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-3.5 h-3.5 text-primary" />
           </button>
         ) : (
           <button
             type="button"
             onClick={onStartTracking}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F5F1E8] border border-[#E2D9C9] text-charcoal text-xs font-medium hover:bg-[#EAE1D2] transition-colors cursor-pointer"
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-cream border border-card-border text-charcoal text-xs font-medium hover:bg-cream-fill/60 transition-colors cursor-pointer"
           >
-            <Target className="w-3.5 h-3.5 text-[#B85712]" />
+            <Target className="w-3.5 h-3.5 text-warm-accent" />
             <span>Start tracking</span>
           </button>
         )}

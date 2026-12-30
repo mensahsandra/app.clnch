@@ -1,5 +1,13 @@
-import { supabase } from './supabase';
+import { getValidAccessToken, supabase } from './supabase';
 import type { OpportunityCategory, OpportunityStatus, UrgencyLevel, MonitorStatus } from '../types';
+
+import type {
+  CaptureChannel,
+  OpportunityEvidenceRef,
+  OpportunityImageOrigin,
+  OpportunityMemoryState,
+  OpportunityVerificationStatus,
+} from '../../shared/opportunityMemory';
 
 export interface Opportunity {
   id?: string;
@@ -9,12 +17,31 @@ export interface Opportunity {
   category: OpportunityCategory | string;
   requirements: string[];
   deadline?: string;
+  deadline_text?: string;
   status: OpportunityStatus | string;
   description?: string;
   location?: string;
   award_value?: string;
+  funding_type?: string;
+  eligibility?: string;
   eligibility_regions?: string[];
   application_url?: string;
+  source_domain?: string;
+  source_title?: string;
+  source_content?: string;
+  source_url_normalized?: string;
+  image_url?: string;
+  image_origin?: OpportunityImageOrigin;
+  image_storage_path?: string;
+  image_captured_at?: string;
+  verification_status?: OpportunityVerificationStatus;
+  memory_state?: OpportunityMemoryState;
+  evidence_refs?: OpportunityEvidenceRef[];
+  original_capture_note?: string;
+  user_notes?: string;
+  capture_channel?: CaptureChannel;
+  captured_at?: string;
+  last_investigated_at?: string;
   urgency?: UrgencyLevel;
   monitor_status?: MonitorStatus;
   monitor_goal?: string;
@@ -36,28 +63,39 @@ export interface ExtractionResult {
   location?: string;
   description?: string;
   award_value?: string;
+  funding_type?: string;
+  eligibility?: string;
   eligibility_regions?: string[];
   application_url?: string;
   link: string;
+  source_domain?: string;
+  source_title?: string;
+  image_url?: string;
+  image_origin?: OpportunityImageOrigin;
+  verification_status?: OpportunityVerificationStatus;
+  evidence_refs?: OpportunityEvidenceRef[];
   page_content?: string;
   source?: string;
 }
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
-const EXTRACT_URL = `${SUPABASE_URL}/functions/v1/extract`;
-
 export async function processOpportunityUrl(url: string): Promise<ExtractionResult> {
-  const response = await fetch(EXTRACT_URL, {
+  const accessToken = await getValidAccessToken();
+  if (!accessToken) {
+    throw new Error('Authentication required to extract opportunity data.');
+  }
+
+  const response = await fetch('/api/extract', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+      Authorization: `Bearer ${accessToken}`,
     },
     body: JSON.stringify({ url }),
   });
 
   if (!response.ok) {
-    throw new Error('Failed to extract opportunity data');
+    const errPayload = await response.json().catch(() => ({}));
+    throw new Error(errPayload.error || 'Failed to extract opportunity data');
   }
 
   return response.json();

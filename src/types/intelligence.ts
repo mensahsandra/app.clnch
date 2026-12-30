@@ -170,11 +170,32 @@ export interface ProgressEvent {
   timestamp: string;
 }
 
+export type ClnchTaskMode =
+  | 'auto'
+  | 'research'
+  | 'find_opportunities'
+  | 'find_people'
+  | 'analyze'
+  | 'create';
+
+export type CaptureChecklistStatus = 'not_started' | 'in_progress' | 'complete';
+
+export interface CaptureChecklistItem {
+  id: string;
+  label: string;
+  required: boolean;
+  completed: boolean;
+  completedBy?: 'user' | 'evidence';
+  evidenceNote?: string;
+  completedAt?: string;
+}
+
 export interface AgentInquiryResult {
   status: 'IDLE' | 'UNDERSTANDING' | 'PLANNING' | 'EXECUTING_TOOL' | 'WAITING_FOR_USER' | 'WAITING_FOR_APPROVAL' | 'COMPLETED' | 'FAILED';
   sessionId: string;
   responseMessage: string;
   currentStage: string;
+  taskMode?: ClnchTaskMode;
   needsUserInput: boolean;
   requiresHumanApproval: boolean;
   pendingApproval?: ClnchPreparedAction;
@@ -184,5 +205,66 @@ export interface AgentInquiryResult {
   artifacts?: Artifact[];
   progressEvents?: ProgressEvent[];
   updatedOpportunity?: OpportunityContextData;
+  assessment?: AssessmentResultData;
   error?: string;
+}
+
+export type ContextualSuggestionCategory =
+  | 'verify'
+  | 'eligibility'
+  | 'deadline'
+  | 'financial'
+  | 'discovery'
+  | 'research'
+  | 'compare'
+  | 'prepare'
+  | 'outreach';
+
+export interface ContextualSuggestionCapabilityFlags {
+  authenticated: boolean;
+  registeredTools: string[];
+  webDiscoveryReady: boolean;
+  webExtractionReady: boolean;
+  geminiReady: boolean;
+  fitAssessmentReady: boolean;
+  prepareActionReady: boolean;
+  profileContextReady: boolean;
+  composioConnectedApps: string[];
+}
+
+export interface ContextualSuggestionItem {
+  id: string;
+  label: string;
+  description?: string;
+  instruction: string;
+  category: ContextualSuggestionCategory;
+  taskMode: ClnchTaskMode;
+  requiresApproval: boolean;
+  requiredCapabilities: string[];
+  usesProfile?: boolean;
+  targetUrl?: string;
+  priority: number;
+}
+
+export interface ContextualSuggestionsRequest {
+  messages: ConversationContextMessage[];
+  targetMessage?: { id?: string; content: string };
+  opportunityContext?: OpportunityContextData & { id?: string; status?: string; sourceUrl?: string };
+  contentUnderstanding?: ContentUnderstanding | null;
+  assessment?: AssessmentResultData | null;
+  artifacts?: Artifact[];
+  checklistItems?: Array<{ id: string; label: string; completed: boolean; completedBy?: 'user' | 'evidence' }>;
+  preparedAction?: { id: string; actionType?: string; status?: string } | null;
+  includeProfileContext?: boolean;
+  taskMode?: ClnchTaskMode;
+  activeResearchTask?: boolean;
+  outstandingQuestions?: string[];
+}
+
+export interface ContextualSuggestionsResponse {
+  suggestions: ContextualSuggestionItem[];
+  contextKind: string;
+  availableCapabilities: ContextualSuggestionCapabilityFlags;
+  filteredCompletedIds: string[];
+  generatedAt: string;
 }

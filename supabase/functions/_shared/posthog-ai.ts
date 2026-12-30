@@ -8,8 +8,6 @@ interface AiGeneration {
   context: AiObservationContext;
   model: string;
   provider: 'anthropic' | 'gemini' | 'openai';
-  input: Array<{ role: string; content: unknown }>;
-  output?: string;
   latency: number;
   maxTokens?: number;
   httpStatus?: number;
@@ -18,11 +16,11 @@ interface AiGeneration {
   error?: unknown;
 }
 
-const posthogKey = Deno.env.get("POSTHOG_KEY");
+const posthogKey = Deno.env.get("POSTHOG_KEY") || Deno.env.get("POSTHOG_PROJECT_TOKEN");
 const posthogHost = Deno.env.get("POSTHOG_HOST");
 
 if (!posthogKey && !Deno.env.get("DENO_DEPLOYMENT_ID")) {
-  console.warn("POSTHOG_KEY variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_KEY is configured");
+  console.warn("POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_PROJECT_TOKEN is configured");
 }
 if (!posthogHost && !Deno.env.get("DENO_DEPLOYMENT_ID")) {
   console.warn("POSTHOG_HOST variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_HOST is configured");
@@ -51,14 +49,12 @@ export function captureAiGeneration(generation: AiGeneration): void {
         $ai_session_id: generation.context.sessionId,
         $ai_model: generation.model,
         $ai_provider: generation.provider,
-        $ai_input: generation.input,
-        ...(generation.output ? { $ai_output_choices: [{ role: "assistant", content: generation.output }] } : {}),
         $ai_latency: generation.latency,
         ...(generation.maxTokens ? { $ai_max_tokens: generation.maxTokens } : {}),
         ...(generation.httpStatus ? { $ai_http_status: generation.httpStatus } : {}),
         ...(generation.inputTokens ? { $ai_input_tokens: generation.inputTokens } : {}),
         ...(generation.outputTokens ? { $ai_output_tokens: generation.outputTokens } : {}),
-        ...(generation.error ? { $ai_is_error: true, $ai_error: String(generation.error) } : {}),
+        ...(generation.error ? { $ai_is_error: true } : {}),
       },
     }),
   }).catch((error) => {

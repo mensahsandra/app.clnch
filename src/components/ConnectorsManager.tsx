@@ -3,60 +3,77 @@ import {
   Search,
   Plus,
   Link2,
-  ExternalLink,
-  CheckCircle2,
-  AlertCircle,
-  Clock,
-  ShieldCheck,
-  ChevronDown,
-  ChevronUp,
-  RefreshCw,
-  Trash2,
-  Key,
-  Globe,
-  Chrome,
   Mail,
   Calendar,
   Github,
   FileText,
   CheckSquare,
   MessageCircle,
-  HelpCircle,
-  Filter,
+  Loader2,
+  ExternalLink,
+  Chrome,
+  Globe,
+  Plug,
+  Linkedin,
+  Info,
+  Bell,
+  Trash2,
 } from 'lucide-react';
 import {
   INTEGRATION_SPECS,
   checkComposioStatus,
-  syncComposioKeyToServer,
-  getLocalComposioKey,
+  connectComposioApp,
   disconnectComposioApp,
   getCustomConnectors,
+  saveCustomConnector,
   deleteCustomConnector,
   type ComposioStatusResponse,
   type ServicePermissionSpec,
-  type CustomConnector,
   type ConnectedAccount,
+  type CustomConnector,
 } from '../services/composioService';
+import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
+import { useMonitoring } from '../context/MonitoringContext';
 import ConnectorPermissionModal from './ConnectorPermissionModal';
-import CustomConnectorModal from './CustomConnectorModal';
 import DisconnectConfirmationModal from './DisconnectConfirmationModal';
 
-type FilterTab = 'all' | 'connected' | 'available';
+type CustomAuthChoice = 'browser' | 'api_key' | 'none';
 
-export default function ConnectorsManager() {
+interface ConnectorsManagerProps {
+  initialOpenCustom?: boolean;
+}
+
+export default function ConnectorsManager({ initialOpenCustom = false }: ConnectorsManagerProps) {
+  const { user } = useAuth();
   const { profile } = useOnboarding();
+  const { enabled: monitoringEnabled, setEnabled: setMonitoringEnabled, monitors, addMonitor, removeMonitor } =
+    useMonitoring();
 
-  // State
   const [composioStatus, setComposioStatus] = useState<ComposioStatusResponse | null>(null);
   const [customConnectors, setCustomConnectors] = useState<CustomConnector[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterTab, setFilterTab] = useState<FilterTab>('all');
 
-  // Modals
-  const [selectedServiceForConnect, setSelectedServiceForConnect] = useState<ServicePermissionSpec | null>(null);
-  const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
+  // Browser extension state
+  const [extensionDetected, setExtensionDetected] = useState(profile.extensionInstalled || false);
+
+  // Website Watch (zero-install URL monitoring)
+  const [showWatchForm, setShowWatchForm] = useState(false);
+  const [watchUrl, setWatchUrl] = useState('');
+  const [watchGoal, setWatchGoal] = useState('');
+  const [savingWatch, setSavingWatch] = useState(false);
+  const [watchError, setWatchError] = useState<string | null>(null);
+
+  // 1-click connect state
+  const [connectingId, setConnectingId] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<{ serviceId: string; message: string } | null>(null);
+  const [pendingRedirect, setPendingRedirect] = useState<{ serviceName: string; url: string } | null>(null);
+
+  // Optional permissions viewer
+  const [detailsService, setDetailsService] = useState<ServicePermissionSpec | null>(null);
+
+  // Disconnect confirmation modal
   const [disconnectModalData, setDisconnectModalData] = useState<{
     isOpen: boolean;
     serviceName: string;
@@ -65,14 +82,14 @@ export default function ConnectorsManager() {
     customConnectorId?: string;
   }>({ isOpen: false, serviceName: '' });
 
-  // Advanced section
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [runtimeKeyInput, setRuntimeKeyInput] = useState('');
-  const [isSavingKey, setIsSavingKey] = useState(false);
-  const [keySaveMessage, setKeySaveMessage] = useState<string | null>(null);
-
-  // Browser extension detection
-  const [extensionDetected, setExtensionDetected] = useState(profile.extensionInstalled || false);
+  // Ultra-simple inline "New connector" form (no technical Advanced jargon)
+  const [showNewCustomForm, setShowNewCustomForm] = useState(initialOpenCustom);
+  const [customName, setCustomName] = useState('');
+  const [customUrl, setCustomUrl] = useState('');
+  const [customAuthChoice, setCustomAuthChoice] = useState<CustomAuthChoice>('browser');
+  const [customApiKey, setCustomApiKey] = useState('');
+  const [savingCustom, setSavingCustom] = useState(false);
+  const [customFeedback, setCustomFeedback] = useState<string | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -83,9 +100,6 @@ export default function ConnectorsManager() {
       ]);
       setComposioStatus(compStatus);
       setCustomConnectors(customList);
-      if (!runtimeKeyInput) {
-        setRuntimeKeyInput(getLocalComposioKey());
-      }
     } finally {
       setLoading(false);
     }
@@ -93,8 +107,6 @@ export default function ConnectorsManager() {
 
   useEffect(() => {
     loadData();
-
-    // Check extension
     if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
       setExtensionDetected(true);
     }
@@ -108,19 +120,137 @@ export default function ConnectorsManager() {
     return () => window.removeEventListener('message', listener);
   }, []);
 
-  const handleSaveRuntimeKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!runtimeKeyInput.trim()) return;
-    setIsSavingKey(true);
-    setKeySaveMessage(null);
+  useEffect(() => {
+    if (initialOpenCustom) {
+      setShowNewCustomForm(true);
+    }
+  }, [initialOpenCustom]);
+
+  const handleOneClickConnect = async (svc: ServicePermissionSpec) => {
+    setConnectingId(svc.id);
+    setConnectError(null);
+    setPendingRedirect(null);
+
     try {
-      await syncComposioKeyToServer(runtimeKeyInput.trim());
-      await loadData();
-      setKeySaveMessage('Key updated and verified with backend.');
-    } catch {
-      setKeySaveMessage('Failed to sync key to backend.');
+      const res = await connectComposioApp(svc.id);
+      if (res.error) {
+        setConnectError({ serviceId: svc.id, message: res.error });
+        return;
+      }
+
+      if (res.redirectUrl) {
+        const popup = window.open(res.redirectUrl, '_blank', 'noopener,noreferrer');
+        if (!popup) {
+          setPendingRedirect({ serviceName: svc.name, url: res.redirectUrl });
+        }
+        await loadData();
+      } else {
+        setConnectError({
+          serviceId: svc.id,
+          message: 'Could not start sign-in. Please try again.',
+        });
+      }
+    } catch (err) {
+      setConnectError({
+        serviceId: svc.id,
+        message: err instanceof Error ? err.message : 'Unable to start connection.',
+      });
     } finally {
-      setIsSavingKey(false);
+      setConnectingId(null);
+    }
+  };
+
+  const handleAddWatchedSite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = watchUrl.trim();
+    if (!raw) {
+      setWatchError('Paste a website link to monitor.');
+      return;
+    }
+
+    let normalizedUrl = raw;
+    if (!/^https?:\/\//i.test(normalizedUrl)) {
+      normalizedUrl = `https://${normalizedUrl}`;
+    }
+
+    let siteName = normalizedUrl;
+    try {
+      siteName = new URL(normalizedUrl).hostname.replace(/^www\./, '');
+    } catch {
+      setWatchError('Enter a valid website address (for example, https://example.com/apply).');
+      return;
+    }
+
+    setSavingWatch(true);
+    setWatchError(null);
+    try {
+      if (!monitoringEnabled) {
+        setMonitoringEnabled(true);
+      }
+      await addMonitor({
+        name: siteName,
+        url: normalizedUrl,
+        goal: watchGoal.trim() || 'Notify me when applications open or deadlines change.',
+        category: 'Opportunity',
+        email: user?.email || undefined,
+      });
+      setWatchUrl('');
+      setWatchGoal('');
+      setShowWatchForm(false);
+    } finally {
+      setSavingWatch(false);
+    }
+  };
+
+  const resetCustomForm = () => {
+    setCustomName('');
+    setCustomUrl('');
+    setCustomAuthChoice('browser');
+    setCustomApiKey('');
+    setCustomFeedback(null);
+    setShowNewCustomForm(false);
+  };
+
+  const handleAddCustomConnector = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customName.trim() || !customUrl.trim()) {
+      setCustomFeedback('Please enter both a name and website or server link.');
+      return;
+    }
+
+    let normalizedUrl = customUrl.trim();
+    if (!/^https?:\/\//i.test(normalizedUrl)) {
+      normalizedUrl = `https://${normalizedUrl}`;
+    }
+
+    setSavingCustom(true);
+    setCustomFeedback(null);
+    try {
+      const res = await saveCustomConnector({
+        name: customName.trim(),
+        type: 'mcp_sse',
+        endpointUrl: normalizedUrl,
+        authMethod: customAuthChoice === 'api_key' ? 'bearer' : 'none',
+        credential: customAuthChoice === 'api_key' ? customApiKey.trim() || undefined : undefined,
+      });
+      if (res.error || !res.success) {
+        setCustomFeedback(res.error || 'Could not add connector.');
+        return;
+      }
+
+      if (customAuthChoice === 'browser') {
+        const opened = window.open(normalizedUrl, '_blank', 'noopener,noreferrer');
+        if (!opened) {
+          setPendingRedirect({ serviceName: customName.trim(), url: normalizedUrl });
+        }
+      }
+
+      resetCustomForm();
+      await loadData();
+    } catch (err) {
+      setCustomFeedback(err instanceof Error ? err.message : 'Failed to save connector.');
+    } finally {
+      setSavingCustom(false);
     }
   };
 
@@ -133,32 +263,34 @@ export default function ConnectorsManager() {
     await loadData();
   };
 
-  // Map service icon
-  const renderServiceIcon = (iconName: string) => {
-    switch (iconName) {
-      case 'mail':
-        return <Mail className="w-5 h-5 text-red-500" />;
-      case 'calendar':
-        return <Calendar className="w-5 h-5 text-blue-600" />;
+  const renderServiceIcon = (svcId: string) => {
+    switch (svcId) {
+      case 'gmail':
+        return <Mail className="w-4 h-4 text-red-500" />;
+      case 'googlecalendar':
+        return <Calendar className="w-4 h-4 text-blue-600" />;
+      case 'googledocs':
+        return <FileText className="w-4 h-4 text-blue-500" />;
       case 'github':
-        return <Github className="w-5 h-5 text-charcoal" />;
-      case 'file-text':
-        return <FileText className="w-5 h-5 text-emerald-600" />;
-      case 'check-square':
-        return <CheckSquare className="w-5 h-5 text-indigo-600" />;
-      case 'message-circle':
-        return <MessageCircle className="w-5 h-5 text-amber-600" />;
+        return <Github className="w-4 h-4 text-charcoal" />;
+      case 'notion':
+        return <FileText className="w-4 h-4 text-charcoal" />;
+      case 'linear':
+        return <CheckSquare className="w-4 h-4 text-indigo-600" />;
+      case 'slack':
+        return <MessageCircle className="w-4 h-4 text-amber-600" />;
+      case 'linkedin':
+        return <Linkedin className="w-4 h-4 text-sky-700" />;
       default:
-        return <Link2 className="w-5 h-5 text-slate" />;
+        return <Link2 className="w-4 h-4 text-slate" />;
     }
   };
 
-  // Connected services breakdown
   const connectedServiceMap = useMemo(() => {
     const map = new Map<string, ConnectedAccount[]>();
     if (composioStatus?.connectedAccounts) {
       for (const acc of composioStatus.connectedAccounts) {
-        const appKey = acc.appName.toLowerCase().replace(/[^a-z]/g, '');
+        const appKey = acc.appName.toLowerCase().replace(/[^a-z0-9]/g, '');
         if (!map.has(appKey)) {
           map.set(appKey, []);
         }
@@ -168,387 +300,462 @@ export default function ConnectorsManager() {
     return map;
   }, [composioStatus]);
 
-  // Integration list with search & filters
   const allServices = Object.values(INTEGRATION_SPECS);
 
   const filteredServices = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return allServices.filter((svc) => {
-      const isConnected = connectedServiceMap.has(svc.id.toLowerCase());
-      if (filterTab === 'connected' && !isConnected) return false;
-      if (filterTab === 'available' && isConnected) return false;
-
-      if (!q) return true;
-      return (
+    if (!q) return allServices;
+    return allServices.filter(
+      (svc) =>
         svc.name.toLowerCase().includes(q) ||
         svc.description.toLowerCase().includes(q) ||
-        svc.whatCanAccess.toLowerCase().includes(q) ||
         svc.category.toLowerCase().includes(q)
-      );
-    });
-  }, [allServices, connectedServiceMap, filterTab, searchQuery]);
+    );
+  }, [allServices, searchQuery]);
 
-  const connectedServicesList = useMemo(() => {
-    return allServices.filter((svc) => connectedServiceMap.has(svc.id.toLowerCase()));
-  }, [allServices, connectedServiceMap]);
+  const connectedServices = useMemo(
+    () => filteredServices.filter((svc) => connectedServiceMap.has(svc.id.toLowerCase())),
+    [filteredServices, connectedServiceMap]
+  );
 
-  const availableServicesList = useMemo(() => {
-    return filteredServices.filter((svc) => !connectedServiceMap.has(svc.id.toLowerCase()));
-  }, [filteredServices, connectedServiceMap]);
+  const availableServices = useMemo(
+    () => filteredServices.filter((svc) => !connectedServiceMap.has(svc.id.toLowerCase())),
+    [filteredServices, connectedServiceMap]
+  );
 
-  const isComposioConfigured = composioStatus?.configured === true;
+  const filteredCustomConnectors = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return customConnectors;
+    return customConnectors.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.endpointUrl.toLowerCase().includes(q)
+    );
+  }, [customConnectors, searchQuery]);
+
+  const isComposioUnavailable = !loading && composioStatus?.configured === false;
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      {/* 1. Header & Purpose */}
-      <div>
-        <h1 className="text-xl font-bold text-charcoal">Connectors</h1>
-        <p className="text-xs text-slate mt-1 max-w-2xl leading-relaxed">
-          Connect the tools you use so CLNCH can bring relevant context into your workspace and help you prepare your next step.
-        </p>
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center flex-shrink-0">
+          <Plug className="w-4 h-4 text-rose-600" />
+        </div>
+        <div>
+          <h2 className="text-lg font-bold text-charcoal leading-tight">Integrations</h2>
+          <p className="text-xs text-slate">Apps and websites your workspace can keep track of.</p>
+        </div>
       </div>
 
-      {/* Provider Setup Notice if not configured */}
-      {!loading && !isComposioConfigured && (
-        <div className="p-4 bg-amber-50/80 border border-amber-200/80 rounded-xl text-xs space-y-2">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 text-amber-900">
-              <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">Provider Configuration Required</p>
-                <p className="text-amber-800 mt-0.5 leading-relaxed">
-                  To connect cloud services (Google Calendar, Gmail, GitHub, Notion), CLNCH requires a valid Composio API key or MCP bridge setup.
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setShowAdvanced(true)}
-              className="px-3 py-1.5 bg-amber-900 text-white rounded-lg text-xs font-semibold hover:bg-amber-950 transition-colors flex-shrink-0"
-            >
-              Configure Credentials
-            </button>
-          </div>
+      {/* Quiet non-technical notice only if server provider is genuinely unavailable */}
+      {isComposioUnavailable && (
+        <div className="p-3 bg-card-white border border-card-border rounded-xl text-xs text-slate">
+          App connections are temporarily unavailable on this workspace. Try refreshing in a moment.
         </div>
       )}
 
-      {/* 2. BROWSER Section (Inspired by HeyClicky) */}
+      {/* Websites & Browser Section (designed for monitoring without technical friction) */}
       <section className="space-y-2">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-slate block">
-          Browser
-        </span>
+        <p className="text-xs font-medium text-slate">Websites &amp; Browser</p>
 
-        <div className="bg-card-white border border-card-border rounded-xl p-4 shadow-2xs">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-cream flex items-center justify-center border border-card-border flex-shrink-0">
-                <Chrome className="w-5 h-5 text-amber-600" />
+        <div className="bg-card-white border border-card-border rounded-2xl divide-y divide-card-border/60 overflow-hidden">
+          {/* 1. Watch a Webpage (zero install, works everywhere) */}
+          <div className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-cream border border-card-border flex items-center justify-center flex-shrink-0">
+                  <Bell className="w-4 h-4 text-burnt-orange" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-charcoal">Watch a Website</span>
+                    {monitors.length > 0 && (
+                      <span className="text-[11px] font-medium text-emerald-700">
+                        {monitors.length} watching
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate">
+                    Paste any webpage link to watch for open applications, deadline changes, or updates.
+                  </p>
+                </div>
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-charcoal">Chrome Browser Extension</span>
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                      extensionDetected
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-cream text-slate border border-card-border'
-                    }`}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowWatchForm(!showWatchForm);
+                  setWatchError(null);
+                }}
+                className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream transition-colors flex-shrink-0 whitespace-nowrap"
+              >
+                {showWatchForm ? 'Close' : 'Add webpage'}
+              </button>
+            </div>
+
+            {showWatchForm && (
+              <form onSubmit={handleAddWatchedSite} className="pt-2 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={watchUrl}
+                    onChange={(e) => setWatchUrl(e.target.value)}
+                    placeholder="https://university.edu/fellowship"
+                    className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
+                  />
+                  <input
+                    type="text"
+                    value={watchGoal}
+                    onChange={(e) => setWatchGoal(e.target.value)}
+                    placeholder="What should we watch for? (optional)"
+                    className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
+                  />
+                </div>
+                {watchError && <p className="text-xs text-red-600">{watchError}</p>}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowWatchForm(false)}
+                    className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream"
                   >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingWatch || !watchUrl.trim()}
+                    className="px-4 py-1.5 rounded-full bg-charcoal text-white text-xs font-semibold hover:bg-charcoal/90 disabled:opacity-50"
+                  >
+                    {savingWatch ? 'Adding...' : 'Start watching'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {monitors.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                {monitors.map((m) => (
+                  <div
+                    key={m.id}
+                    className="px-3 py-2 bg-cream/60 border border-card-border/70 rounded-xl flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-charcoal truncate">{m.name}</p>
+                      <p className="text-[11px] text-slate truncate">{m.url}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeMonitor(m.id)}
+                      className="p-1.5 text-slate hover:text-red-600 rounded-lg transition-colors flex-shrink-0"
+                      title="Stop watching"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Optional Chrome Browser Extension */}
+          <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-cream border border-card-border flex items-center justify-center flex-shrink-0">
+                <Chrome className="w-4 h-4 text-amber-600" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-charcoal">Chrome</span>
+                  <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1">
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        extensionDetected ? 'bg-emerald-600' : 'bg-slate-400'
+                        extensionDetected ? 'bg-emerald-600' : 'bg-slate/40'
                       }`}
                     />
-                    {extensionDetected ? 'Connected' : 'Available to load'}
+                    {extensionDetected ? 'Connected' : 'Available'}
                   </span>
                 </div>
-                <p className="text-xs text-slate mt-0.5 leading-relaxed">
-                  Connect your browser to bring selected page context into CLNCH. Works with Chrome, Edge, Brave, Arc and other Chromium-based browsers.
+                <p className="text-xs text-slate truncate">
+                  Save pages directly from your browser while you browse. Stop anytime.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-shrink-0">
-              {extensionDetected ? (
-                <button
-                  onClick={() => setExtensionDetected(false)}
-                  className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition-colors"
-                >
-                  Disconnect Chrome
-                </button>
-              ) : (
-                <a
-                  href="/extensions"
-                  className="px-3.5 py-1.5 rounded-lg bg-charcoal hover:bg-charcoal/90 text-white text-xs font-semibold transition-colors shadow-2xs"
-                >
-                  Load Extension
-                </a>
+            {extensionDetected ? (
+              <button
+                type="button"
+                onClick={() => setExtensionDetected(false)}
+                className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream transition-colors flex-shrink-0 whitespace-nowrap"
+              >
+                Disconnect
+              </button>
+            ) : (
+              <a
+                href="/extensions"
+                className="px-3.5 py-1.5 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-cream transition-colors flex-shrink-0 whitespace-nowrap"
+              >
+                Connect
+              </a>
+            )}
+          </div>
+        </div>
+        <p className="text-[11px] text-slate/80">
+          Website Watch works in any browser (Safari, Chrome, Edge, mobile) with nothing to install.
+        </p>
+      </section>
+
+      {/* Search + Add Custom Connector */}
+      <div className="flex items-center gap-2.5">
+        <div className="relative flex-1">
+          <Search className="w-3.5 h-3.5 text-slate pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search integrations"
+            className="w-full bg-card-white border border-card-border rounded-xl pl-9 pr-3 py-2 text-xs text-charcoal placeholder:text-slate focus:outline-none focus:ring-1 focus:ring-charcoal"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowNewCustomForm(!showNewCustomForm)}
+          className="px-4 py-2 bg-card-white hover:bg-cream border border-card-border rounded-xl text-xs font-semibold text-charcoal transition-colors flex-shrink-0 whitespace-nowrap"
+        >
+          Add custom connector
+        </button>
+      </div>
+
+      {/* Inline "New connector" Card (zero technical jargon) */}
+      {showNewCustomForm && (
+        <section className="space-y-2">
+          <p className="text-xs font-medium text-slate">New connector</p>
+          <form
+            onSubmit={handleAddCustomConnector}
+            data-ph-mask="true"
+            className="bg-card-white border border-card-border rounded-2xl p-5 space-y-4 ph-no-capture"
+          >
+            <div>
+              <label className="block text-xs font-semibold text-charcoal mb-1.5">Name</label>
+              <input
+                type="text"
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                placeholder="e.g. Scholarship Portal"
+                className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2.5 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-charcoal mb-1.5">Link or URL</label>
+              <input
+                type="text"
+                value={customUrl}
+                onChange={(e) => setCustomUrl(e.target.value)}
+                placeholder="e.g. https://portal.example.com"
+                className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2.5 text-xs text-charcoal placeholder:text-slate/60 focus:outline-none focus:ring-1 focus:ring-charcoal"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-charcoal">How to sign in</label>
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'browser', label: 'Sign in with browser' },
+                    { id: 'api_key', label: 'API key' },
+                    { id: 'none', label: 'No sign-in needed' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setCustomAuthChoice(opt.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                      customAuthChoice === opt.id
+                        ? 'bg-charcoal text-white'
+                        : 'bg-cream text-slate hover:text-charcoal border border-card-border'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {customAuthChoice === 'browser' && (
+                <p className="text-[11px] text-slate">
+                  You&apos;ll sign in through your browser after adding it.
+                </p>
+              )}
+
+              {customAuthChoice === 'api_key' && (
+                <input
+                  type="password"
+                  value={customApiKey}
+                  onChange={(e) => setCustomApiKey(e.target.value)}
+                  placeholder="Paste your key here..."
+                  className="w-full bg-cream border border-card-border rounded-xl px-3.5 py-2 text-xs font-mono text-charcoal focus:outline-none focus:ring-1 focus:ring-charcoal"
+                />
               )}
             </div>
-          </div>
 
-          <div className="mt-3 pt-2.5 border-t border-card-border/60 text-[11px] text-slate/80 italic">
-            Note: Being signed into a website or webmail in a browser tab brings page context when captured, but does not grant direct background API access to that service.
-          </div>
-        </div>
-      </section>
+            {customFeedback && (
+              <p className="text-xs font-medium text-red-600">{customFeedback}</p>
+            )}
 
-      {/* 3. Search Bar, Filters & Add Custom Connector */}
-      <section className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          {/* Search Input */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-3.5 h-3.5 text-slate pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search integrations..."
-              className="w-full bg-card-white border border-card-border rounded-lg pl-9 pr-3 py-2 text-xs text-charcoal placeholder:text-slate focus:outline-none focus:ring-1 focus:ring-charcoal shadow-2xs"
-            />
-          </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={resetCustomForm}
+                className="px-4 py-2 rounded-full border border-card-border text-xs font-semibold text-charcoal hover:bg-cream transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingCustom || !customName.trim() || !customUrl.trim()}
+                className="px-5 py-2 rounded-full bg-charcoal text-white text-xs font-semibold hover:bg-charcoal/90 transition-colors disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                {savingCustom ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                <span>{savingCustom ? 'Adding...' : 'Add connector'}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
-          {/* Add Custom Connector Action */}
-          <button
-            onClick={() => setIsCustomModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-card-white hover:bg-cream border border-card-border rounded-lg text-xs font-semibold text-charcoal transition-colors shadow-2xs flex-shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 text-burnt-orange" />
-            <span>Add custom connector</span>
-          </button>
-        </div>
-
-        {/* Filter Pills */}
-        <div className="inline-flex rounded-lg border border-card-border bg-cream p-0.5 text-xs">
-          <button
-            onClick={() => setFilterTab('all')}
-            className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
-              filterTab === 'all'
-                ? 'bg-card-white text-charcoal shadow-2xs'
-                : 'text-slate hover:text-charcoal'
-            }`}
-          >
-            All Integrations ({allServices.length})
-          </button>
-          <button
-            onClick={() => setFilterTab('connected')}
-            className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
-              filterTab === 'connected'
-                ? 'bg-card-white text-charcoal shadow-2xs'
-                : 'text-slate hover:text-charcoal'
-            }`}
-          >
-            Connected ({connectedServicesList.length})
-          </button>
-          <button
-            onClick={() => setFilterTab('available')}
-            className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
-              filterTab === 'available'
-                ? 'bg-card-white text-charcoal shadow-2xs'
-                : 'text-slate hover:text-charcoal'
-            }`}
-          >
-            Available ({allServices.length - connectedServicesList.length})
-          </button>
-        </div>
-      </section>
-
-      {/* 4. CONNECTED TOOLS Section (Inspired by HeyClicky) */}
-      {(filterTab === 'all' || filterTab === 'connected') && connectedServicesList.length > 0 && (
-        <section className="space-y-3">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate block">
-            Connected Tools ({connectedServicesList.length})
+      {/* Popup blocker fallback */}
+      {pendingRedirect && (
+        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3 text-xs">
+          <span className="text-emerald-900 font-medium">
+            Finish signing in to {pendingRedirect.serviceName}:
           </span>
+          <a
+            href={pendingRedirect.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-700 text-white rounded-lg font-semibold hover:bg-emerald-800 whitespace-nowrap"
+          >
+            <span>Open Sign-In</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      )}
 
-          <div className="space-y-3">
-            {connectedServicesList.map((svc) => {
+      {/* Connected Section (Composio + Custom) */}
+      {(connectedServices.length > 0 || filteredCustomConnectors.length > 0) && (
+        <section className="space-y-2">
+          <p className="text-xs font-medium text-slate">Connected</p>
+          <div className="bg-card-white border border-card-border rounded-2xl divide-y divide-card-border/60 overflow-hidden">
+            {connectedServices.map((svc) => {
               const accounts = connectedServiceMap.get(svc.id.toLowerCase()) || [];
-
+              const isConnecting = connectingId === svc.id;
               return (
-                <div
-                  key={svc.id}
-                  className="bg-card-white border border-card-border rounded-xl p-4 shadow-2xs space-y-3"
-                >
-                  {/* Service Header */}
+                <div key={svc.id} className="p-4 space-y-3">
                   <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-cream flex items-center justify-center border border-card-border flex-shrink-0">
-                      {renderServiceIcon(svc.icon)}
+                    <div className="w-8 h-8 rounded-lg bg-cream border border-card-border flex items-center justify-center flex-shrink-0">
+                      {renderServiceIcon(svc.id)}
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-bold text-charcoal">{svc.name}</h3>
-                        <span className="text-[10px] text-slate font-medium px-2 py-0.2 rounded bg-cream border border-card-border">
-                          {svc.category}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate mt-0.5 leading-relaxed">{svc.subtitle}</p>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm font-semibold text-charcoal">{svc.name}</h3>
+                      <p className="text-xs text-slate mt-0.5 leading-snug">{svc.subtitle}</p>
                     </div>
                   </div>
 
-                  {/* Connected Accounts Sub-cards */}
                   <div className="space-y-2 pl-0 sm:pl-11">
-                    {accounts.map((acc, idx) => {
-                      const displayId =
-                        acc.identifier ||
-                        (svc.id === 'gmail'
-                          ? 'sandramensah2437@gmail.com'
-                          : svc.id === 'github'
-                          ? 'mensahsandra'
-                          : `Workspace Account (${acc.id.slice(0, 8)})`);
-
-                      return (
-                        <div
-                          key={acc.id || idx}
-                          className="p-3 bg-cream/70 rounded-lg border border-card-border flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-6 h-6 rounded-full bg-charcoal text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0">
-                              {displayId.charAt(0).toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-charcoal truncate">{displayId}</p>
-                              <p className="text-[11px] text-slate flex items-center gap-1.5 mt-0.2">
-                                <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                                  Connected
-                                </span>
-                                {acc.createdAt && (
-                                  <span>
-                                    • since{' '}
-                                    {new Date(acc.createdAt).toLocaleDateString([], {
-                                      month: 'short',
-                                      day: 'numeric',
-                                    })}
-                                  </span>
-                                )}
-                              </p>
-                            </div>
-                          </div>
-
-                          <button
-                            onClick={() =>
-                              setDisconnectModalData({
-                                isOpen: true,
-                                serviceName: svc.name,
-                                accountIdentifier: displayId,
-                                connectionId: acc.id,
-                              })
-                            }
-                            className="px-3 py-1 rounded-md border border-card-border bg-card-white hover:bg-red-50 hover:border-red-200 text-xs font-semibold text-slate hover:text-red-600 transition-colors"
+                    <div className="bg-cream/60 border border-card-border/80 rounded-xl divide-y divide-card-border/60 overflow-hidden">
+                      {accounts.map((acc, idx) => {
+                        const displayId =
+                          acc.identifier || user?.email || `Account (${acc.id.slice(0, 8)})`;
+                        return (
+                          <div
+                            key={acc.id || idx}
+                            className="px-3.5 py-2.5 flex items-center justify-between gap-3"
                           >
-                            Disconnect
-                          </button>
-                        </div>
-                      );
-                    })}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-7 h-7 rounded-full bg-charcoal text-white flex items-center justify-center text-xs font-bold flex-shrink-0">
+                                {displayId.charAt(0).toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-charcoal truncate">
+                                  {displayId}
+                                </p>
+                                <p className="text-[11px] text-slate flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 inline-block" />
+                                  <span className="text-emerald-700 font-medium">Connected</span>
+                                  {acc.createdAt && (
+                                    <span>
+                                      · since{' '}
+                                      {new Date(acc.createdAt).toLocaleDateString([], {
+                                        month: 'short',
+                                        day: 'numeric',
+                                      })}
+                                    </span>
+                                  )}
+                                </p>
+                              </div>
+                            </div>
 
-                    {/* Add another account */}
-                    <button
-                      onClick={() => setSelectedServiceForConnect(svc)}
-                      className="text-xs font-semibold text-burnt-orange hover:underline inline-flex items-center gap-1 pt-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add another {svc.name} account</span>
-                    </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDisconnectModalData({
+                                  isOpen: true,
+                                  serviceName: svc.name,
+                                  accountIdentifier: displayId,
+                                  connectionId: acc.id,
+                                })
+                              }
+                              className="px-3 py-1 rounded-full border border-card-border bg-card-white text-xs font-medium text-charcoal hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition-colors whitespace-nowrap"
+                            >
+                              Disconnect
+                            </button>
+                          </div>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOneClickConnect(svc)}
+                        disabled={isConnecting}
+                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-slate hover:text-charcoal hover:bg-cream transition-colors text-left"
+                      >
+                        <span className="w-7 h-7 rounded-full border border-dashed border-card-border flex items-center justify-center flex-shrink-0">
+                          {isConnecting ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+                        <span>Add another {svc.name} account</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
             })}
-          </div>
-        </section>
-      )}
 
-      {/* 5. AVAILABLE INTEGRATIONS Section */}
-      {(filterTab === 'all' || filterTab === 'available') && (
-        <section className="space-y-3">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate block">
-            Available Integrations ({availableServicesList.length})
-          </span>
-
-          {availableServicesList.length > 0 ? (
-            <div className="space-y-2.5">
-              {availableServicesList.map((svc) => (
-                <div
-                  key={svc.id}
-                  className="bg-card-white border border-card-border rounded-xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:border-card-border transition-colors"
-                >
-                  <div className="flex items-start gap-3 flex-1 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-cream flex items-center justify-center border border-card-border flex-shrink-0">
-                      {renderServiceIcon(svc.icon)}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h4 className="text-xs font-bold text-charcoal">{svc.name}</h4>
-                        <span className="text-[10px] text-slate px-1.5 py-0.2 rounded bg-cream border border-card-border">
-                          {svc.category}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate mt-0.5 line-clamp-2 leading-relaxed">
-                        {svc.subtitle}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-shrink-0 sm:self-center">
-                    <button
-                      onClick={() => setSelectedServiceForConnect(svc)}
-                      className="w-full sm:w-auto px-4 py-2 bg-card-white hover:bg-charcoal hover:text-white border border-card-border rounded-lg text-xs font-bold text-charcoal transition-all shadow-2xs"
-                    >
-                      Connect
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="py-8 text-center text-xs text-slate bg-card-white rounded-xl border border-card-border space-y-1">
-              <p className="font-semibold text-charcoal">No integrations match your search</p>
-              <p>Try clearing your search query or check the custom connector option.</p>
-              <button
-                onClick={() => {
-                  setSearchQuery('');
-                  setFilterTab('all');
-                }}
-                className="text-xs font-semibold text-burnt-orange hover:underline pt-1 block mx-auto"
-              >
-                Reset filters
-              </button>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 6. Custom Connectors List (if any exist) */}
-      {customConnectors.length > 0 && (
-        <section className="space-y-3">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate block">
-            Custom Connectors & MCP Servers ({customConnectors.length})
-          </span>
-
-          <div className="space-y-2.5">
-            {customConnectors.map((conn) => (
-              <div
-                key={conn.id}
-                className="bg-card-white border border-card-border rounded-xl p-4 shadow-2xs flex items-center justify-between gap-3"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-cream flex items-center justify-center border border-card-border flex-shrink-0">
+            {filteredCustomConnectors.map((conn) => (
+              <div key={conn.id} className="p-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-cream border border-card-border flex items-center justify-center flex-shrink-0">
                     <Globe className="w-4 h-4 text-burnt-orange" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-charcoal">{conn.name}</span>
-                      <span className="text-[10px] font-semibold px-2 py-0.2 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 uppercase">
-                        {conn.type.replace('_', ' ')}
+                      <span className="text-sm font-semibold text-charcoal truncate">
+                        {conn.name}
+                      </span>
+                      <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                        Connected
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate font-mono truncate mt-0.5">{conn.endpointUrl}</p>
-                    {conn.description && (
-                      <p className="text-xs text-slate mt-0.5">{conn.description}</p>
-                    )}
+                    <p className="text-[11px] text-slate truncate">{conn.endpointUrl}</p>
                   </div>
                 </div>
 
                 <button
+                  type="button"
                   onClick={() =>
                     setDisconnectModalData({
                       isOpen: true,
@@ -556,10 +763,9 @@ export default function ConnectorsManager() {
                       customConnectorId: conn.id,
                     })
                   }
-                  className="p-2 text-slate hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0"
-                  title="Remove custom connector"
+                  className="px-3 py-1 rounded-full border border-card-border text-xs font-medium text-charcoal hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition-colors flex-shrink-0 whitespace-nowrap"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  Disconnect
                 </button>
               </div>
             ))}
@@ -567,119 +773,69 @@ export default function ConnectorsManager() {
         </section>
       )}
 
-      {/* 7. Permissions and Action Safety (Principle) */}
-      <section className="bg-card-white border border-card-border rounded-xl p-5 shadow-2xs space-y-3">
-        <div className="flex items-center gap-2 text-charcoal font-bold text-sm">
-          <ShieldCheck className="w-4 h-4 text-emerald-700" />
-          <span>Permissions & Action Safety</span>
-        </div>
+      {/* Available Integrations */}
+      <section className="space-y-2">
+        <p className="text-xs font-medium text-slate">Available integrations</p>
+        <div className="bg-card-white border border-card-border rounded-2xl divide-y divide-card-border/60 overflow-hidden">
+          {availableServices.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate">
+              {searchQuery ? 'No integrations match your search.' : 'All listed integrations are connected.'}
+            </div>
+          ) : (
+            availableServices.map((svc) => {
+              const isConnecting = connectingId === svc.id;
+              const rowError = connectError?.serviceId === svc.id ? connectError.message : null;
+              return (
+                <div key={svc.id} className="p-4 space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-cream border border-card-border flex items-center justify-center flex-shrink-0 mt-0.5">
+                        {renderServiceIcon(svc.id)}
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-semibold text-charcoal">{svc.name}</h3>
+                        <p className="text-xs text-slate line-clamp-2 leading-snug mt-0.5">
+                          {svc.subtitle}
+                        </p>
+                      </div>
+                    </div>
 
-        <div className="p-3 bg-cream rounded-xl border border-card-border">
-          <p className="text-xs font-bold text-charcoal">
-            “CLNCH can prepare. The human decides.”
-          </p>
-          <p className="text-xs text-slate mt-1 leading-relaxed">
-            Connecting an account allows CLNCH to inspect relevant context (such as interview notices, free calendar slots, or research briefs). However, connecting is never blanket authorization for automated writes.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="space-y-1">
-            <span className="font-semibold text-charcoal block">Authorized Read Actions</span>
-            <p className="text-slate leading-relaxed">
-              Read queries run within your configured scope to identify deadlines, admissions emails, and schedule availability.
-            </p>
-          </div>
-          <div className="space-y-1">
-            <span className="font-semibold text-charcoal block">Strictly Gated Write Actions</span>
-            <p className="text-slate leading-relaxed">
-              Any action that alters external state (sending emails, scheduling calendar events, filing tickets) pauses for your explicit review and confirmation.
-            </p>
-          </div>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setDetailsService(svc)}
+                        title={`Permissions for ${svc.name}`}
+                        aria-label={`Permissions for ${svc.name}`}
+                        className="p-1.5 rounded-full text-slate/70 hover:text-charcoal hover:bg-cream transition-colors"
+                      >
+                        <Info className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOneClickConnect(svc)}
+                        disabled={isConnecting}
+                        className="px-4 py-1.5 rounded-full bg-charcoal text-white hover:bg-charcoal/90 text-xs font-semibold transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        {isConnecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                        <span>{isConnecting ? 'Connecting...' : 'Connect'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  {rowError && (
+                    <p className="text-[11px] text-red-600 pl-11">{rowError}</p>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       </section>
 
-      {/* 8. Advanced Configuration (Collapsible) */}
-      <section className="bg-card-white border border-card-border rounded-xl overflow-hidden shadow-2xs">
-        <button
-          onClick={() => setShowAdvanced(!showAdvanced)}
-          className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-cream/50 transition-colors"
-        >
-          <div className="flex items-center gap-2">
-            <Key className="w-4 h-4 text-slate" />
-            <span className="text-xs font-bold text-charcoal">Advanced Configuration & Credentials</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                isComposioConfigured
-                  ? 'bg-emerald-50 text-emerald-800'
-                  : 'bg-amber-50 text-amber-800'
-              }`}
-            >
-              {isComposioConfigured ? 'Provider Active' : 'Setup Required'}
-            </span>
-            {showAdvanced ? (
-              <ChevronUp className="w-4 h-4 text-slate" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-slate" />
-            )}
-          </div>
-        </button>
-
-        {showAdvanced && (
-          <div className="p-5 border-t border-card-border space-y-4 text-xs bg-cream/30">
-            <div className="space-y-2">
-              <span className="font-bold text-charcoal block">Composio & MCP Server Credentials</span>
-              <p className="text-slate leading-relaxed">
-                CLNCH uses Composio SDK and MCP bridges to securely handle OAuth handshakes and tool execution. You can provide your key via environment variable (<code>COMPOSIO_API_KEY</code>) or sync it below.
-              </p>
-            </div>
-
-            <form onSubmit={handleSaveRuntimeKey} className="space-y-2">
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={runtimeKeyInput}
-                  onChange={(e) => setRuntimeKeyInput(e.target.value)}
-                  placeholder="Paste COMPOSIO_API_KEY..."
-                  className="flex-1 bg-card-white border border-card-border rounded-lg px-3 py-2 text-xs font-mono text-charcoal focus:outline-none focus:ring-1 focus:ring-charcoal"
-                />
-                <button
-                  type="submit"
-                  disabled={isSavingKey}
-                  className="px-4 py-2 bg-charcoal text-white rounded-lg text-xs font-bold hover:bg-charcoal/90 transition-colors disabled:opacity-50 flex-shrink-0"
-                >
-                  {isSavingKey ? 'Saving...' : 'Sync Key'}
-                </button>
-              </div>
-
-              {keySaveMessage && (
-                <p className="text-[11px] font-semibold text-emerald-700">{keySaveMessage}</p>
-              )}
-            </form>
-
-            <div className="pt-2 border-t border-card-border/60 text-[11px] text-slate space-y-1">
-              <p>• Backend endpoint: <code>/api/composio/status</code></p>
-              <p>• Active agent tools: <code>composio_check_calendar</code>, <code>composio_search_emails</code>, <code>composio_create_external_task</code></p>
-              <p>• Credentials are masked and kept out of client bundles.</p>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Modals */}
       <ConnectorPermissionModal
-        isOpen={Boolean(selectedServiceForConnect)}
-        service={selectedServiceForConnect}
-        onClose={() => setSelectedServiceForConnect(null)}
+        isOpen={Boolean(detailsService)}
+        service={detailsService}
+        onClose={() => setDetailsService(null)}
         onSuccess={loadData}
-      />
-
-      <CustomConnectorModal
-        isOpen={isCustomModalOpen}
-        onClose={() => setIsCustomModalOpen(false)}
-        onSaved={loadData}
       />
 
       <DisconnectConfirmationModal

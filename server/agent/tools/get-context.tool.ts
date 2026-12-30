@@ -49,6 +49,13 @@ export const getContextTool: ToolDefinition<GetContextInput, GetContextOutput> =
     requiresApproval: false,
   },
   async execute(input: GetContextInput, context: AgentContext): Promise<ToolResult<GetContextOutput>> {
+    if (!context.userId || context.userId === 'anonymous') {
+      return {
+        success: false,
+        error: 'Unauthorized: Authenticated user context is required.',
+      };
+    }
+
     const targetSessionId = input.sessionId || context.sessionId;
     if (!targetSessionId) {
       return {
@@ -96,11 +103,11 @@ export const getContextTool: ToolDefinition<GetContextInput, GetContextOutput> =
         };
       }
 
-      // 2. Fetch history if requested
+      // 2. Fetch history if requested (verifying parent session + answer ownership)
       const shouldIncludeHistory = input.includeHistory !== false;
       let history: ConversationMessage[] = [];
       if (shouldIncludeHistory) {
-        const rawAnswers = await fetchSessionAnswers(targetSessionId);
+        const rawAnswers = await fetchSessionAnswers(targetSessionId, context.userId);
         history = rawAnswers.map((a) => ({
           role: a.role,
           content: a.content,
@@ -113,15 +120,15 @@ export const getContextTool: ToolDefinition<GetContextInput, GetContextOutput> =
         const oppRecord = await fetchOpportunity(String(session.opportunity_id), context.userId);
         if (oppRecord) {
           oppContext = {
-            title: (oppRecord.title as string) || session.opportunity_title,
-            org: (oppRecord.organization as string) || session.opportunity_org,
+            title: (oppRecord.title as string) || (session.opportunity_title as string | undefined),
+            org: (oppRecord.organization as string) || (session.opportunity_org as string | undefined),
             category: (oppRecord.category as string) || undefined,
             requirements: (oppRecord.requirements as string[]) || undefined,
             deadline: (oppRecord.deadline as string) || undefined,
             location: (oppRecord.location as string) || undefined,
             description: (oppRecord.description as string) || undefined,
             award_value: (oppRecord.award_value as string) || undefined,
-            link: (oppRecord.link as string) || session.opportunity_link,
+            link: (oppRecord.link as string) || (session.opportunity_link as string | undefined),
             application_url: (oppRecord.application_url as string) || undefined,
           };
         }
