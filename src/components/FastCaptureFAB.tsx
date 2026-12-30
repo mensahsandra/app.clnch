@@ -16,6 +16,8 @@ import {
   type StoredGoal,
 } from '../services/goalService';
 import { analytics } from '../services/analytics';
+import { persistCaptureRecord } from '../services/workspacePersistence';
+import { savePendingCapture } from '../services/pendingCapture';
 
 export default function FastCaptureFAB() {
   const [modalOpen, setModalOpen] = useState(false);
@@ -124,6 +126,44 @@ export default function FastCaptureFAB() {
     const messageContent = parts.join('\n\n') || 'Captured item into CLNCH workspace.';
 
     await appendSessionMessage(session.id, 'user', messageContent);
+
+    const filesToSend = [...(data.attachedFiles || []), ...(data.screenshots || [])].slice(0, 4);
+    const attachments = await Promise.all(
+      filesToSend.map(
+        (file) =>
+          new Promise<{ name: string; type: string; dataUrl: string }>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () =>
+              resolve({
+                name: file.name,
+                type: file.type || 'application/octet-stream',
+                dataUrl: String(reader.result || ''),
+              });
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+          })
+      )
+    );
+    savePendingCapture(session.id, {
+      why: data.whyNote || data.description,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      sourceUrl: data.link,
+      title: displayTitle,
+    });
+    if (user?.id) {
+      await persistCaptureRecord({
+        userId: user.id,
+        legacyId: `sess-${session.id}`,
+        captureType: data.captureKind === 'screenshot' ? 'screenshot' : data.captureKind === 'document' ? 'document' : 'note',
+        title: displayTitle,
+        sourceUrl: data.link,
+        sourceLabel,
+        rawContent: data.description,
+        userReason: data.whyNote || data.description,
+        sessionId: session.id,
+        fileName: data.attachedFileNames?.[0],
+      });
+    }
 
     const resolveCaptureType = (): CaptureMediaType => {
       if (data.captureKind === 'screenshot' || (data.screenshotPreviews && data.screenshotPreviews.length > 0)) {

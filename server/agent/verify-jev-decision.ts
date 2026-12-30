@@ -242,7 +242,11 @@ async function runStep3Verification() {
   assert(draftResult.status === 'WAITING_FOR_APPROVAL', `Consequential drafting triggers WAITING_FOR_APPROVAL (actual: ${draftResult.status})`);
   assert(Boolean(draftResult.pendingApproval), 'Result contains pendingApproval action object');
   assert(draftResult.pendingApproval?.toolName === 'prepare_action', 'Approval is requested for prepare_action tool');
-  assert(draftResult.pendingApproval?.title.includes('prepare_action'), 'Approval title formatted');
+  assert(
+    Boolean(draftResult.pendingApproval?.title) &&
+      !String(draftResult.pendingApproval?.title).includes('prepare_action'),
+    'Approval title uses the prepared draft, not a raw tool name'
+  );
   assert((draftResult.steps?.length || 0) >= 2, `Recorded execution steps (count: ${draftResult.steps?.length})`);
   assert(draftResult.steps?.[0]?.status === 'UNDERSTANDING', 'First step was UNDERSTANDING');
   assert(draftResult.steps?.[1]?.status === 'PLANNING', 'Second step was PLANNING');

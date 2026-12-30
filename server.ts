@@ -89,6 +89,7 @@ import {
   verifyMetaWebhookSignature,
 } from './server/whatsapp/memoryHandler.ts';
 import { extractSourceDomain, sanitizeSafeHttpUrl } from './shared/opportunityMemory.ts';
+import { fetchActiveCaptureContext, fetchConfirmedUserMemories } from './server/workspace/user-memory.ts';
 
 const PORT = 3000;
 const app = express();
@@ -1597,56 +1598,146 @@ app.post('/api/intelligence', async (req: Request, res: Response): Promise<void>
   }
 });
 
-// 7. Intelligent Agent Inquiry endpoint (Phase 3B - Step 4)
-// USER INPUT -> CLNCH UNDERSTANDS -> INSPECTS CONTEXT -> NATURAL RESPONSE -> CONTEXTUAL ACTIONS -> ARTIFACTS
-app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void> => {
-  const auth = await requireAuthenticatedUser(req, res);
-  if (!auth) return;
+function mapAgentResultForClient(result: Awaited<ReturnType<ClnchAgent['execute']>>) {
+  const pending = result.pendingApproval;
+  if (!pending) return result;
+  const payload = pending.targetPayload || {};
+  return {
+    ...result,
+    pendingApproval: {
+      id: pending.id,
+      actionType: (typeof payload.actionType === 'string' ? payload.actionType : 'draft_answer') as
+        | 'status_change'
+        | 'draft_answer'
+        | 'application_step'
+        | 'checklist_item',
+      title: pending.title,
+      description: pending.description,
+      targetPayload: payload,
+      consequence: pending.consequence,
+      status: 'pending_approval' as const,
+      createdAt: pending.createdAt,
+    },
+  };
+}
 
-  const { inquiry, sessionId, opportunityContext, conversationHistory, currentStage, taskMode, parameters } = req.body || {};
-
+async function runAuthenticatedInquiry(params: {
+  auth: NonNullable<Awaited<ReturnType<typeof requireAuthenticatedUser>>>;
+  req: Request;
+  onProgress?: (event: { stepNumber: number; statusText: string; timestamp: string }) => void;
+}) {
+  const { inquiry, sessionId, opportunityContext, conversationHistory, currentStage, taskMode, parameters } =
+    params.req.body || {};
   if (!inquiry || typeof inquiry !== 'string') {
-    res.status(400).json({ error: 'A valid inquiry string is required.' });
-    return;
+    return { error: 'A valid inquiry string is required.', status: 400 as const };
   }
 
-  const allowedTaskModes = new Set([
-    'auto',
-    'research',
-    'find_opportunities',
-    'find_people',
-    'analyze',
-    'create',
-  ]);
+  const allowedTaskModes = new Set(['auto', 'research', 'find_opportunities', 'find_people', 'analyze', 'create']);
   const rawMode = taskMode ?? parameters?.taskMode;
   const resolvedTaskMode =
     typeof rawMode === 'string' && allowedTaskModes.has(rawMode)
       ? (rawMode as 'auto' | 'research' | 'find_opportunities' | 'find_people' | 'analyze' | 'create')
       : 'auto';
 
-  try {
-    const userId = auth.userId!;
-    const accountId = auth.accountId || userId;
-    const { userProfile, voiceProfile } = auth;
-    const resolvedSessionId = resolveSessionId(req, sessionId);
+  const userId = params.auth.userId!;
+  const accountId = params.auth.accountId || userId;
+  const includeProfileContext = parameters?.includeProfileContext !== false;
+  const includeMemoryContext = parameters?.includeMemoryContext !== false;
+  const resolvedSessionId = resolveSessionId(params.req, sessionId);
+  const opportunityId =
+    opportunityContext && typeof opportunityContext === 'object' && typeof opportunityContext.id === 'string'
+      ? opportunityContext.id
+      : undefined;
 
-    const result = await clnchAgent.execute({
-      inquiry: inquiry.trim(),
-      sessionId: resolvedSessionId,
+  const [confirmedMemories, activeCapture] = await Promise.all([
+    includeMemoryContext ? fetchConfirmedUserMemories(userId) : Promise.resolve([]),
+    fetchActiveCaptureContext({
       userId,
-      accountId,
-      opportunityContext,
-      conversationHistory: Array.isArray(conversationHistory) ? conversationHistory : [],
-      userProfile,
-      voiceProfile,
-      currentStage,
-      taskMode: resolvedTaskMode,
-      parameters,
-    });
+      sessionId: resolvedSessionId,
+      opportunityId,
+    }),
+  ]);
 
-    res.json(result);
+  const whyFromClient =
+    parameters && typeof parameters.captureWhy === 'string' ? parameters.captureWhy.trim() : '';
+  const mergedCapture = activeCapture
+    ? { ...activeCapture, why: activeCapture.why || whyFromClient || undefined }
+    : whyFromClient
+      ? { why: whyFromClient }
+      : null;
+
+  const result = await clnchAgent.execute({
+    inquiry: inquiry.trim(),
+    sessionId: resolvedSessionId,
+    userId,
+    accountId,
+    opportunityContext,
+    conversationHistory: Array.isArray(conversationHistory) ? conversationHistory : [],
+    userProfile: includeProfileContext ? params.auth.userProfile : undefined,
+    voiceProfile: includeProfileContext ? params.auth.voiceProfile : undefined,
+    currentStage,
+    taskMode: resolvedTaskMode,
+    onProgress: params.onProgress,
+    parameters: {
+      ...(parameters && typeof parameters === 'object' ? parameters : {}),
+      includeMemoryContext,
+      confirmedMemories,
+      activeCapture: mergedCapture,
+    },
+  });
+
+  return { result: mapAgentResultForClient(result), status: 200 as const };
+}
+
+// 7. Intelligent Agent Inquiry endpoint (Phase 3B - Step 4)
+// USER INPUT -> CLNCH UNDERSTANDS -> INSPECTS CONTEXT -> NATURAL RESPONSE -> CONTEXTUAL ACTIONS -> ARTIFACTS
+app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
+  try {
+    const outcome = await runAuthenticatedInquiry({ auth, req });
+    if ('error' in outcome) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
+    res.json(outcome.result);
   } catch (err: unknown) {
     sendPaidEndpointError(res, err, 'AGENT_INQUIRY_FAILED', '[CLNCH Agent API] Inquiry execution failed:');
+  }
+});
+
+app.post('/api/agent/inquiry/stream', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const writeEvent = (event: string, data: unknown) => {
+    res.write(`event: ${event}\n`);
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+
+  try {
+    const outcome = await runAuthenticatedInquiry({
+      auth,
+      req,
+      onProgress: (progress) => writeEvent('progress', progress),
+    });
+    if ('error' in outcome) {
+      writeEvent('error', { error: outcome.error });
+      res.end();
+      return;
+    }
+    writeEvent('result', outcome.result);
+    res.end();
+  } catch (err: unknown) {
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
+    writeEvent('error', { error: safeMsg, code: 'AGENT_INQUIRY_FAILED' });
+    res.end();
   }
 });
 

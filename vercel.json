@@ -3,7 +3,8 @@
   "buildCommand": "bun run vercel-build",
   "functions": {
     "api/index.mjs": {
-      "includeFiles": "api/_server.mjs"
+      "includeFiles": "api/_server.mjs",
+      "maxDuration": 60
     }
   },
   "rewrites": [

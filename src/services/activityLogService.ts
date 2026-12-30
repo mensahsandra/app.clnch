@@ -621,13 +621,12 @@ export function getGoals(): GoalRecord[] {
   try {
     const raw = localStorage.getItem(GOALS_STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(GOALS_STORAGE_KEY, JSON.stringify(DEFAULT_GOALS));
-      return DEFAULT_GOALS;
+      return [];
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_GOALS;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return DEFAULT_GOALS;
+    return [];
   }
 }
 
@@ -664,13 +663,12 @@ export function getTasks(): TaskRecord[] {
   try {
     const raw = localStorage.getItem(TASKS_STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(DEFAULT_TASKS));
-      return DEFAULT_TASKS;
+      return [];
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_TASKS;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return DEFAULT_TASKS;
+    return [];
   }
 }
 

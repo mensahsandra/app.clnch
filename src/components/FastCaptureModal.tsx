@@ -53,6 +53,7 @@ export interface CaptureData {
   categoryHints?: string[];
   screenshots?: File[];
   screenshotPreviews?: string[];
+  attachedFiles?: File[];
   captureKind?: CaptureKind;
   whyNote?: string;
   attachedFileNames?: string[];
@@ -638,6 +639,7 @@ export default function FastCaptureModal({
         description: noteSegments.join('\n\n') || undefined,
         categoryHints: resolvedContextLabel ? [resolvedContextLabel] : undefined,
         screenshots: imageFiles.length > 0 ? imageFiles : undefined,
+        attachedFiles: attachedFiles.length > 0 ? attachedFiles : undefined,
         screenshotPreviews: filePreviews
           .map((p) => p.url)
           .filter((u): u is string => Boolean(u)),
