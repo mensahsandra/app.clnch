@@ -104,6 +104,7 @@ const oppCtx = buildContextFromUrlOrSession({
     link: 'https://fellows.example.org/apply',
     description: 'Annual fellowship',
     requirements: [],
+    daysLeft: 12,
   },
 });
 assert(

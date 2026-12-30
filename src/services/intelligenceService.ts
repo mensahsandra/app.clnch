@@ -334,6 +334,7 @@ export async function executeAgentInquiry(
     taskMode?: import('../types/intelligence').ClnchTaskMode;
     parameters?: Record<string, unknown>;
     signal?: AbortSignal;
+    onProgress?: (statusText: string) => void;
   }
 ): Promise<import('../types/intelligence').AgentInquiryResult> {
   const headers = await getAuthHeaders();
@@ -343,19 +344,65 @@ export async function executeAgentInquiry(
       ? (context.parameters.taskMode as import('../types/intelligence').ClnchTaskMode)
       : 'auto');
 
+  const body = JSON.stringify({
+    inquiry,
+    sessionId,
+    opportunityContext: context?.opportunityContext,
+    conversationHistory: context?.conversationHistory,
+    currentStage: context?.currentStage,
+    taskMode: resolvedTaskMode,
+    parameters: context?.parameters,
+  });
+
+  try {
+    const streamResponse = await fetch('/api/agent/inquiry/stream', {
+      method: 'POST',
+      headers,
+      signal: context?.signal,
+      body,
+    });
+
+    if (streamResponse.ok && streamResponse.body) {
+      const reader = streamResponse.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let result: import('../types/intelligence').AgentInquiryResult | null = null;
+      let streamError: string | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+        for (const chunk of chunks) {
+          const eventMatch = chunk.match(/^event:\s*(.+)$/m);
+          const dataMatch = chunk.match(/^data:\s*(.+)$/m);
+          if (!dataMatch) continue;
+          const payload = JSON.parse(dataMatch[1]);
+          if (eventMatch?.[1] === 'progress' && payload?.statusText) {
+            context?.onProgress?.(String(payload.statusText));
+          } else if (eventMatch?.[1] === 'result') {
+            result = payload;
+          } else if (eventMatch?.[1] === 'error') {
+            streamError = payload?.error || 'Agent inquiry failed';
+          }
+        }
+      }
+
+      if (streamError) throw new Error(streamError);
+      if (result) return result;
+    }
+  } catch (err) {
+    if (context?.signal?.aborted) throw err;
+    // Fall through to the JSON endpoint if streaming is unavailable.
+  }
+
   const response = await fetch('/api/agent/inquiry', {
     method: 'POST',
     headers,
     signal: context?.signal,
-    body: JSON.stringify({
-      inquiry,
-      sessionId,
-      opportunityContext: context?.opportunityContext,
-      conversationHistory: context?.conversationHistory,
-      currentStage: context?.currentStage,
-      taskMode: resolvedTaskMode,
-      parameters: context?.parameters,
-    }),
+    body,
   });
 
   if (!response.ok) {
@@ -401,7 +448,7 @@ export function normalizeCategory(raw: string): OpportunityCategory {
 export function extractionToOpportunity(extraction: ExtractionResult): Partial<Opportunity> {
   const days = extraction.deadline
     ? Math.max(0, Math.ceil((new Date(extraction.deadline).getTime() - Date.now()) / 86400000))
-    : 30;
+    : 0;
 
   return {
     title: extraction.title,

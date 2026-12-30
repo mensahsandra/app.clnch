@@ -186,7 +186,9 @@ export default function AboutYouPage() {
             </span>
             <span aria-hidden="true" className="text-slate/40">·</span>
             <span className="text-xs text-slate/60">
-              Updated {new Date(currentSummary.lastGenerated).toLocaleDateString()}
+              {currentSummary.lastGenerated
+                ? `Updated ${new Date(currentSummary.lastGenerated).toLocaleDateString()}`
+                : 'No summary yet'}
             </span>
           </div>
 
@@ -244,7 +246,7 @@ export default function AboutYouPage() {
               />
             ) : (
               <p className="text-sm text-charcoal leading-relaxed whitespace-pre-wrap">
-                {currentSummary.text}
+                {currentSummary.text || 'No summary yet. Add confirmed memories, then write or regenerate a summary from your own facts.'}
               </p>
             )}
 

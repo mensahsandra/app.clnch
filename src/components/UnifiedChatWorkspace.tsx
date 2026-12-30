@@ -46,6 +46,7 @@ import { useAuth } from '../context/AuthContext';
 import { useOnboarding } from '../context/OnboardingContext';
 import { useOpportunities } from '../context/OpportunitiesContext';
 import { useMemory } from '../context/MemoryContext';
+import { takePendingCapture } from '../services/pendingCapture';
 import {
   assessFit,
   prepareAction,
@@ -688,9 +689,11 @@ export default function UnifiedChatWorkspace({
               const isUrl = Boolean(userText.match(/https?:\/\//i));
               setProgressStatus(isUrl ? 'Reading webpage…' : 'Understanding inquiry…');
 
+              const pendingCapture = takePendingCapture(session.id);
               executeAgentInquiry(userText, session.id, {
                 opportunityContext: resolvedOpp
                   ? {
+                      id: resolvedOpp.id,
                       title: resolvedOpp.title,
                       org: resolvedOpp.org,
                       category: resolvedOpp.category,
@@ -701,6 +704,15 @@ export default function UnifiedChatWorkspace({
                     }
                   : undefined,
                 currentStage: session.current_stage,
+                parameters: {
+                  includeProfileContext,
+                  includeMemoryContext,
+                  captureWhy: pendingCapture?.why || resolvedOpp?.originalCaptureNote,
+                  attachments: pendingCapture?.attachments,
+                },
+                onProgress: (statusText) => {
+                  if (isMounted) setProgressStatus(statusText);
+                },
               })
                 .then((res) => {
                   if (!isMounted) return;
@@ -1398,8 +1410,12 @@ export default function UnifiedChatWorkspace({
         conversationHistory: historySnapshot,
         currentStage: stage,
         taskMode: effectiveTaskMode,
-        parameters: contextParams,
+        parameters: {
+          ...contextParams,
+          captureWhy: opportunity?.originalCaptureNote || opportunity?.userNotes,
+        },
         signal: controller.signal,
+        onProgress: (statusText) => setProgressStatus(statusText),
       });
 
       lastFailedRequestRef.current = null;
@@ -1792,6 +1808,7 @@ export default function UnifiedChatWorkspace({
           taskMode,
           parameters: contextParams,
           signal: controller.signal,
+          onProgress: (statusText) => setProgressStatus(statusText),
         });
 
         const assistantMsg: UnifiedChatMessage = {
