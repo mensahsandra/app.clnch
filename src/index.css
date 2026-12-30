@@ -447,211 +447,82 @@ input.auth-form-input:-webkit-autofill,
 input.auth-form-input:-webkit-autofill:hover,
 input.auth-form-input:-webkit-autofill:focus,
 input.auth-form-input:-webkit-autofill:active {
-  -webkit-box-shadow: 0 0 0 1000px #fffdf9 inset !important;
-  -webkit-text-fill-color: #222222 !important;
-  caret-color: #222222;
+  -webkit-box-shadow: 0 0 0 1000px rgba(10, 18, 16, 0.96) inset !important;
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #ffffff;
 }
 
-/* ── Auth sticker scene ───────────────────────────────── */
-.auth-sticker-scene {
-  --auth-px: 0;
-  --auth-py: 0;
+/* ── Auth sticker wallpaper ───────────────────────────── */
+.auth-wallpaper {
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  background:
-    radial-gradient(1200px 700px at 12% 8%, rgba(255, 255, 255, 0.92), transparent 55%),
-    radial-gradient(900px 640px at 88% 18%, rgba(244, 115, 22, 0.10), transparent 52%),
-    radial-gradient(800px 560px at 78% 88%, rgba(20, 120, 140, 0.08), transparent 50%),
-    #f6f1e8;
+  background: #1b446c;
 }
 
-.auth-sticker-wash {
+.auth-wallpaper-sticker {
   position: absolute;
-  border-radius: 999px;
-  filter: blur(40px);
-  opacity: 0.7;
-}
-
-.auth-sticker-wash-a {
-  width: 280px;
-  height: 280px;
-  right: 8%;
-  top: 12%;
-  background: rgba(244, 115, 22, 0.16);
-}
-
-.auth-sticker-wash-b {
-  width: 240px;
-  height: 240px;
-  right: 22%;
-  bottom: 16%;
-  background: rgba(0, 102, 214, 0.10);
-}
-
-.auth-sticker-grain {
-  position: absolute;
-  inset: 0;
-  opacity: 0.18;
-  background-image:
-    radial-gradient(rgba(80, 64, 48, 0.18) 0.6px, transparent 0.7px);
-  background-size: 7px 7px;
-}
-
-.auth-sticker-desktop {
-  display: none;
-}
-
-.auth-sticker-mobile {
-  display: block;
-  position: absolute;
-  top: 58px;
   left: 0;
-  right: 0;
-  height: 128px;
+  top: 0;
+  opacity: 0.74;
+  transform-origin: center center;
+  transition: opacity 160ms ease;
+  will-change: transform, opacity;
 }
 
-.auth-sticker-trail,
-.auth-sticker-trail-mobile {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.auth-sticker-float {
-  position: absolute;
-  transform:
-    translate3d(
-      calc(var(--auth-px) * var(--depth, 8px)),
-      calc(var(--auth-py) * var(--depth, 8px)),
-      0
-    )
-    rotate(var(--rot, 0deg));
-  animation: auth-sticker-bob 7.5s ease-in-out infinite;
-  animation-delay: var(--delay, 0s);
-  filter: drop-shadow(0 10px 16px rgba(70, 48, 28, 0.12));
-  will-change: transform;
-}
-
-.auth-sticker-img {
+.auth-wallpaper-sticker img,
+.auth-wallpaper-plane img {
   display: block;
   width: 100%;
   height: auto;
-  image-rendering: auto;
 }
 
-.auth-sticker-img-wordmark {
-  opacity: 0.88;
+.auth-wallpaper-sticker-inner {
+  width: 100%;
+  height: 100%;
+  transform-origin: center center;
+  transition: transform 180ms ease;
 }
 
-.auth-sticker-wordmark {
-  top: 11%;
-  right: 14%;
-  width: 132px;
+.auth-wallpaper-sticker.is-hot {
+  opacity: 1;
+  z-index: 2;
 }
 
-.auth-sticker-folder {
-  left: 8%;
-  bottom: 22%;
-  width: 138px;
+.auth-wallpaper-sticker.is-hot .auth-wallpaper-sticker-inner {
+  animation: auth-wallpaper-wiggle 460ms ease;
 }
 
-.auth-sticker-board {
-  left: 34%;
-  top: 38%;
-  width: 156px;
-}
-
-.auth-sticker-education {
-  right: 10%;
-  bottom: 24%;
-  width: 158px;
-}
-
-.auth-sticker-caption {
+.auth-wallpaper-plane {
   position: absolute;
-  left: 10%;
-  right: 16%;
-  top: 22%;
-  margin: 0;
-  color: rgba(54, 42, 32, 0.62);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  line-height: 1.45;
+  left: 0;
+  top: 0;
+  width: 54px;
+  z-index: 3;
+  opacity: 1;
+  transform-origin: center center;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.28));
+  will-change: transform;
 }
 
-.auth-sticker-caption span {
-  display: block;
-  color: rgba(54, 42, 32, 0.42);
-  font-weight: 500;
-}
-
-.auth-sticker-mobile-folder {
-  left: 8%;
-  top: 58px;
-  width: 68px;
-}
-
-.auth-sticker-mobile-board {
-  left: 39%;
-  top: 52px;
-  width: 74px;
-}
-
-.auth-sticker-mobile-education {
-  right: 8%;
-  top: 56px;
-  width: 76px;
-}
-
-@keyframes auth-sticker-bob {
-  0%, 100% {
-    transform:
-      translate3d(
-        calc(var(--auth-px) * var(--depth, 8px)),
-        calc(var(--auth-py) * var(--depth, 8px)),
-        0
-      )
-      rotate(var(--rot, 0deg));
-  }
-  50% {
-    transform:
-      translate3d(
-        calc(var(--auth-px) * var(--depth, 8px)),
-        calc(var(--auth-py) * var(--depth, 8px) - 8px),
-        0
-      )
-      rotate(calc(var(--rot, 0deg) + 1.4deg));
-  }
-}
-
-@media (min-width: 1024px) {
-  .auth-sticker-desktop {
-    display: block;
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 50%;
-  }
-
-  .auth-sticker-mobile {
-    display: none;
-  }
-}
-
-.auth-sticker-scene.is-static .auth-sticker-float {
-  animation: none;
-  transform: rotate(var(--rot, 0deg));
+@keyframes auth-wallpaper-wiggle {
+  0% { transform: translateY(0) scale(1) rotate(0deg); }
+  35% { transform: translateY(-6px) scale(1.14) rotate(-6deg); }
+  70% { transform: translateY(-3px) scale(1.1) rotate(5deg); }
+  100% { transform: translateY(-4px) scale(1.12) rotate(0deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .auth-sticker-float {
+  .auth-wallpaper-sticker,
+  .auth-wallpaper-sticker-inner {
+    transition: none;
     animation: none !important;
-    transform: rotate(var(--rot, 0deg)) !important;
+  }
+
+  .auth-wallpaper-sticker.is-hot .auth-wallpaper-sticker-inner {
+    animation: none !important;
+    transform: none;
   }
 }
 

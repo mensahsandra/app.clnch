@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 const STICKERS = {
   plane: {
@@ -33,48 +33,81 @@ const STICKERS = {
   },
 } as const;
 
-type StickerKey = keyof typeof STICKERS;
+type StickerKind = keyof typeof STICKERS;
+const KINDS: StickerKind[] = ['plane', 'wordmark', 'board', 'folder', 'education'];
 
-function StickerImg({
-  name,
-  className,
-  eager = false,
-}: {
-  name: StickerKey;
-  className?: string;
-  eager?: boolean;
-}) {
-  const asset = STICKERS[name];
-  return (
-    <picture>
-      <source srcSet={asset.webp} type="image/webp" />
-      <img
-        src={asset.png}
-        alt=""
-        width={asset.width}
-        height={asset.height}
-        decoding="async"
-        loading={eager ? 'eager' : 'lazy'}
-        draggable={false}
-        className={className}
-      />
-    </picture>
+type Tile = {
+  id: string;
+  kind: StickerKind;
+  x: number;
+  y: number;
+  size: number;
+  rot: number;
+};
+
+function hash(n: number) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function buildTiles(width: number, height: number): Tile[] {
+  const cell = width < 640 ? 64 : width < 1024 ? 78 : 86;
+  const cols = Math.ceil(width / cell) + 2;
+  const rows = Math.ceil(height / cell) + 2;
+  const tiles: Tile[] = [];
+
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const i = row * cols + col;
+      const kind = KINDS[i % KINDS.length];
+      const jitterX = (hash(i + 1) - 0.5) * cell * 0.28;
+      const jitterY = (hash(i + 9) - 0.5) * cell * 0.28;
+      const size =
+        kind === 'wordmark'
+          ? cell * 0.7
+          : kind === 'plane'
+            ? cell * 0.52
+            : cell * 0.58;
+      tiles.push({
+        id: `${row}-${col}`,
+        kind,
+        x: col * cell + (row % 2) * cell * 0.5 - cell * 0.4 + jitterX,
+        y: row * cell - cell * 0.35 + jitterY,
+        size,
+        rot: (hash(i + 21) - 0.5) * 32,
+      });
+    }
+  }
+  return tiles;
+}
+
+function isInteractiveTarget(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest('a, button, input, textarea, select, label, [role="tab"], [role="button"]')
   );
 }
 
-const DESKTOP_PATH =
-  'M108 548 C 168 500, 214 448, 268 412 C 332 368, 378 392, 428 338 C 486 276, 534 292, 618 228';
-const MOBILE_PATH =
-  'M42 34 C 96 18, 138 46, 180 28 C 226 10, 274 40, 322 22';
-
 /**
- * Calm illustrated backdrop for login / register.
- * Stickers stay in the decorative field (right scene on desktop, top band on mobile)
- * so they never sit behind the form controls.
+ * WhatsApp-style sticker wallpaper for the login/register background.
+ * Tiles scale with the viewport. The paper airplane hops between stickers
+ * unless the user prefers reduced motion.
  */
 export default function AuthStickerBackground() {
   const rootRef = useRef<HTMLDivElement>(null);
+  const planeRef = useRef<HTMLDivElement>(null);
+  const tilesRef = useRef<Tile[]>([]);
+  const hotIdRef = useRef<string | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [hotId, setHotId] = useState<string | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+
+  const tiles = useMemo(
+    () => (size.width && size.height ? buildTiles(size.width, size.height) : []),
+    [size.width, size.height]
+  );
+  tilesRef.current = tiles;
+  hotIdRef.current = hotId;
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -85,136 +118,181 @@ export default function AuthStickerBackground() {
   }, []);
 
   useEffect(() => {
-    if (reducedMotion) return;
     const root = rootRef.current;
     if (!root) return;
-
-    const onMove = (event: PointerEvent) => {
+    const measure = () => {
       const rect = root.getBoundingClientRect();
-      const x = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
-      const y = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
-      root.style.setProperty('--auth-px', x.toFixed(3));
-      root.style.setProperty('--auth-py', y.toFixed(3));
+      setSize({ width: Math.round(rect.width), height: Math.round(rect.height) });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const hitTest = (clientX: number, clientY: number) => {
+      const root = rootRef.current;
+      if (!root) return null;
+      const rect = root.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      let best: { id: string; dist: number } | null = null;
+      for (const tile of tilesRef.current) {
+        const dx = x - tile.x;
+        const dy = y - tile.y;
+        const radius = tile.size * 0.55;
+        const dist = dx * dx + dy * dy;
+        if (dist <= radius * radius && (!best || dist < best.dist)) {
+          best = { id: tile.id, dist };
+        }
+      }
+      return best?.id ?? null;
     };
 
-    window.addEventListener('pointermove', onMove, { passive: true });
-    return () => window.removeEventListener('pointermove', onMove);
-  }, [reducedMotion]);
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      if (isInteractiveTarget(event.target)) {
+        setHotId(null);
+        return;
+      }
+      setHotId(hitTest(event.clientX, event.clientY));
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') return;
+      if (isInteractiveTarget(event.target)) return;
+      const id = hitTest(event.clientX, event.clientY);
+      if (!id) return;
+      setHotId(id);
+      window.setTimeout(() => {
+        setHotId((current) => (current === id ? null : current));
+      }, 700);
+    };
+
+    const onPointerLeave = () => setHotId(null);
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointerleave', onPointerLeave);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerleave', onPointerLeave);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    const plane = planeRef.current;
+    if (!plane || tiles.length < 2) return;
+
+    const band = Math.max(56, size.height / 7);
+    const stops = tiles
+      .filter((tile) => tile.x > 24 && tile.y > 24 && tile.x < size.width - 24 && tile.y < size.height - 24)
+      .sort((a, b) => {
+        const rowA = Math.floor(a.y / band);
+        const rowB = Math.floor(b.y / band);
+        if (rowA !== rowB) return rowA - rowB;
+        return rowA % 2 === 0 ? a.x - b.x : b.x - a.x;
+      });
+    if (stops.length < 2) return;
+
+    let frame = 0;
+    let stopIndex = 0;
+    let targetIndex = 1;
+    let phase: 'pause' | 'fly' = 'pause';
+    let phaseStart = performance.now();
+    const pauseMs = 680;
+    const flyMs = 860;
+
+    const place = (x: number, y: number, rot: number) => {
+      plane.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) rotate(${rot}deg)`;
+    };
+
+    const tick = (now: number) => {
+      const from = stops[stopIndex];
+      const to = stops[targetIndex];
+      const elapsed = now - phaseStart;
+
+      if (phase === 'pause') {
+        place(from.x, from.y, from.rot);
+        if (elapsed >= pauseMs) {
+          phase = 'fly';
+          phaseStart = now;
+        }
+      } else {
+        const t = Math.min(1, elapsed / flyMs);
+        const ease = t * t * (3 - 2 * t);
+        const cx = (from.x + to.x) / 2;
+        const cy = Math.min(from.y, to.y) - 36;
+        const x = (1 - ease) * (1 - ease) * from.x + 2 * (1 - ease) * ease * cx + ease * ease * to.x;
+        const y = (1 - ease) * (1 - ease) * from.y + 2 * (1 - ease) * ease * cy + ease * ease * to.y;
+        const rot = Math.atan2(to.y - from.y, to.x - from.x) * (180 / Math.PI);
+        place(x, y, rot);
+        if (t >= 1) {
+          stopIndex = targetIndex;
+          targetIndex = (stopIndex + 1) % stops.length;
+          phase = 'pause';
+          phaseStart = now;
+        }
+      }
+      frame = requestAnimationFrame(tick);
+    };
+
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [reducedMotion, tiles, size.width, size.height]);
 
   return (
-    <div
-      ref={rootRef}
-      className={`auth-sticker-scene${reducedMotion ? ' is-static' : ''}`}
-      aria-hidden="true"
-    >
-      <div className="auth-sticker-wash auth-sticker-wash-a" />
-      <div className="auth-sticker-wash auth-sticker-wash-b" />
-      <div className="auth-sticker-grain" />
+    <div ref={rootRef} className="auth-wallpaper" aria-hidden="true">
+      {tiles.map((tile) => {
+        const asset = STICKERS[tile.kind];
+        const hot = hotId === tile.id;
+        return (
+          <div
+            key={tile.id}
+            className={`auth-wallpaper-sticker${hot ? ' is-hot' : ''}`}
+            style={
+              {
+                width: tile.size,
+                height: tile.size * (asset.height / asset.width),
+                transform: `translate3d(${tile.x - tile.size / 2}px, ${tile.y - (tile.size * (asset.height / asset.width)) / 2}px, 0) rotate(${tile.rot}deg)`,
+              } as CSSProperties
+            }
+          >
+            <div className="auth-wallpaper-sticker-inner">
+              <picture>
+                <source srcSet={asset.webp} type="image/webp" />
+                <img
+                  src={asset.png}
+                  alt=""
+                  width={asset.width}
+                  height={asset.height}
+                  decoding="async"
+                  draggable={false}
+                />
+              </picture>
+            </div>
+          </div>
+        );
+      })}
 
-      <div className="auth-sticker-desktop">
-        <svg className="auth-sticker-trail" viewBox="0 0 720 820" fill="none">
-          <path
-            d={DESKTOP_PATH}
-            stroke="rgba(196, 92, 38, 0.28)"
-            strokeWidth="2.2"
-            strokeDasharray="3 11"
-            strokeLinecap="round"
-          />
-          {reducedMotion ? (
-            <image
-              href={STICKERS.plane.png}
-              x="392"
-              y="300"
-              width="76"
-              height="56"
-              transform="rotate(-18 430 328)"
+      {!reducedMotion && (
+        <div ref={planeRef} className="auth-wallpaper-plane">
+          <picture>
+            <source srcSet={STICKERS.plane.webp} type="image/webp" />
+            <img
+              src={STICKERS.plane.png}
+              alt=""
+              width={STICKERS.plane.width}
+              height={STICKERS.plane.height}
+              decoding="async"
+              draggable={false}
             />
-          ) : (
-            <g>
-              <image href={STICKERS.plane.png} x="-38" y="-28" width="76" height="56" />
-              <animateMotion dur="16s" repeatCount="indefinite" rotate="auto" path={DESKTOP_PATH} />
-            </g>
-          )}
-        </svg>
-
-        <div
-          className="auth-sticker-float auth-sticker-wordmark"
-          style={{ '--depth': '6px', '--rot': '-8deg', '--delay': '0s' } as CSSProperties}
-        >
-          <StickerImg name="wordmark" className="auth-sticker-img auth-sticker-img-wordmark" eager />
+          </picture>
         </div>
-
-        <div
-          className="auth-sticker-float auth-sticker-folder"
-          style={{ '--depth': '14px', '--rot': '-7deg', '--delay': '0.2s' } as CSSProperties}
-        >
-          <StickerImg name="folder" className="auth-sticker-img" eager />
-        </div>
-
-        <div
-          className="auth-sticker-float auth-sticker-board"
-          style={{ '--depth': '10px', '--rot': '4deg', '--delay': '0.8s' } as CSSProperties}
-        >
-          <StickerImg name="board" className="auth-sticker-img" eager />
-        </div>
-
-        <div
-          className="auth-sticker-float auth-sticker-education"
-          style={{ '--depth': '16px', '--rot': '-3deg', '--delay': '1.3s' } as CSSProperties}
-        >
-          <StickerImg name="education" className="auth-sticker-img" eager />
-        </div>
-
-        <p className="auth-sticker-caption">
-          Capture an opportunity.
-          <span>Carry your context forward.</span>
-        </p>
-      </div>
-
-      <div className="auth-sticker-mobile">
-        <svg className="auth-sticker-trail-mobile" viewBox="0 0 360 120" fill="none">
-          <path
-            d={MOBILE_PATH}
-            stroke="rgba(196, 92, 38, 0.3)"
-            strokeWidth="1.8"
-            strokeDasharray="2.5 8"
-            strokeLinecap="round"
-          />
-          {reducedMotion ? (
-            <image
-              href={STICKERS.plane.png}
-              x="168"
-              y="8"
-              width="48"
-              height="35"
-              transform="rotate(-16 192 26)"
-            />
-          ) : (
-            <g>
-              <image href={STICKERS.plane.png} x="-24" y="-18" width="48" height="35" />
-              <animateMotion dur="12s" repeatCount="indefinite" rotate="auto" path={MOBILE_PATH} />
-            </g>
-          )}
-        </svg>
-        <div
-          className="auth-sticker-float auth-sticker-mobile-folder"
-          style={{ '--depth': '0px', '--rot': '-8deg', '--delay': '0s' } as CSSProperties}
-        >
-          <StickerImg name="folder" className="auth-sticker-img" eager />
-        </div>
-        <div
-          className="auth-sticker-float auth-sticker-mobile-board"
-          style={{ '--depth': '0px', '--rot': '5deg', '--delay': '0.6s' } as CSSProperties}
-        >
-          <StickerImg name="board" className="auth-sticker-img" eager />
-        </div>
-        <div
-          className="auth-sticker-float auth-sticker-mobile-education"
-          style={{ '--depth': '0px', '--rot': '-4deg', '--delay': '1s' } as CSSProperties}
-        >
-          <StickerImg name="education" className="auth-sticker-img" eager />
-        </div>
-      </div>
+      )}
     </div>
   );
 }
