@@ -20,7 +20,8 @@
     "test:web:live": "tsx server/web/verify-web-live.ts --live",
     "test:stage0": "tsx server/verify-stage0-security.ts",
     "test:suggestions": "tsx server/agent/verify-contextual-suggestions.ts",
-    "test:onboarding": "tsx server/verify-onboarding-persistence.ts"
+    "test:onboarding": "tsx server/verify-onboarding-persistence.ts",
+    "test:evaluation": "tsx server/verify-opportunity-evaluation.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

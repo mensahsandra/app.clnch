@@ -11,6 +11,12 @@ describe("classifyClipboard", () => {
     expect(result.isSecret).toBe(false);
   });
 
+  it("detects job and career URLs as opportunities", () => {
+    const result = classifyClipboard("https://boards.greenhouse.io/acme/jobs/123");
+    expect(result.tags).toContain("opportunity");
+    expect(result.kind).toBe("opportunity");
+  });
+
   it("matches scholarship and grant keywords", () => {
     const result = classifyClipboard("Fulbright scholarship application opens in March");
     expect(result.matched).toBe(true);
