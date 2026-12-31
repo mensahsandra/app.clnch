@@ -1133,6 +1133,45 @@ app.post(
 );
 
 app.post(
+  '/api/opportunities/check-deadline',
+  opportunityEvaluateLimiter,
+  async (req: Request, res: Response): Promise<void> => {
+    const auth = await requireAuthenticatedUser(req, res);
+    if (!auth) return;
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!url) {
+      res.status(400).json({ error: 'An official URL is required.' });
+      return;
+    }
+    const urlCheck = validateTargetUrl(url);
+    if (!urlCheck.valid) {
+      res.status(400).json({ error: urlCheck.error, code: urlCheck.code });
+      return;
+    }
+    try {
+      const retrieved = await routeWebIntelligence({
+        url,
+        userId: auth.userId!,
+        accountId: auth.accountId || auth.userId!,
+        sessionId: resolveSessionId(req, req.body?.sessionId),
+        feature: 'web_retrieval',
+        allowFallback: true,
+      });
+      const text = (retrieved.content || '').trim();
+      const deadlineHint = text.match(/.{0,80}(deadline|due date|closes|apply by).{0,80}/i);
+      res.json({
+        written: false,
+        url,
+        excerpt: deadlineHint?.[0] || text.slice(0, 400) || null,
+        retrievedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      sendPaidEndpointError(res, err, 'DEADLINE_CHECK_FAILED', '[CLNCH Tracker] Deadline check failed:');
+    }
+  },
+);
+
+app.post(
   '/api/opportunities/evaluations',
   opportunityEvaluateLimiter,
   async (req: Request, res: Response): Promise<void> => {

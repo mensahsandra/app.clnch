@@ -13,10 +13,13 @@ import {
   getSession,
   insertItem,
   isSupabaseConfigured,
+  listDueSoon,
   listItems,
+  saveTrackerFromEvaluation,
   signInWithPassword,
   signOut,
   supabase,
+  type DueSoonItem,
 } from "./lib/supabase";
 import {
   loadLocalItems,
@@ -73,6 +76,7 @@ export default function App() {
   const [evaluationResult, setEvaluationResult] = useState<EvaluateResponse | null>(null);
   const [evalNotes, setEvalNotes] = useState("");
   const [evalReason, setEvalReason] = useState("");
+  const [dueSoon, setDueSoon] = useState<DueSoonItem[]>([]);
 
   const persistPrefs = useCallback(async (next: DesktopPrefs) => {
     setPrefs(next);
@@ -119,6 +123,11 @@ export default function App() {
         setUserEmail(null);
       }
       await refreshItems();
+      try {
+        setDueSoon(await listDueSoon());
+      } catch {
+        setDueSoon([]);
+      }
     })();
     return () => {
       cancelled = true;
@@ -322,6 +331,19 @@ export default function App() {
       setEvaluationResult(null);
       setEvalNotes("");
       await refreshItems();
+      if (userEmail) {
+        try {
+          await saveTrackerFromEvaluation({
+            organisation: "From desktop capture",
+            programme: (evaluationResult.retrievedText || pending.content).slice(0, 80),
+            reason: evalReason || pending.classification.suggestedReason,
+            url: evaluationResult.sourceUrl,
+          });
+          setDueSoon(await listDueSoon());
+        } catch {
+          /* tracker save is optional if migration 020 is not applied yet */
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the evaluation.");
     } finally {
@@ -405,6 +427,7 @@ export default function App() {
         monitoring={monitoring}
         signedInEmail={userEmail}
         items={items}
+        dueSoon={dueSoon}
         status={status}
         reasonCardVisible={Boolean(pending || sensitiveNotice)}
         onExpand={() => {

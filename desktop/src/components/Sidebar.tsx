@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import type { DockEdge, SavedItem } from "../lib/types";
+import type { DueSoonItem } from "../lib/supabase";
 import {
   beginWindowDrag,
   endWindowDrag,
@@ -13,6 +14,7 @@ interface SidebarProps {
   monitoring: boolean;
   signedInEmail: string | null;
   items: SavedItem[];
+  dueSoon: DueSoonItem[];
   status: string | null;
   onExpand: () => void;
   onCollapse: () => void;
@@ -44,6 +46,7 @@ export default function Sidebar({
   monitoring,
   signedInEmail,
   items,
+  dueSoon,
   status,
   onExpand,
   onCollapse,
@@ -163,6 +166,22 @@ export default function Sidebar({
       <div className="min-h-0 flex-1 overflow-auto px-3 py-2">
         {children}
         {status && <p className="mb-2 text-xs text-[var(--muted)]">{status}</p>}
+        {dueSoon.length > 0 && (
+          <div className="mb-3">
+            <p className="mb-2 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
+              Due soon
+            </p>
+            <ul className="space-y-1">
+              {dueSoon.map((item) => (
+                <li key={item.id} className="text-xs">
+                  <span className="font-medium">{item.organisation}</span>
+                  <span className="text-[var(--muted)]"> · {item.date || "date not found"}</span>
+                  <div className="text-[var(--muted)]">{item.nextAction}</div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <p className="mb-2 text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
           Saved items
         </p>

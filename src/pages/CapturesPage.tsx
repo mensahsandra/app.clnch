@@ -49,6 +49,7 @@ import CaptureTimelineCard, {
 } from '../components/CaptureTimelineCard';
 import ThreadsWorkspaceView from '../components/ThreadsWorkspaceView';
 import CaptureDetailModal from '../components/CaptureDetailModal';
+import OpportunityTrackerPage from './OpportunityTrackerPage';
 import type { ApplicationSession } from '../types';
 
 type FilterTabId = 'all' | 'links' | 'screenshots' | 'documents' | 'notes' | 'conversations';
@@ -147,9 +148,12 @@ export default function CapturesPage() {
 
   const [sessions, setSessions] = useState<ApplicationSession[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(true);
-  const [workspaceTab, setWorkspaceTab] = useState<'captures' | 'threads'>(() =>
-    searchParams.get('tab') === 'threads' ? 'threads' : 'captures'
-  );
+  const [workspaceTab, setWorkspaceTab] = useState<'captures' | 'opportunities' | 'threads'>(() => {
+    const tab = searchParams.get('tab');
+    if (tab === 'threads') return 'threads';
+    if (tab === 'opportunities') return 'opportunities';
+    return 'captures';
+  });
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(() =>
     searchParams.get('thread')
   );
@@ -602,14 +606,15 @@ export default function CapturesPage() {
     });
   };
 
-  const switchWorkspaceTab = (nextTab: 'captures' | 'threads') => {
+  const switchWorkspaceTab = (nextTab: 'captures' | 'opportunities' | 'threads') => {
     setWorkspaceTab(nextTab);
     const nextParams = new URLSearchParams(searchParams);
-    if (nextTab === 'threads') {
-      nextParams.set('tab', 'threads');
-    } else {
+    if (nextTab === 'captures') {
       nextParams.delete('tab');
       nextParams.delete('thread');
+    } else {
+      nextParams.set('tab', nextTab);
+      if (nextTab !== 'threads') nextParams.delete('thread');
     }
     setSearchParams(nextParams, { replace: true });
   };
@@ -670,16 +675,16 @@ export default function CapturesPage() {
             <button
               type="button"
               role="tab"
-              aria-selected={workspaceTab === 'threads'}
-              onClick={() => switchWorkspaceTab('threads')}
+              aria-selected={workspaceTab === 'opportunities'}
+              onClick={() => switchWorkspaceTab('opportunities')}
               className={`inline-flex items-center gap-2 px-4 py-2 text-[14px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                workspaceTab === 'threads'
+                workspaceTab === 'opportunities'
                   ? 'rounded-xl bg-cream-fill text-charcoal font-semibold border border-sage-accent/45 shadow-2xs'
                   : 'rounded-xl bg-card-white border border-card-border text-body font-medium hover:bg-cream-fill/60 shadow-2xs'
               }`}
             >
-              <Share2 className={`w-4 h-4 flex-shrink-0 ${workspaceTab === 'threads' ? 'text-primary' : ''}`} strokeWidth={1.85} />
-              <span>Threads</span>
+              <Share2 className={`w-4 h-4 flex-shrink-0 ${workspaceTab === 'opportunities' ? 'text-primary' : ''}`} strokeWidth={1.85} />
+              <span>Opportunities</span>
             </button>
           </div>
 
@@ -693,6 +698,8 @@ export default function CapturesPage() {
                 placeholder={
                   workspaceTab === 'threads'
                     ? 'Find a thread, goal or project...'
+                    : workspaceTab === 'opportunities'
+                    ? 'Search opportunities...'
                     : 'Find a capture, or describe what you remember...'
                 }
                 aria-label={
@@ -716,7 +723,16 @@ export default function CapturesPage() {
           </div>
         </div>
 
-        {workspaceTab === 'threads' ? (
+        {workspaceTab === 'opportunities' ? (
+          <OpportunityTrackerPage embedded />
+        ) : workspaceTab === 'threads' ? (
+          <>
+            <p className="mb-3 rounded-lg border border-card-border bg-card-white px-3 py-2 text-sm text-slate">
+              Threads are deprecated in this workspace. Existing thread data is still here and was not deleted.
+              <button type="button" className="ml-2 text-primary" onClick={() => switchWorkspaceTab('opportunities')}>
+                Open Opportunities
+              </button>
+            </p>
           <ThreadsWorkspaceView
             userId={user?.id}
             threads={searchResults.matchedThreads}
@@ -740,6 +756,7 @@ export default function CapturesPage() {
             onThreadRenamed={handleThreadRenamed}
             onSwitchToCaptures={() => switchWorkspaceTab('captures')}
           />
+          </>
         ) : (
           <>
             {/* Editorial Tagline + Dashed Paper Plane Flourish */}
