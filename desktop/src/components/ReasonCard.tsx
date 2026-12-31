@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { previewText } from "../lib/rules";
+import { isOpportunityCapture, previewText } from "../lib/rules";
 import type { PendingCapture } from "../lib/types";
 
 const AUTO_DISMISS_MS = 20_000;
@@ -10,6 +10,9 @@ interface ReasonCardProps {
   error: string | null;
   onSave: (reason: string) => void;
   onSkip: () => void;
+  signedIn: boolean;
+  evaluating: boolean;
+  onEvaluate?: (reason: string) => void;
 }
 
 export default function ReasonCard({
@@ -18,7 +21,13 @@ export default function ReasonCard({
   error,
   onSave,
   onSkip,
+  signedIn,
+  evaluating,
+  onEvaluate,
 }: ReasonCardProps) {
+  const canEvaluate =
+    Boolean(onEvaluate) &&
+    isOpportunityCapture(pending.classification, pending.content);
   const [reason, setReason] = useState(pending.classification.suggestedReason);
   const [remaining, setRemaining] = useState(AUTO_DISMISS_MS);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -131,6 +140,16 @@ export default function ReasonCard({
           Skip
         </button>
       </div>
+      {canEvaluate && (
+        <button
+          type="button"
+          disabled={!reason.trim() || !signedIn || evaluating}
+          onClick={() => onEvaluate?.(reason.trim())}
+          className="mt-2 w-full rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm disabled:opacity-50"
+        >
+          {evaluating ? "Evaluating…" : signedIn ? "Evaluate fit" : "Sign in to evaluate fit"}
+        </button>
+      )}
     </section>
   );
 }

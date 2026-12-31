@@ -1,16 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import EvaluationPanel from "./components/EvaluationPanel";
 import ReasonCard from "./components/ReasonCard";
 import Sidebar from "./components/Sidebar";
+import {
+  evaluateOpportunity,
+  saveAcceptedEvaluation,
+  type EvaluateResponse,
+} from "./lib/evaluate";
 import { classifyClipboard, classifyImage } from "./lib/rules";
 import {
   deleteItem,
   getSession,
   insertItem,
   isSupabaseConfigured,
+  listDueSoon,
   listItems,
+  saveTrackerFromEvaluation,
   signInWithPassword,
   signOut,
   supabase,
+  type DueSoonItem,
 } from "./lib/supabase";
 import {
   loadLocalItems,
@@ -63,6 +72,11 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
+  const [evaluationResult, setEvaluationResult] = useState<EvaluateResponse | null>(null);
+  const [evalNotes, setEvalNotes] = useState("");
+  const [evalReason, setEvalReason] = useState("");
+  const [dueSoon, setDueSoon] = useState<DueSoonItem[]>([]);
 
   const persistPrefs = useCallback(async (next: DesktopPrefs) => {
     setPrefs(next);
@@ -109,6 +123,11 @@ export default function App() {
         setUserEmail(null);
       }
       await refreshItems();
+      try {
+        setDueSoon(await listDueSoon());
+      } catch {
+        setDueSoon([]);
+      }
     })();
     return () => {
       cancelled = true;
@@ -273,6 +292,65 @@ export default function App() {
     await refreshItems();
   };
 
+  const handleEvaluate = async (reason: string) => {
+    if (!pending) return;
+    setEvaluating(true);
+    setError(null);
+    setEvalReason(reason);
+    try {
+      const urlMatch = pending.content.match(/\bhttps?:\/\/[^\s<>"']+/i);
+      const result = await evaluateOpportunity({
+        reason,
+        content: pending.content,
+        sourceUrl: urlMatch?.[0],
+      });
+      setEvaluationResult(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Evaluation failed.");
+    } finally {
+      setEvaluating(false);
+    }
+  };
+
+  const handleAcceptEvaluation = async () => {
+    if (!pending || !evaluationResult) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await saveAcceptedEvaluation({
+        reason: evalReason || pending.classification.suggestedReason,
+        content: evaluationResult.retrievedText || pending.content,
+        source: pending.source,
+        tags: pending.classification.tags,
+        sourceUrl: evaluationResult.sourceUrl,
+        contentHash: evaluationResult.contentHash,
+        evaluation: evaluationResult.evaluation,
+        userEdits: evalNotes.trim() ? { notes: evalNotes.trim() } : undefined,
+      });
+      setPending(null);
+      setEvaluationResult(null);
+      setEvalNotes("");
+      await refreshItems();
+      if (userEmail) {
+        try {
+          await saveTrackerFromEvaluation({
+            organisation: "From desktop capture",
+            programme: (evaluationResult.retrievedText || pending.content).slice(0, 80),
+            reason: evalReason || pending.classification.suggestedReason,
+            url: evaluationResult.sourceUrl,
+          });
+          setDueSoon(await listDueSoon());
+        } catch {
+          /* tracker save is optional if migration 020 is not applied yet */
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the evaluation.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleCaptureNow = async () => {
     try {
       const payload = await readClipboard();
@@ -349,6 +427,7 @@ export default function App() {
         monitoring={monitoring}
         signedInEmail={userEmail}
         items={items}
+        dueSoon={dueSoon}
         status={status}
         reasonCardVisible={Boolean(pending || sensitiveNotice)}
         onExpand={() => {
@@ -424,14 +503,40 @@ export default function App() {
               pending={pending}
               saving={saving}
               error={error}
+              signedIn={Boolean(userEmail)}
+              evaluating={evaluating}
+              onEvaluate={(reason) => {
+                void handleEvaluate(reason);
+              }}
               onSave={(reason) => {
                 void handleSave(reason);
               }}
               onSkip={() => {
                 setPending(null);
+                setEvaluationResult(null);
                 setError(null);
               }}
             />
+            {evaluationResult && (
+              <div className="mt-2">
+                <EvaluationPanel
+                  evaluation={evaluationResult.evaluation}
+                  retrievedText={evaluationResult.retrievedText}
+                  usedFetchedPage={evaluationResult.usedFetchedPage}
+                  fetchError={evaluationResult.fetchError}
+                  notes={evalNotes}
+                  onNotesChange={setEvalNotes}
+                  saving={saving}
+                  onAccept={() => {
+                    void handleAcceptEvaluation();
+                  }}
+                  onDiscard={() => {
+                    setEvaluationResult(null);
+                    setEvalNotes("");
+                  }}
+                />
+              </div>
+            )}
           </div>
         )}
       </Sidebar>

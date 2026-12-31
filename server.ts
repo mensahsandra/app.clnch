@@ -80,6 +80,10 @@ import {
   type CostAlertRuleType,
 } from './server/usage/index.ts';
 import {
+  handleEvaluateOpportunity,
+  handleSaveOpportunityEvaluation,
+} from './server/evaluation/http.ts';
+import {
   extractIncomingWhatsAppMessages,
   extractOpportunityImageProvenance,
   getWhatsAppConfigStatus,
@@ -123,6 +127,36 @@ app.use(
     },
   })
 );
+
+function isAllowedDesktopOrigin(origin: string): boolean {
+  const extra = (process.env.CLNCH_DESKTOP_ORIGINS || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const allowed = new Set([
+    'http://localhost:1420',
+    'http://127.0.0.1:1420',
+    'https://tauri.localhost',
+    'tauri://localhost',
+    ...extra,
+  ]);
+  return allowed.has(origin);
+}
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+  if (origin && isAllowedDesktopOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Session-Id');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
 
 // Initialize CLNCH Agent Orchestrator with verified tool registry
 const agentRegistry = new ToolRegistry();
@@ -334,6 +368,11 @@ const publicMetadataLimiter = createRateLimiter({ keyPrefix: 'public_meta', wind
 const publicGeocodeLimiter = createRateLimiter({ keyPrefix: 'geocode', windowMs: 60_000, maxRequests: 45 });
 const publicOrgLogoLimiter = createRateLimiter({ keyPrefix: 'org_logo', windowMs: 60_000, maxRequests: 45 });
 const verifyAiKeyLimiter = createRateLimiter({ keyPrefix: 'ai_verify', windowMs: 60_000, maxRequests: 15 });
+const opportunityEvaluateLimiter = createRateLimiter({
+  keyPrefix: 'opportunity_evaluate',
+  windowMs: 60_000,
+  maxRequests: 10,
+});
 
 function resolveSessionId(req: Request, bodySessionId?: unknown): string {
   const headerSession =
@@ -1076,6 +1115,75 @@ app.post('/api/assess', async (req: Request, res: Response): Promise<void> => {
     sendPaidEndpointError(res, err, 'ASSESSMENT_FAILED', '[CLNCH Assess] Assessment failed:');
   }
 });
+
+// 4b. Glass-box opportunity evaluation. Runs only when the user asks.
+// Returns the evaluation without saving. Saving is a separate accepted call.
+app.post(
+  '/api/opportunities/evaluate',
+  opportunityEvaluateLimiter,
+  async (req: Request, res: Response): Promise<void> => {
+    const auth = await requireAuthenticatedUser(req, res);
+    if (!auth) return;
+    await handleEvaluateOpportunity(req, res, {
+      userId: auth.userId!,
+      accountId: auth.accountId,
+      userProfile: auth.userProfile,
+    });
+  },
+);
+
+app.post(
+  '/api/opportunities/check-deadline',
+  opportunityEvaluateLimiter,
+  async (req: Request, res: Response): Promise<void> => {
+    const auth = await requireAuthenticatedUser(req, res);
+    if (!auth) return;
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!url) {
+      res.status(400).json({ error: 'An official URL is required.' });
+      return;
+    }
+    const urlCheck = validateTargetUrl(url);
+    if (!urlCheck.valid) {
+      res.status(400).json({ error: urlCheck.error, code: urlCheck.code });
+      return;
+    }
+    try {
+      const retrieved = await routeWebIntelligence({
+        url,
+        userId: auth.userId!,
+        accountId: auth.accountId || auth.userId!,
+        sessionId: resolveSessionId(req, req.body?.sessionId),
+        feature: 'web_retrieval',
+        allowFallback: true,
+      });
+      const text = (retrieved.content || '').trim();
+      const deadlineHint = text.match(/.{0,80}(deadline|due date|closes|apply by).{0,80}/i);
+      res.json({
+        written: false,
+        url,
+        excerpt: deadlineHint?.[0] || text.slice(0, 400) || null,
+        retrievedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      sendPaidEndpointError(res, err, 'DEADLINE_CHECK_FAILED', '[CLNCH Tracker] Deadline check failed:');
+    }
+  },
+);
+
+app.post(
+  '/api/opportunities/evaluations',
+  opportunityEvaluateLimiter,
+  async (req: Request, res: Response): Promise<void> => {
+    const auth = await requireAuthenticatedUser(req, res);
+    if (!auth) return;
+    await handleSaveOpportunityEvaluation(req, res, {
+      userId: auth.userId!,
+      accountId: auth.accountId,
+      userProfile: auth.userProfile,
+    });
+  },
+);
 
 // 5. Action preparation endpoint: "CLNCH CAN PREPARE. THE HUMAN DECIDES."
 app.post('/api/prepare-action', async (req: Request, res: Response): Promise<void> => {

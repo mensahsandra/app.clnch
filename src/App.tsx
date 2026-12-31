@@ -18,6 +18,7 @@ import WorkflowsPage from './pages/WorkflowsPage';
 import ExtensionsPage from './pages/ExtensionsPage';
 import WrapPage from './pages/WrapPage';
 import CapturesPage from './pages/CapturesPage';
+import OpportunityTrackerPage from './pages/OpportunityTrackerPage';
 import AdminUsagePage from './pages/AdminUsagePage';
 import AuthPage from './pages/AuthPage';
 import OnboardingWizard from './pages/OnboardingWizard';
@@ -56,7 +57,8 @@ function Layout() {
             <Route path="/discover" element={<DiscoverPage />} />
             <Route path="/tracking" element={<TrackingPage />} />
             <Route path="/found" element={<FoundPage />} />
-            <Route path="/opportunities" element={<FoundPage />} />
+            <Route path="/opportunities" element={<OpportunityTrackerPage />} />
+            <Route path="/threads" element={<Navigate to="/captures?tab=threads" replace />} />
             <Route path="/chats" element={<ChatsPage />} />
             <Route path="/captures" element={<CapturesPage />} />
             <Route path="/memory" element={<Navigate to="/settings?tab=memory" replace />} />
@@ -447,6 +449,20 @@ function AppRoutes() {
           }
         />
         <Route path="/u/:handle" element={<PublicProfilePage />} />
+        <Route
+          path="/opportunities"
+          element={
+            new URLSearchParams(window.location.search).get('example') === '1' ? (
+              <OpportunityTrackerPage />
+            ) : !user ? (
+              <Navigate to="/login" replace />
+            ) : !isCompletedUser ? (
+              <Navigate to="/onboarding" replace />
+            ) : (
+              <Layout />
+            )
+          }
+        />
         <Route
           path="/*"
           element={

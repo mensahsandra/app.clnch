@@ -5,6 +5,7 @@ let cachedModulePromise = null;
 function redactMessage(raw) {
   let msg = raw instanceof Error ? raw.message : String(raw || 'Unknown error');
   const sensitiveKeys = [
+    'XAI_API_KEY',
     'GEMINI_API_KEY',
     'API_KEY',
     'GOOGLE_API_KEY',

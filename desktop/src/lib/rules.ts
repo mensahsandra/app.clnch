@@ -7,6 +7,8 @@ const DEADLINE_RE =
 const TASK_RE = /\b(todo|to-do|remind(?:er)?|follow[\s-]?up|action item|don't forget|do not forget)\b/i;
 const OPPORTUNITY_RE =
   /\b(scholarship|grant|fellowship|internship|job opening|job posting|apply now|application|opportunity|hiring|vacancy|call for (?:papers|proposals)|rfp)\b/i;
+const JOB_URL_RE =
+  /\bhttps?:\/\/[^\s<>"']*(?:job|jobs|career|careers|greenhouse\.io|lever\.co|workday|scholarship|fellowship|intern)[^\s<>"']*/i;
 const CODE_RE =
   /(```[\s\S]+```|^\s*(?:function|const|let|var|import|export|class|def|fn|pub\s+fn|SELECT|INSERT)\b|[{;}]\s*$)/m;
 
@@ -109,8 +111,8 @@ export function classifyClipboard(text: string): RuleClassification {
     suggestedReason = "Saved this link to revisit later";
     tags.push("link");
   }
-  if (OPPORTUNITY_RE.test(content)) {
-    kind = kind === "none" ? "opportunity" : kind;
+  if (OPPORTUNITY_RE.test(content) || JOB_URL_RE.test(content)) {
+    kind = kind === "none" || kind === "url" ? "opportunity" : kind;
     suggestedReason = "Saved this opportunity to review later";
     tags.push("opportunity");
   }
@@ -155,6 +157,14 @@ export function classifyImage(): RuleClassification {
     isSecret: false,
     secretLabels: [],
   };
+}
+
+export function isOpportunityCapture(classification: RuleClassification, content: string): boolean {
+  return (
+    classification.kind === "opportunity" ||
+    classification.tags.includes("opportunity") ||
+    JOB_URL_RE.test(content)
+  );
 }
 
 export function previewText(content: string, max = 180): string {

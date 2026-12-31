@@ -113,6 +113,68 @@ export async function listItems(limit = 40): Promise<SavedItem[]> {
   }));
 }
 
+export interface DueSoonItem {
+  id: string;
+  organisation: string;
+  programme: string;
+  nextAction: string;
+  date: string | null;
+}
+
+export async function listDueSoon(limit = 3): Promise<DueSoonItem[]> {
+  if (!isSupabaseConfigured) return [];
+  const { data, error } = await supabase
+    .from("opportunities")
+    .select("id, organization, title, programme, next_action, tracker_date, deadline")
+    .order("tracker_date", { ascending: true, nullsFirst: false })
+    .limit(12);
+  if (error) throw error;
+  return (data ?? [])
+    .map((row) => ({
+      id: String(row.id),
+      organisation: String(row.organization || "Unknown"),
+      programme: String(row.programme || row.title || "Untitled"),
+      nextAction: String(row.next_action || "Review"),
+      date: (row.tracker_date || row.deadline || null) as string | null,
+    }))
+    .slice(0, limit);
+}
+
+export async function saveTrackerFromEvaluation(input: {
+  organisation: string;
+  programme: string;
+  reason: string;
+  url?: string | null;
+  itemId?: string | null;
+  evaluationId?: string | null;
+}): Promise<void> {
+  requireConfigured();
+  const reason = input.reason.trim();
+  if (!reason) throw new Error("A reason is required to save a tracker record.");
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  if (userError) throw userError;
+  const userId = userData.user?.id;
+  if (!userId) throw new Error("Sign in before saving a tracker record.");
+  const { error } = await supabase.from("opportunities").insert({
+    user_id: userId,
+    organization: input.organisation,
+    title: input.programme,
+    programme: input.programme,
+    category: "job",
+    link: input.url || "https://example.invalid/unspecified",
+    status: "saved",
+    tracker_status: "Interested",
+    status_detail: "Saved from an accepted desktop evaluation",
+    user_reason: reason,
+    tracker_source: "sidebar",
+    item_id: input.itemId || null,
+    evaluation_id: input.evaluationId || null,
+    fit: "Energy",
+    last_activity_at: new Date().toISOString(),
+  });
+  if (error) throw error;
+}
+
 export async function deleteItem(id: string): Promise<void> {
   requireConfigured();
   const { error } = await supabase.from("items").delete().eq("id", id);

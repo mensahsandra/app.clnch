@@ -34,15 +34,19 @@ Set the same public values the web app uses:
 ```
 VITE_SUPABASE_URL=https://YOUR-PROJECT.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-key
+CLNCH_API_URL=http://localhost:3000
 ```
+
+`CLNCH_API_URL` is required for **Evaluate fit**. Evaluation runs only after you click that button, and it is stored only after **Accept & Save**. See `docs/opportunity-evaluation.md`.
 
 Never put `SUPABASE_SERVICE_ROLE_KEY` in the desktop app.
 
 ## Database (Sandra must apply)
 
-Apply the next migration on the CLNCH Supabase project:
+Apply these migrations on the CLNCH Supabase project, in order:
 
-`supabase/migrations/20261231000000_018_desktop_honest_memory_items.sql`
+- `supabase/migrations/20261231000000_018_desktop_honest_memory_items.sql`
+- `supabase/migrations/20261231010000_019_opportunity_evaluations.sql`
 
 That creates `public.items` with RLS. Policies allow only the signed-in owner (`auth.uid() = user_id`). Anonymous access is revoked.
 

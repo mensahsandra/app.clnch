@@ -698,3 +698,11 @@ input.auth-form-input:-webkit-autofill:active {
     box-shadow: none !important;
   }
 }
+
+.print-only { display: none; }
+@media print {
+  .print-only { display: block !important; }
+  body * { visibility: hidden; }
+  .print-only, .print-only * { visibility: visible; }
+  .print-only { position: absolute; left: 0; top: 0; width: 100%; }
+}
