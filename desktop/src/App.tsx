@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import ReasonCard from "./components/ReasonCard";
+import Sidebar from "./components/Sidebar";
+import { classifyClipboard, classifyImage } from "./lib/rules";
+import {
+  deleteItem,
+  getSession,
+  insertItem,
+  isSupabaseConfigured,
+  listItems,
+  signInWithPassword,
+  signOut,
+  supabase,
+} from "./lib/supabase";
+import {
+  loadLocalItems,
+  loadPrefs,
+  saveLocalItems,
+  savePrefs,
+  type DesktopPrefs,
+} from "./lib/storage";
+import {
+  clipboardMonitoringEnabled,
+  dockWindow,
+  isTauri,
+  listenEvent,
+  readClipboard,
+  setClipboardMonitoring,
+} from "./lib/tauri";
+import type {
+  ClipboardPayload,
+  DockEdge,
+  PendingCapture,
+  SavedItem,
+} from "./lib/types";
+
+function mergeItems(remote: SavedItem[], local: SavedItem[]): SavedItem[] {
+  const byId = new Map<string, SavedItem>();
+  for (const item of [...remote, ...local]) {
+    if (!byId.has(item.id)) byId.set(item.id, item);
+  }
+  return [...byId.values()].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+  );
+}
+
+export default function App() {
+  const [prefs, setPrefs] = useState<DesktopPrefs>({
+    edge: "right",
+    expanded: true,
+    pinned: true,
+  });
+  const [ready, setReady] = useState(false);
+  const [monitoring, setMonitoring] = useState(true);
+  const [pending, setPending] = useState<PendingCapture | null>(null);
+  const [sensitiveNotice, setSensitiveNotice] = useState<string | null>(null);
+  const [sensitivePayload, setSensitivePayload] = useState<string | null>(null);
+  const [items, setItems] = useState<SavedItem[]>([]);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  const persistPrefs = useCallback(async (next: DesktopPrefs) => {
+    setPrefs(next);
+    await savePrefs(next);
+  }, []);
+
+  const refreshItems = useCallback(async () => {
+    const local = loadLocalItems();
+    if (!isSupabaseConfigured) {
+      setItems(local);
+      return;
+    }
+    try {
+      const session = await getSession();
+      if (!session) {
+        setItems(local);
+        return;
+      }
+      const remote = await listItems();
+      setItems(mergeItems(remote, local.filter((item) => !item.synced)));
+    } catch (err) {
+      setItems(local);
+      setStatus(err instanceof Error ? err.message : "Could not load saved items.");
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const loaded = await loadPrefs();
+      if (cancelled) return;
+      // Start expanded so the first launch is demoable; persist after that.
+      const next = { ...loaded, expanded: loaded.expanded || loaded.pinned };
+      setPrefs(next);
+      setReady(true);
+      await dockWindow(next.edge, next.expanded || true, false);
+      if (isTauri()) {
+        setMonitoring(await clipboardMonitoringEnabled());
+      }
+      try {
+        const session = await getSession();
+        setUserEmail(session?.user.email ?? null);
+      } catch {
+        setUserEmail(null);
+      }
+      await refreshItems();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshItems]);
+
+  useEffect(() => {
+    if (!ready) return;
+    void dockWindow(prefs.edge, prefs.expanded, Boolean(pending || sensitiveNotice));
+  }, [prefs.edge, prefs.expanded, pending, sensitiveNotice, ready]);
+
+  const openCapture = useCallback((payload: ClipboardPayload, source: "clipboard" | "manual") => {
+    setError(null);
+    setSensitiveNotice(null);
+    setSensitivePayload(null);
+
+    if (payload.kind === "image" || payload.hasImage) {
+      setPending({
+        content: "[clipboard image — contents are not uploaded unless you save a reason]",
+        source,
+        classification: classifyImage(),
+        sensitiveOverride: false,
+      });
+      setPrefs((prev) => ({ ...prev, expanded: true }));
+      return;
+    }
+
+    const text = payload.text ?? "";
+    const classification = classifyClipboard(text);
+    if (classification.isSecret && source === "clipboard") {
+      setSensitiveNotice(
+        `Sensitive content ignored (${classification.secretLabels.join(", ")}).`,
+      );
+      setSensitivePayload(text);
+      setPrefs((prev) => ({ ...prev, expanded: true }));
+      return;
+    }
+    if (!classification.matched && source === "clipboard") {
+      return;
+    }
+    setPending({
+      content: text,
+      source,
+      classification: classification.matched
+        ? classification
+        : {
+            matched: true,
+            kind: "none",
+            suggestedReason: "",
+            tags: ["manual"],
+            isSecret: false,
+            secretLabels: [],
+          },
+      sensitiveOverride: classification.isSecret,
+    });
+    setPrefs((prev) => ({ ...prev, expanded: true }));
+  }, []);
+
+  useEffect(() => {
+    const unlisteners: Array<() => void> = [];
+    (async () => {
+      unlisteners.push(
+        await listenEvent<ClipboardPayload>("clipboard-changed", (payload) => {
+          openCapture(payload, "clipboard");
+        }),
+      );
+      unlisteners.push(
+        await listenEvent<boolean>("clipboard-monitoring", (enabled) => {
+          setMonitoring(enabled);
+        }),
+      );
+      unlisteners.push(
+        await listenEvent("toggle-sidebar", () => {
+          setPrefs((prev) => {
+            const next = { ...prev, expanded: !prev.expanded, pinned: !prev.expanded };
+            void savePrefs(next);
+            return next;
+          });
+        }),
+      );
+      unlisteners.push(
+        await listenEvent("toggle-sidebar-force-expand", () => {
+          setPrefs((prev) => {
+            const next = { ...prev, expanded: true };
+            void savePrefs(next);
+            return next;
+          });
+        }),
+      );
+      unlisteners.push(
+        await listenEvent<DockEdge>("sidebar-edge-changed", (edge) => {
+          setPrefs((prev) => {
+            const next = { ...prev, edge };
+            void savePrefs(next);
+            return next;
+          });
+        }),
+      );
+    })();
+
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUserEmail(session?.user.email ?? null);
+      void refreshItems();
+    });
+
+    return () => {
+      unlisteners.forEach((fn) => fn());
+      data.subscription.unsubscribe();
+    };
+  }, [openCapture, refreshItems]);
+
+  const handleSave = async (reason: string) => {
+    if (!pending) return;
+    setSaving(true);
+    setError(null);
+    const localItem: SavedItem = {
+      id: crypto.randomUUID(),
+      content: pending.content,
+      reason,
+      source: pending.source,
+      created_at: new Date().toISOString(),
+      user_id: null,
+      tags: pending.classification.tags,
+      synced: false,
+    };
+
+    try {
+      let stored = localItem;
+      if (isSupabaseConfigured && userEmail) {
+        stored = await insertItem({
+          content: pending.content,
+          reason,
+          source: pending.source,
+          tags: pending.classification.tags,
+        });
+      } else if (isSupabaseConfigured && !userEmail) {
+        setError("Sign in to save this to CLNCH. The item was kept locally.");
+      }
+      const nextLocal = [stored, ...loadLocalItems().filter((item) => item.id !== stored.id)];
+      saveLocalItems(nextLocal);
+      setPending(null);
+      await refreshItems();
+    } catch (err) {
+      const nextLocal = [localItem, ...loadLocalItems()];
+      saveLocalItems(nextLocal);
+      setItems(mergeItems([], nextLocal));
+      setError(err instanceof Error ? err.message : "Save failed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    saveLocalItems(loadLocalItems().filter((item) => item.id !== id));
+    try {
+      if (isSupabaseConfigured && userEmail && !id.startsWith("local-")) {
+        await deleteItem(id);
+      }
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Delete failed.");
+    }
+    await refreshItems();
+  };
+
+  const handleCaptureNow = async () => {
+    try {
+      const payload = await readClipboard();
+      openCapture(payload, "manual");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Clipboard is empty.");
+    }
+  };
+
+  const authForm = useMemo(() => {
+    if (userEmail) return null;
+    return (
+      <form
+        className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-2"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setAuthBusy(true);
+          setStatus(null);
+          try {
+            const user = await signInWithPassword(email.trim(), password);
+            setUserEmail(user.email ?? email.trim());
+            setPassword("");
+            await refreshItems();
+          } catch (err) {
+            setStatus(err instanceof Error ? err.message : "Sign-in failed.");
+          } finally {
+            setAuthBusy(false);
+          }
+        }}
+      >
+        <p className="mb-2 text-xs text-[var(--muted)]">
+          Sign in with your CLNCH email and password. Saves stay inspectable and deletable.
+        </p>
+        {!isSupabaseConfigured && (
+          <p className="mb-2 text-xs text-[var(--accent-2)]">
+            Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to desktop/.env to enable cloud save.
+          </p>
+        )}
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="Email"
+          className="mb-1 w-full rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1.5 text-sm"
+        />
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Password"
+          className="mb-2 w-full rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1.5 text-sm"
+        />
+        <button
+          type="submit"
+          disabled={authBusy}
+          className="w-full rounded-md bg-[var(--accent)] px-2 py-1.5 text-sm font-medium text-black"
+        >
+          {authBusy ? "Signing in…" : "Sign in"}
+        </button>
+      </form>
+    );
+  }, [authBusy, email, password, refreshItems, userEmail]);
+
+  if (!ready) {
+    return <div className="h-full w-full bg-[var(--peek)]" />;
+  }
+
+  return (
+    <div className="h-full w-full bg-transparent">
+      <Sidebar
+        edge={prefs.edge}
+        expanded={prefs.expanded}
+        pinned={prefs.pinned}
+        monitoring={monitoring}
+        signedInEmail={userEmail}
+        items={items}
+        status={status}
+        reasonCardVisible={Boolean(pending || sensitiveNotice)}
+        onExpand={() => {
+          void persistPrefs({ ...prefs, expanded: true });
+        }}
+        onCollapse={() => {
+          if (!prefs.pinned) void persistPrefs({ ...prefs, expanded: false });
+        }}
+        onTogglePin={() => {
+          const pinned = !prefs.pinned;
+          void persistPrefs({ ...prefs, pinned, expanded: pinned ? true : prefs.expanded });
+        }}
+        onToggleMonitoring={async () => {
+          const next = await setClipboardMonitoring(!monitoring);
+          setMonitoring(next);
+        }}
+        onCaptureNow={() => {
+          void handleCaptureNow();
+        }}
+        onDelete={(id) => {
+          void handleDelete(id);
+        }}
+        onSignOut={async () => {
+          await signOut();
+          setUserEmail(null);
+          await refreshItems();
+        }}
+        onEdgeSnapped={(edge) => {
+          void persistPrefs({ ...prefs, edge, expanded: true });
+        }}
+      >
+        {authForm}
+        {sensitiveNotice && (
+          <div className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-2">
+            <p className="text-xs text-[var(--muted)]">{sensitiveNotice}</p>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                className="rounded-md border border-[var(--border)] px-2 py-1 text-[11px]"
+                onClick={() => {
+                  if (!sensitivePayload) return;
+                  const classification = classifyClipboard(sensitivePayload);
+                  setPending({
+                    content: sensitivePayload,
+                    source: "clipboard",
+                    classification: {
+                      ...classification,
+                      suggestedReason: "Saved after I confirmed this was not a secret",
+                    },
+                    sensitiveOverride: true,
+                  });
+                  setSensitiveNotice(null);
+                }}
+              >
+                Capture anyway
+              </button>
+              <button
+                type="button"
+                className="rounded-md px-2 py-1 text-[11px] text-[var(--muted)]"
+                onClick={() => {
+                  setSensitiveNotice(null);
+                  setSensitivePayload(null);
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+        {pending && (
+          <div className="mb-3">
+            <ReasonCard
+              pending={pending}
+              saving={saving}
+              error={error}
+              onSave={(reason) => {
+                void handleSave(reason);
+              }}
+              onSkip={() => {
+                setPending(null);
+                setError(null);
+              }}
+            />
+          </div>
+        )}
+      </Sidebar>
+    </div>
+  );
+}

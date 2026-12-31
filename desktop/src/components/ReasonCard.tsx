@@ -1,0 +1,136 @@
+import { useEffect, useRef, useState } from "react";
+import { previewText } from "../lib/rules";
+import type { PendingCapture } from "../lib/types";
+
+const AUTO_DISMISS_MS = 20_000;
+
+interface ReasonCardProps {
+  pending: PendingCapture;
+  saving: boolean;
+  error: string | null;
+  onSave: (reason: string) => void;
+  onSkip: () => void;
+}
+
+export default function ReasonCard({
+  pending,
+  saving,
+  error,
+  onSave,
+  onSkip,
+}: ReasonCardProps) {
+  const [reason, setReason] = useState(pending.classification.suggestedReason);
+  const [remaining, setRemaining] = useState(AUTO_DISMISS_MS);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const pausedRef = useRef(false);
+
+  useEffect(() => {
+    setReason(pending.classification.suggestedReason);
+    setRemaining(AUTO_DISMISS_MS);
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [pending]);
+
+  useEffect(() => {
+    const started = Date.now();
+    const tick = window.setInterval(() => {
+      if (pausedRef.current) return;
+      const left = AUTO_DISMISS_MS - (Date.now() - started);
+      if (left <= 0) {
+        window.clearInterval(tick);
+        onSkip();
+        return;
+      }
+      setRemaining(left);
+    }, 200);
+    return () => window.clearInterval(tick);
+  }, [pending, onSkip]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onSkip();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onSkip]);
+
+  const seconds = Math.ceil(remaining / 1000);
+
+  return (
+    <section
+      className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3 shadow-lg"
+      onMouseEnter={() => {
+        pausedRef.current = true;
+      }}
+      onMouseLeave={() => {
+        pausedRef.current = false;
+      }}
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
+          Source · {pending.source}
+        </p>
+        <span className="text-[11px] text-[var(--muted)]">{seconds}s</span>
+      </div>
+      <p className="mb-2 max-h-16 overflow-hidden text-sm leading-5 text-[var(--text)]">
+        {previewText(pending.content)}
+      </p>
+      {pending.classification.tags.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1">
+          {pending.classification.tags.map((tag) => (
+            <span
+              key={tag}
+              className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--muted)]"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
+      <label className="mb-1 block text-[11px] text-[var(--muted)]" htmlFor="clnch-reason">
+        Why are you saving this?
+      </label>
+      <input
+        id="clnch-reason"
+        ref={inputRef}
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        onFocus={() => {
+          pausedRef.current = true;
+        }}
+        onBlur={() => {
+          pausedRef.current = false;
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (reason.trim()) onSave(reason.trim());
+          }
+        }}
+        className="mb-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-2 text-sm outline-none focus:border-[var(--accent)]"
+        placeholder="Write the reason you want to remember"
+      />
+      {error && <p className="mb-2 text-xs text-[var(--danger)]">{error}</p>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={saving || !reason.trim()}
+          onClick={() => onSave(reason.trim())}
+          className="flex-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50"
+        >
+          {saving ? "Saving…" : "Save"}
+        </button>
+        <button
+          type="button"
+          onClick={onSkip}
+          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--muted)]"
+        >
+          Skip
+        </button>
+      </div>
+    </section>
+  );
+}
