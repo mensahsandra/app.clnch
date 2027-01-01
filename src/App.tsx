@@ -19,6 +19,7 @@ import ExtensionsPage from './pages/ExtensionsPage';
 import WrapPage from './pages/WrapPage';
 import CapturesPage from './pages/CapturesPage';
 import OpportunityTrackerPage from './pages/OpportunityTrackerPage';
+import ApplicationReviewPage from './pages/ApplicationReviewPage';
 import AdminUsagePage from './pages/AdminUsagePage';
 import AuthPage from './pages/AuthPage';
 import OnboardingWizard from './pages/OnboardingWizard';
@@ -58,6 +59,7 @@ function Layout() {
             <Route path="/tracking" element={<TrackingPage />} />
             <Route path="/found" element={<FoundPage />} />
             <Route path="/opportunities" element={<OpportunityTrackerPage />} />
+            <Route path="/applications/review" element={<ApplicationReviewPage />} />
             <Route path="/threads" element={<Navigate to="/captures?tab=threads" replace />} />
             <Route path="/chats" element={<ChatsPage />} />
             <Route path="/captures" element={<CapturesPage />} />
@@ -449,6 +451,20 @@ function AppRoutes() {
           }
         />
         <Route path="/u/:handle" element={<PublicProfilePage />} />
+        <Route
+          path="/applications/review"
+          element={
+            new URLSearchParams(window.location.search).get('example') === '1' ? (
+              <ApplicationReviewPage />
+            ) : !user ? (
+              <Navigate to="/login" replace />
+            ) : !isCompletedUser ? (
+              <Navigate to="/onboarding" replace />
+            ) : (
+              <Layout />
+            )
+          }
+        />
         <Route
           path="/opportunities"
           element={

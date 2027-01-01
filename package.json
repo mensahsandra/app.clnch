@@ -23,7 +23,8 @@
     "test:onboarding": "tsx server/verify-onboarding-persistence.ts",
     "test:evaluation": "tsx server/verify-opportunity-evaluation.ts",
     "test:tracker": "tsx server/verify-opportunity-tracker.ts",
-    "test:forms": "tsx server/verify-form-draft.ts"
+    "test:forms": "tsx server/verify-form-draft.ts",
+    "test:applications": "tsx server/verify-application-review.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

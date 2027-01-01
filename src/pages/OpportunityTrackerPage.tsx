@@ -307,6 +307,15 @@ function TrackerDrawer({
       </div>
       <button
         type="button"
+        className="mb-3 mr-2 rounded border border-card-border px-3 py-1.5 text-sm"
+        onClick={() => {
+          window.location.href = `/applications/review?opportunityId=${encodeURIComponent(draft.id)}`;
+        }}
+      >
+        Draft CV / cover letter
+      </button>
+      <button
+        type="button"
         className="mb-3 rounded border border-card-border px-3 py-1.5 text-sm"
         disabled={!draft.url || busy}
         onClick={async () => {

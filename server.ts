@@ -85,6 +85,12 @@ import {
 } from './server/evaluation/http.ts';
 import { handleFormDraft } from './server/forms/http.ts';
 import {
+  handleGenerateApplication,
+  handleGetApplication,
+  handleListApplications,
+  handleReviewApplication,
+} from './server/applications/http.ts';
+import {
   extractIncomingWhatsAppMessages,
   extractOpportunityImageProvenance,
   getWhatsAppConfigStatus,
@@ -1199,6 +1205,36 @@ app.post(
     });
   },
 );
+
+const applicationGenerateLimiter = createRateLimiter({
+  keyPrefix: 'application_generate',
+  windowMs: 60_000,
+  maxRequests: 8,
+});
+
+app.post('/api/applications/generate', applicationGenerateLimiter, async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleGenerateApplication(req, res, { userId: auth.userId!, userProfile: auth.userProfile });
+});
+
+app.get('/api/applications', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleListApplications(req, res, { userId: auth.userId!, userProfile: auth.userProfile });
+});
+
+app.get('/api/applications/:id', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleGetApplication(req, res, { userId: auth.userId!, userProfile: auth.userProfile });
+});
+
+app.post('/api/applications/:id/review', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleReviewApplication(req, res, { userId: auth.userId!, userProfile: auth.userProfile });
+});
 
 // 5. Action preparation endpoint: "CLNCH CAN PREPARE. THE HUMAN DECIDES."
 app.post('/api/prepare-action', async (req: Request, res: Response): Promise<void> => {
