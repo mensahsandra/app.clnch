@@ -21,6 +21,10 @@ interface SidebarProps {
   onTogglePin: () => void;
   onToggleMonitoring: () => void;
   onCaptureNow: () => void;
+  onCaptureScreen: () => void;
+  onFillAssist: () => void;
+  onCommand: (text: string) => void;
+  screenReading: boolean;
   onDelete: (id: string) => void;
   onSignOut: () => void;
   onEdgeSnapped: (edge: DockEdge) => void;
@@ -53,12 +57,17 @@ export default function Sidebar({
   onTogglePin,
   onToggleMonitoring,
   onCaptureNow,
+  onCaptureScreen,
+  onFillAssist,
+  onCommand,
+  screenReading,
   onDelete,
   onSignOut,
   onEdgeSnapped,
   reasonCardVisible,
   children,
 }: SidebarProps) {
+  const commandRef = useRef<HTMLInputElement>(null);
   const dragging = useRef(false);
   const hoverTimer = useRef<number | null>(null);
 
@@ -134,8 +143,16 @@ export default function Sidebar({
           <p className="truncate text-[11px] text-[var(--muted)]">Honest memory</p>
         </div>
         <span
-          className={`h-2.5 w-2.5 rounded-full ${monitoring ? "bg-[var(--ok)]" : "bg-[var(--muted)]"}`}
-          title={monitoring ? "Clipboard monitoring on" : "Clipboard monitoring paused"}
+          className={`h-2.5 w-2.5 rounded-full ${
+            screenReading ? "bg-[var(--accent)]" : monitoring ? "bg-[var(--ok)]" : "bg-[var(--muted)]"
+          }`}
+          title={
+            screenReading
+              ? "Screen is being read"
+              : monitoring
+                ? "Clipboard monitoring on"
+                : "Clipboard monitoring paused"
+          }
         />
         <button
           type="button"
@@ -146,7 +163,7 @@ export default function Sidebar({
         </button>
       </header>
 
-      <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] px-3 py-2">
         <button
           type="button"
           onClick={onToggleMonitoring}
@@ -161,7 +178,36 @@ export default function Sidebar({
         >
           Capture clipboard
         </button>
+        <button
+          type="button"
+          onClick={onCaptureScreen}
+          className="rounded-md bg-[var(--panel-2)] px-2 py-1 text-[11px]"
+        >
+          Capture this
+        </button>
+        <button
+          type="button"
+          onClick={onFillAssist}
+          className="rounded-md border border-[var(--border)] px-2 py-1 text-[11px]"
+        >
+          Help me fill this
+        </button>
       </div>
+      <form
+        className="border-b border-[var(--border)] px-3 py-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const value = commandRef.current?.value ?? "";
+          onCommand(value);
+          if (commandRef.current) commandRef.current.value = "";
+        }}
+      >
+        <input
+          ref={commandRef}
+          placeholder='Type "capture this" or "help me fill this"'
+          className="w-full rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1.5 text-xs"
+        />
+      </form>
 
       <div className="min-h-0 flex-1 overflow-auto px-3 py-2">
         {children}

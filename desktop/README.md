@@ -12,11 +12,16 @@ This folder is independent of the web app. Do not run these commands from the re
 - Unmatched clipboard text does not interrupt you. Use **Capture clipboard** in the sidebar to save it manually.
 - Monitoring can be paused. The green/grey dot shows whether watching is active.
 - Saved items can be inspected and deleted.
+- **Capture this** reads the focused window only after you start it. Screen captures still open a ReasonCard and need a reason.
+- **Help me fill this** drafts answers and fills nothing until you Accept. Password, payment, and ID fields are refused. Forms are never submitted.
+
+See `docs/desktop-agent.md` for the capture/fill state machines, OS permissions, and limits.
 
 ## Prerequisites
 
 - Node.js 22+
 - Rust stable
+- For screen capture: Tesseract OCR. On Linux also AT-SPI (`python3-gi`, `gir1.2-atspi-2.0`).
 - Platform webview:
   - **Linux:** `libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`
   - **macOS:** Xcode CLT. Transparent windows need `macOSPrivateApi` (already set). Grant Accessibility if a future build uses extra input hooks; clipboard access uses the standard pasteboard.
@@ -72,6 +77,8 @@ npm run build
 
 Hotkey: `Ctrl+Shift+Space` (Windows/Linux) or `Cmd+Shift+Space` (macOS) toggles the sidebar.
 
+Screen capture: `Ctrl+Shift+C` (Windows/Linux) or `Cmd+Shift+C` (macOS). You can also click **Capture this** or type `capture this`.
+
 ## How capture works
 
 1. Rust polls the clipboard (~450ms) and hashes content. Contents are not logged.
@@ -85,11 +92,15 @@ Hotkey: `Ctrl+Shift+Space` (Windows/Linux) or `Cmd+Shift+Space` (macOS) toggles 
 desktop/
   src/components/Sidebar.tsx
   src/components/ReasonCard.tsx
+  src/components/CaptureFlow.tsx
+  src/components/FillAssistant.tsx
   src/lib/rules.ts
   src/lib/supabase.ts
   src-tauri/src/main.rs
   src-tauri/src/lib.rs
   src-tauri/src/clipboard.rs
+  src-tauri/src/screen.rs
+  src-tauri/src/input.rs
   src-tauri/src/window.rs
 ```
 

@@ -41,7 +41,13 @@ export interface RuleClassification {
 
 export interface PendingCapture {
   content: string;
-  source: "clipboard" | "manual";
+  source: "clipboard" | "manual" | "screen";
   classification: RuleClassification;
   sensitiveOverride: boolean;
+  thumbnailDataUrl?: string | null;
+  windowTitle?: string;
+  appName?: string;
+  sourceUrl?: string | null;
+  capturedAt?: string;
+  persistUntilDecision?: boolean;
 }

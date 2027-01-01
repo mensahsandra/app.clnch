@@ -41,6 +41,10 @@ export default function ReasonCard({
   }, [pending]);
 
   useEffect(() => {
+    if (pending.persistUntilDecision) {
+      setRemaining(AUTO_DISMISS_MS);
+      return;
+    }
     const started = Date.now();
     const tick = window.setInterval(() => {
       if (pausedRef.current) return;
@@ -81,11 +85,28 @@ export default function ReasonCard({
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="text-[11px] uppercase tracking-[0.14em] text-[var(--muted)]">
           Source · {pending.source}
+          {pending.windowTitle ? ` · ${pending.windowTitle}` : ""}
         </p>
-        <span className="text-[11px] text-[var(--muted)]">{seconds}s</span>
+        <span className="text-[11px] text-[var(--muted)]">
+          {pending.persistUntilDecision ? "Needs your decision" : `${seconds}s`}
+        </span>
       </div>
-      <p className="mb-2 max-h-16 overflow-hidden text-sm leading-5 text-[var(--text)]">
-        {previewText(pending.content)}
+      {pending.capturedAt && (
+        <p className="mb-1 text-[11px] text-[var(--muted)]">
+          {pending.appName ? `${pending.appName} · ` : ""}
+          {new Date(pending.capturedAt).toLocaleString()}
+          {pending.sourceUrl ? ` · ${pending.sourceUrl}` : ""}
+        </p>
+      )}
+      {pending.thumbnailDataUrl && (
+        <img
+          src={pending.thumbnailDataUrl}
+          alt="Captured window thumbnail"
+          className="mb-2 max-h-20 w-full rounded-md border border-[var(--border)] object-cover"
+        />
+      )}
+      <p className="mb-2 max-h-24 overflow-auto text-sm leading-5 text-[var(--text)]">
+        {previewText(pending.content, pending.source === "screen" ? 420 : 180)}
       </p>
       {pending.classification.tags.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1">
