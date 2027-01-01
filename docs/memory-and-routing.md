@@ -83,6 +83,7 @@ A Python sidecar is unnecessary. If it were used later, it could not run inside 
 | `POST /api/memory/confirm` | `add` | `confirmed: true` plus reason and source |
 | Evaluate fit | `search` | user clicked Evaluate; results returned as `recalledContext` |
 | Prepare action / draft answer | `search` | results returned as `recalledContext`; draft still needs approval |
+| `POST /api/forms/draft` | `search` | labelled recalled context is passed into the draft prompt; nothing is saved |
 | Delete item | `delete` by Supabase id | authenticated owner |
 | Purge | `deleteAll` for that user | `confirm: true` |
 
@@ -111,14 +112,14 @@ The evaluation prompt prints those lines under `RECALLED CONTEXT` and tells the 
 
 ### Migration 022
 
-Apply `supabase/migrations/20270101010000_022_mem0_memory_layer.sql` after 020 (and after 021 if that file has already been applied). It adds:
+Apply `supabase/migrations/20270101010000_022_mem0_memory_layer.sql` after 021. It adds:
 
 - `public.user_memory_settings` (owner-only RLS, default off)
 - schema `mem0` with no anon/authenticated grants
 - pgvector and supabase table shapes
 - service-role views and `match_vectors`
 
-Existing production migrations through 020 stay unchanged.
+Existing migrations through 021 stay unchanged.
 
 ## Part B — Cloudflare multi-model routing
 
@@ -219,7 +220,7 @@ For a long-running Node host you may instead set `MEM0_VECTOR_STORE=pgvector` an
 
 - Mem0 writes require `confirmed: true` and an explicit reason.
 - Recalled lines carry Supabase ids so the UI can show where each fact came from.
-- Evaluation responses include `recalledContext` and still return `saved: false`.
+- Evaluation and form-draft responses include `recalledContext` and still return `saved: false`.
 - Accept & Save remains a separate call.
 - Settings shows whether the server layer is on, stores the user preference, and can purge Mem0 without deleting Supabase rows.
 - The model that answered is still stored on the evaluation.
@@ -231,6 +232,7 @@ For a long-running Node host you may instead set `MEM0_VECTOR_STORE=pgvector` an
 - Embedding dimension is fixed at migrate time (768). Changing the embedder requires a new vector column.
 - Live Mem0, Grok, and Cloudflare calls were not run in this environment.
 - `/api/prepare-action` still drafts with the existing Gemini helper. It now receives recalled context and returns it; it does not yet use `server/llm` routing.
+- `/api/forms/draft` uses `server/llm` and now receives labelled Mem0 recalled context. The draft is still shown first and nothing is filled or saved.
 - Gateway logging defaults are enforced in CLNCH requests; dashboard settings should still be turned off.
 
 ## Next steps

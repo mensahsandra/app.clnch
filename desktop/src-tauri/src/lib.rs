@@ -1,9 +1,12 @@
 mod clipboard;
+mod input;
+mod screen;
 mod window;
 
 use std::sync::Mutex;
 
 use clipboard::ClipboardMonitor;
+use screen::ScreenSession;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
@@ -13,11 +16,13 @@ use window::DragSession;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let monitor = ClipboardMonitor::new();
+    let screen_session = ScreenSession::new();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(monitor.clone())
+        .manage(screen_session)
         .manage(Mutex::new(DragSession::default()))
         .invoke_handler(tauri::generate_handler![
             clipboard::set_clipboard_monitoring,
@@ -28,6 +33,15 @@ pub fn run() {
             window::update_window_drag,
             window::end_window_drag,
             window::toggle_main_window,
+            screen::screen_permissions,
+            screen::start_screen_session,
+            screen::stop_screen_session,
+            screen::screen_session_active,
+            screen::capture_screen_frame,
+            input::scroll_capture_target,
+            input::pointer_location,
+            input::prepare_field_fill,
+            input::refuse_submit,
         ])
         .setup(move |app| {
             clipboard::start_watcher(app.handle().clone(), monitor.clone());
@@ -43,6 +57,20 @@ pub fn run() {
                 .on_shortcut(shortcut, move |_app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
                         let _ = handle.emit("toggle-sidebar", ());
+                    }
+                })?;
+
+            // Ctrl+Shift+C / Cmd+Shift+C starts an explicit screen capture.
+            #[cfg(target_os = "macos")]
+            let capture_shortcut = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyC);
+            #[cfg(not(target_os = "macos"))]
+            let capture_shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyC);
+
+            let capture_handle = app.handle().clone();
+            app.global_shortcut()
+                .on_shortcut(capture_shortcut, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let _ = capture_handle.emit("capture-this", ());
                     }
                 })?;
 

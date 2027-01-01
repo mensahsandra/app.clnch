@@ -24,6 +24,7 @@
     "test:evaluation": "tsx server/verify-opportunity-evaluation.ts",
     "test:tracker": "tsx server/verify-opportunity-tracker.ts",
     "test:memory": "tsx server/verify-memory-and-routing.ts",
+    "test:forms": "tsx server/verify-form-draft.ts",
     "test:applications": "tsx server/verify-application-review.ts"
   },
   "dependencies": {

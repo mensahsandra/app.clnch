@@ -83,6 +83,7 @@ import {
   handleEvaluateOpportunity,
   handleSaveOpportunityEvaluation,
 } from './server/evaluation/http.ts';
+import { handleFormDraft } from './server/forms/http.ts';
 import {
   handleConfirmMemory,
   handleDeleteItem,
@@ -1246,6 +1247,20 @@ app.delete('/api/items/:id', async (req: Request, res: Response): Promise<void> 
   if (!auth) return;
   await handleDeleteItem(req, res, auth.userId!);
 });
+
+// Draft form answers only. Auth required. Saves nothing.
+app.post(
+  '/api/forms/draft',
+  opportunityEvaluateLimiter,
+  async (req: Request, res: Response): Promise<void> => {
+    const auth = await requireAuthenticatedUser(req, res);
+    if (!auth) return;
+    await handleFormDraft(req, res, {
+      userId: auth.userId!,
+      userProfile: auth.userProfile,
+    });
+  },
+);
 
 const applicationGenerateLimiter = createRateLimiter({
   keyPrefix: 'application_generate',
