@@ -1,8 +1,8 @@
 import { LlmProviderError, type LlmJsonRequest, type LlmJsonResponse, type LlmProvider } from './types.ts';
 import { withRetry, withTimeout } from './json.ts';
+import { gatewayPrivacyHeaders, isGatewayEnabled, xaiChatCompletionsUrl } from './gateway.ts';
 
 const DEFAULT_MODEL = 'grok-4.7';
-const XAI_BASE_URL = 'https://api.x.ai/v1';
 
 export function getXaiApiKey(): string {
   return (process.env.XAI_API_KEY || '').trim();
@@ -32,9 +32,10 @@ export class XaiProvider implements LlmProvider {
     if (!apiKey) {
       throw new LlmProviderError('xai', 'XAI_API_KEY is not configured');
     }
-    const model = getXaiModel();
+    const model = (request.model || getXaiModel()).trim() || getXaiModel();
     const timeoutMs = request.timeoutMs ?? 45_000;
     const fetchFn = fetchOverride ?? fetch;
+    const url = xaiChatCompletionsUrl();
 
     const body = {
       model,
@@ -54,13 +55,16 @@ export class XaiProvider implements LlmProvider {
     };
 
     const run = async () => {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      };
+      if (isGatewayEnabled()) Object.assign(headers, gatewayPrivacyHeaders());
+
       const response = await withTimeout(
-        fetchFn(`${XAI_BASE_URL}/chat/completions`, {
+        fetchFn(url, {
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-          },
+          headers,
           body: JSON.stringify(body),
         }),
         timeoutMs,

@@ -91,7 +91,7 @@ flowchart TD
 
 ## Full prompt text
 
-System prompt (`server/evaluation/prompt.ts`, version `opportunity-eval-v1`):
+System prompt (`server/evaluation/prompt.ts`, version `opportunity-eval-v2`). Optional Mem0 recalled context is documented in `docs/memory-and-routing.md`.
 
 ```
 You are CLNCH's opportunity fit evaluator. You produce an inspectable, glass-box assessment. You never invent facts.
@@ -132,7 +132,7 @@ Return ONLY a JSON object with this shape:
   "next_steps": ["action the user can take"]
 }
 
-Prompt version: opportunity-eval-v1
+Prompt version: opportunity-eval-v2
 ```
 
 User prompt template:
@@ -146,6 +146,9 @@ ${profileSummary or "not stated"}
 
 === CONFIRMED MEMORIES ===
 ${confirmedMemories or "not stated"}
+
+=== RECALLED CONTEXT (optional Mem0 retrieval; labelled with Supabase ids) ===
+${recalledContext or "not stated"}
 
 === OPPORTUNITY ===
 Source URL: ${sourceUrl or "not stated"}

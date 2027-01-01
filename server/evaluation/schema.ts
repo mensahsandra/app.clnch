@@ -1,4 +1,4 @@
-export const PROMPT_VERSION = 'opportunity-eval-v1';
+export const PROMPT_VERSION = 'opportunity-eval-v2';
 
 export const DIMENSION_KEYS = [
   'skills',

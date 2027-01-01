@@ -8,6 +8,11 @@ import { routeWebIntelligence } from '../web-intelligence.ts';
 import { validateTargetUrl } from '../web/security.ts';
 import { EvaluationSchemaError, type OpportunityEvaluation } from './schema.ts';
 import { runOpportunityEvaluation } from './run.ts';
+import {
+  forgetSupabaseRecord,
+  recallConfirmedContext,
+  rememberConfirmedAction,
+} from '../memory/index.ts';
 
 export interface EvaluateAuth {
   userId: string;
@@ -146,9 +151,10 @@ export async function handleEvaluateOpportunity(
   }
 
   try {
-    const [profile, memories] = await Promise.all([
+    const [profile, memories, recalledContext] = await Promise.all([
       enrichProfile(req, auth.userId, auth.userProfile),
       loadConfirmedMemories(req, auth.userId),
+      recallConfirmedContext(auth.userId, `${userReason}\n${content.slice(0, 2000)}`),
     ]);
     const result = await runOpportunityEvaluation({
       userReason,
@@ -156,6 +162,7 @@ export async function handleEvaluateOpportunity(
       sourceUrl: url,
       userProfile: profile,
       confirmedMemories: memories,
+      recalledContext,
     });
 
     res.json({
@@ -166,6 +173,7 @@ export async function handleEvaluateOpportunity(
       contentHash: result.contentHash,
       fetchError,
       usedFetchedPage: fetched,
+      recalledContext,
     });
   } catch (err) {
     if (err instanceof EvaluationSchemaError) {
@@ -259,5 +267,41 @@ export async function handleSaveOpportunityEvaluation(
     return;
   }
 
-  res.json({ saved: true, item, evaluation: savedEval });
+  let memorySync: { written: boolean; skippedReason?: string } = { written: false, skippedReason: 'not_attempted' };
+  try {
+    const itemWrite = await rememberConfirmedAction({
+      confirmed: true,
+      userId: auth.userId,
+      content,
+      reason,
+      source: typeof body.source === 'string' ? body.source : 'clipboard',
+      supabaseTable: 'items',
+      supabaseId: item.id,
+    });
+    const evalWrite = await rememberConfirmedAction({
+      confirmed: true,
+      userId: auth.userId,
+      content: `${evaluation.summary}\nScore: ${evaluation.overall_score} (${evaluation.label})`,
+      reason,
+      source: typeof body.sourceUrl === 'string' ? body.sourceUrl : 'evaluation',
+      supabaseTable: 'opportunity_evaluations',
+      supabaseId: savedEval.id,
+    });
+    memorySync = {
+      written: itemWrite.written || evalWrite.written,
+      skippedReason: itemWrite.skippedReason || evalWrite.skippedReason,
+    };
+  } catch (err) {
+    memorySync = {
+      written: false,
+      skippedReason: err instanceof Error ? err.message : 'memory_sync_failed',
+    };
+  }
+
+  res.json({ saved: true, item, evaluation: savedEval, memorySync });
+}
+
+export async function syncDeletedItemMemory(userId: string, itemId: string): Promise<number> {
+  const itemDeleted = await forgetSupabaseRecord(userId, 'items', itemId);
+  return itemDeleted;
 }
