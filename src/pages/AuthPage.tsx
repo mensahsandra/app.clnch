@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { analytics } from '../services/analytics';
 import ClnchLogo from '../components/ClnchLogo';
+import AuthStickerBackground from '../components/AuthStickerBackground';
 import {
   Rocket,
   CheckCircle2,
@@ -21,9 +22,6 @@ import {
   Loader2,
   ArrowUpRight,
 } from 'lucide-react';
-
-const BACKGROUND_VIDEO_SRC =
-  '/assets/aistudio/videoplayback_60e9387c.mp4';
 
 const SOCIAL_HUB = [
   { icon: Instagram, label: 'Instagram', handle: '@clnch.app', url: '#', color: 'hover:text-pink-400 hover:border-pink-400/30 hover:bg-pink-400/8' },
@@ -146,7 +144,6 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   const [feedbackWhatsapp, setFeedbackWhatsapp] = useState('');
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const clnchRef = useRef<HTMLSpanElement>(null);
   const [maskParams, setMaskParams] = useState<{
@@ -197,33 +194,6 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
     document.fonts.ready.then(compute);
     return () => ro.disconnect();
   }, []);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReducedMotion) {
-      video.pause();
-      return;
-    }
-
-    const startPlayback = () => {
-      video.playbackRate = 1;
-      video.play().catch(() => {});
-    };
-
-    if (video.readyState >= 1) {
-      startPlayback();
-    } else {
-      video.addEventListener('loadedmetadata', startPlayback, { once: true });
-      return () => video.removeEventListener('loadedmetadata', startPlayback);
-    }
-  }, []);
-
 
   const handleGoogleSignIn = useCallback(async () => {
     if (!isSupabaseConfigured) {
@@ -314,19 +284,9 @@ export default function AuthPage({ initialMode }: AuthPageProps) {
   return (
     <div className="relative h-screen w-full font-sans text-white selection:bg-white/20 bg-black overflow-hidden">
 
-      {/* Video background */}
+      {/* Sticker wallpaper replaces the previous background video */}
       <div className="absolute inset-0 z-0 overflow-hidden bg-[#0d1f35]">
-        <video
-          ref={videoRef}
-          src={BACKGROUND_VIDEO_SRC}
-          className="absolute inset-0 w-full h-full object-cover"
-          muted
-          loop
-          playsInline
-          autoPlay
-          preload="auto"
-          aria-hidden="true"
-        />
+        <AuthStickerBackground />
         <div
           aria-hidden="true"
           className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/10 to-black/55 pointer-events-none"

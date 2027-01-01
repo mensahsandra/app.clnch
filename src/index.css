@@ -452,6 +452,80 @@ input.auth-form-input:-webkit-autofill:active {
   caret-color: #ffffff;
 }
 
+/* ── Auth sticker wallpaper ───────────────────────────── */
+.auth-wallpaper {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #1b446c;
+}
+
+.auth-wallpaper-sticker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0.74;
+  transform-origin: center center;
+  transition: opacity 160ms ease;
+  will-change: transform, opacity;
+}
+
+.auth-wallpaper-sticker img,
+.auth-wallpaper-plane img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.auth-wallpaper-sticker-inner {
+  width: 100%;
+  height: 100%;
+  transform-origin: center center;
+  transition: transform 180ms ease;
+}
+
+.auth-wallpaper-sticker.is-hot {
+  opacity: 1;
+  z-index: 2;
+}
+
+.auth-wallpaper-sticker.is-hot .auth-wallpaper-sticker-inner {
+  animation: auth-wallpaper-wiggle 460ms ease;
+}
+
+.auth-wallpaper-plane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 54px;
+  z-index: 3;
+  opacity: 1;
+  transform-origin: center center;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.28));
+  will-change: transform;
+}
+
+@keyframes auth-wallpaper-wiggle {
+  0% { transform: translateY(0) scale(1) rotate(0deg); }
+  35% { transform: translateY(-6px) scale(1.14) rotate(-6deg); }
+  70% { transform: translateY(-3px) scale(1.1) rotate(5deg); }
+  100% { transform: translateY(-4px) scale(1.12) rotate(0deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-wallpaper-sticker,
+  .auth-wallpaper-sticker-inner {
+    transition: none;
+    animation: none !important;
+  }
+
+  .auth-wallpaper-sticker.is-hot .auth-wallpaper-sticker-inner {
+    animation: none !important;
+    transform: none;
+  }
+}
+
 .no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
