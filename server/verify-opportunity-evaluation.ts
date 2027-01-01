@@ -66,7 +66,7 @@ function validRaw() {
 }
 
 async function main() {
-  assert(PROMPT_VERSION === 'opportunity-eval-v1', 'prompt version is pinned');
+  assert(PROMPT_VERSION === 'opportunity-eval-v2', 'prompt version is pinned');
   assert(EVALUATION_SYSTEM_PROMPT.includes('never invent facts'), 'prompt forbids invented facts');
   assert(EVALUATION_SYSTEM_PROMPT.includes('not stated'), 'prompt keeps unknowns as not stated');
 

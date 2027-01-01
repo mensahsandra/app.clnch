@@ -85,6 +85,17 @@ import {
 } from './server/evaluation/http.ts';
 import { handleFormDraft } from './server/forms/http.ts';
 import {
+  handleConfirmMemory,
+  handleDeleteItem,
+  handleDeleteMemoryRecord,
+  handleGetMemorySettings,
+  handlePatchMemorySettings,
+  handlePurgeMemory,
+  handleSearchMemory,
+} from './server/memory/http.ts';
+import { isMemoryLayerConfigured, recallConfirmedContext, rememberConfirmedAction } from './server/memory/index.ts';
+import { isGatewayEnabled, resolveTaskRoute } from './server/llm/index.ts';
+import {
   handleGenerateApplication,
   handleGetApplication,
   handleListApplications,
@@ -485,6 +496,9 @@ app.get('/api/health', publicHealthLimiter, async (_req: Request, res: Response)
       tinyfishConfigured: webIntelligence.providers.tinyfish?.configured ?? false,
       exaConfigured: webIntelligence.providers.exa?.configured ?? false,
       geminiConfigured: isGeminiAvailable(),
+      memoryLayer: isMemoryLayerConfigured() ? 'mem0' : 'off',
+      aiGatewayEnabled: isGatewayEnabled(),
+      evaluationRoute: resolveTaskRoute('evaluation'),
       supabaseConfigured: privilegedSupabaseConfigured || (!isProductionDeployment() && hasAnyUserScopedSupabaseConfig()),
       privilegedSupabaseConfigured,
       posthogConfigured: posthogTelemetry.isConfigured(),
@@ -1192,6 +1206,48 @@ app.post(
   },
 );
 
+app.get('/api/memory/settings', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleGetMemorySettings(req, res, auth.userId!);
+});
+
+app.patch('/api/memory/settings', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handlePatchMemorySettings(req, res, auth.userId!);
+});
+
+app.post('/api/memory/confirm', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleConfirmMemory(req, res, auth.userId!);
+});
+
+app.post('/api/memory/search', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleSearchMemory(req, res, auth.userId!);
+});
+
+app.post('/api/memory/delete', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleDeleteMemoryRecord(req, res, auth.userId!);
+});
+
+app.post('/api/memory/purge', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handlePurgeMemory(req, res, auth.userId!);
+});
+
+app.delete('/api/items/:id', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  await handleDeleteItem(req, res, auth.userId!);
+});
+
 // Draft form answers only. Auth required. Saves nothing.
 app.post(
   '/api/forms/draft',
@@ -1260,13 +1316,20 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
     const sessionId = resolveSessionId(req, bodySessionId);
     const distinctId = resolveDistinctId(req, userId);
 
+    const recalledContext = await recallConfirmedContext(
+      userId,
+      `${userGoal || actionType}\n${typeof opportunity.title === 'string' ? opportunity.title : ''}`,
+    );
     const result = await prepareActionFromIntent(
       opportunity,
       actionType as 'status_change' | 'draft_answer' | 'application_step' | 'checklist_item',
       userGoal || `Prepare ${actionType}`,
       userProfile,
       voiceProfile,
-      parameters,
+      {
+        ...(parameters && typeof parameters === 'object' ? parameters : {}),
+        recalledContext,
+      },
       {
         userId,
         accountId,
@@ -1276,7 +1339,7 @@ app.post('/api/prepare-action', async (req: Request, res: Response): Promise<voi
       }
     );
 
-    res.json(result);
+    res.json({ ...result, recalledContext });
   } catch (err: unknown) {
     sendPaidEndpointError(res, err, 'ACTION_PREP_FAILED', '[CLNCH PrepareAction] Preparation failed:');
   }
@@ -3058,6 +3121,29 @@ app.patch('/api/opportunities/:id/memory', async (req: Request, res: Response): 
       event_type: 'note_edited',
       note_snapshot: editedNote || null,
     });
+  }
+
+  if (patch.verification_status === 'user_confirmed' || patch.verification_status === 'verified') {
+    const reason = typeof updated.user_reason === 'string' && updated.user_reason.trim()
+      ? updated.user_reason.trim()
+      : (typeof updated.original_capture_note === 'string' ? updated.original_capture_note.trim() : '');
+    const content = [
+      updated.title,
+      updated.organization,
+      updated.user_notes,
+      updated.original_capture_note,
+    ].filter((value) => typeof value === 'string' && value.trim()).join('\n');
+    if (reason && content) {
+      await rememberConfirmedAction({
+        confirmed: true,
+        userId: auth.userId!,
+        content,
+        reason,
+        source: typeof updated.source_url_normalized === 'string' ? updated.source_url_normalized : 'opportunity-memory',
+        supabaseTable: 'opportunities',
+        supabaseId: opportunityId,
+      }).catch(() => undefined);
+    }
   }
 
   res.json({

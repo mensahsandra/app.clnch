@@ -305,12 +305,89 @@ export default function SettingsPage() {
   const [locationTracking, setLocationTracking] = useState(false);
   const [dataTraining, setDataTraining] = useState(true);
   const [analyticsConsent, setAnalyticsConsent] = useState(() => analytics.hasConsent());
+  const [mem0Enabled, setMem0Enabled] = useState(false);
+  const [mem0ServerEnabled, setMem0ServerEnabled] = useState(false);
+  const [mem0Busy, setMem0Busy] = useState(false);
+  const [mem0Message, setMem0Message] = useState<string | null>(null);
 
   useEffect(() => {
     return analytics.onConsentChange((state) => {
       setAnalyticsConsent(state === 'granted');
     });
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await getValidAccessToken();
+        if (!token) return;
+        const res = await fetch('/api/memory/settings', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const payload = await res.json();
+        if (cancelled) return;
+        setMem0Enabled(payload.mem0Enabled === true);
+        setMem0ServerEnabled(payload.serverEnabled === true);
+      } catch {
+        // Setting stays off when the API is unavailable.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const saveMem0Enabled = async (checked: boolean) => {
+    setMem0Busy(true);
+    setMem0Message(null);
+    try {
+      const token = await getValidAccessToken();
+      if (!token) throw new Error('Sign in to change the Mem0 setting.');
+      const res = await fetch('/api/memory/settings', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ mem0Enabled: checked }),
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload?.error || 'Could not save the Mem0 setting.');
+      setMem0Enabled(payload.mem0Enabled === true);
+      setMem0ServerEnabled(payload.serverEnabled === true);
+    } catch (err) {
+      setMem0Message(err instanceof Error ? err.message : 'Could not save the Mem0 setting.');
+    } finally {
+      setMem0Busy(false);
+    }
+  };
+
+  const purgeMem0 = async () => {
+    setMem0Busy(true);
+    setMem0Message(null);
+    try {
+      const token = await getValidAccessToken();
+      if (!token) throw new Error('Sign in to purge Mem0 data.');
+      const res = await fetch('/api/memory/purge', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ confirm: true, disable: true }),
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload?.error || 'Could not purge Mem0 data.');
+      setMem0Enabled(false);
+      setMem0Message(`Purged ${payload.deleted ?? 0} Mem0 ${payload.deleted === 1 ? 'memory' : 'memories'}. Supabase records were not changed.`);
+    } catch (err) {
+      setMem0Message(err instanceof Error ? err.message : 'Could not purge Mem0 data.');
+    } finally {
+      setMem0Busy(false);
+    }
+  };
 
   // Capabilities state
   const [memoryEnabled, setMemoryEnabled] = useState(true);
@@ -985,6 +1062,38 @@ export default function SettingsPage() {
                       checked={dataTraining}
                       onChange={setDataTraining}
                     />
+                  </SectionCard>
+
+                  <SectionCard title="Optional Mem0 retrieval">
+                    <SettingRow
+                      label="Mem0 extraction and retrieval"
+                      description={
+                        mem0ServerEnabled
+                          ? 'Off by default. When on, CLNCH writes to Mem0 only after you confirm a save, and labels recalled lines with their Supabase ids. Supabase stays the source of truth.'
+                          : 'The server memory layer is off (MEMORY_LAYER=off). This switch stores your preference only.'
+                      }
+                      checked={mem0Enabled}
+                      disabled={mem0Busy}
+                      onChange={saveMem0Enabled}
+                    />
+                    <SettingRow
+                      label="Purge my Mem0 data"
+                      description="Deletes this account's Mem0 memories and turns the setting off. Confirmed Supabase items stay in place."
+                      action={
+                        <button
+                          type="button"
+                          disabled={mem0Busy}
+                          onClick={purgeMem0}
+                          className="text-xs font-medium text-burnt-orange hover:underline flex items-center gap-1 disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Purge
+                        </button>
+                      }
+                    />
+                    {mem0Message && (
+                      <p className="py-3 text-xs text-slate">{mem0Message}</p>
+                    )}
                   </SectionCard>
 
                   <SectionCard title="Data Management">

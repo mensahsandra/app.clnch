@@ -1,4 +1,6 @@
-export type LlmProviderId = 'xai' | 'gemini';
+export type LlmProviderId = 'xai' | 'gemini' | 'workers-ai';
+
+export type LlmTask = 'evaluation' | 'summarization' | 'default';
 
 export interface LlmJsonRequest {
   system: string;
@@ -6,6 +8,7 @@ export interface LlmJsonRequest {
   schemaName: string;
   schema: Record<string, unknown>;
   timeoutMs?: number;
+  model?: string;
 }
 
 export interface LlmJsonResponse {
@@ -32,4 +35,13 @@ export class LlmProviderError extends Error {
     this.provider = provider;
     this.retryable = retryable;
   }
+}
+
+export interface LlmRouteHop {
+  provider: LlmProviderId;
+  model?: string;
+}
+
+export interface CompleteJsonOptions {
+  task?: LlmTask;
 }

@@ -1,6 +1,8 @@
 import { createHash } from 'crypto';
 import type { UserProfileContext } from '../context-builder.ts';
 import { completeJsonWithFallback } from '../llm/index.ts';
+import type { MemorySearchHit } from '../memory/types.ts';
+import { formatRecalledContext } from '../memory/types.ts';
 import { extractJsonObject } from '../llm/json.ts';
 import {
   EVALUATION_JSON_SCHEMA,
@@ -21,6 +23,7 @@ export interface RunEvaluationInput {
   sourceUrl?: string;
   userProfile?: UserProfileContext;
   confirmedMemories?: string[];
+  recalledContext?: MemorySearchHit[];
 }
 
 export interface RunEvaluationResult {
@@ -42,7 +45,7 @@ async function completeAndParse(
     user: userPrompt,
     schemaName: 'opportunity_evaluation',
     schema: EVALUATION_JSON_SCHEMA as unknown as Record<string, unknown>,
-  });
+  }, { task: 'evaluation' });
 
   const tryParse = (text: string, provider: string, model: string) =>
     parseOpportunityEvaluation(extractJsonObject(text), {
@@ -68,7 +71,7 @@ async function completeAndParse(
       user: repairPrompt,
       schemaName: 'opportunity_evaluation',
       schema: EVALUATION_JSON_SCHEMA as unknown as Record<string, unknown>,
-    });
+    }, { task: 'evaluation' });
     return tryParse(second.text, second.provider, second.model);
   }
 }
@@ -86,9 +89,11 @@ export async function runOpportunityEvaluation(
   }
 
   const memories = (input.confirmedMemories || []).filter((item) => item.trim());
+  const recalled = input.recalledContext || [];
   const userPrompt = buildEvaluationUserPrompt({
     profileSummary: buildProfileSummary(input.userProfile),
     confirmedMemories: memories.length ? memories.map((item) => `- ${item}`).join('\n') : 'not stated',
+    recalledContext: formatRecalledContext(recalled),
     userReason: reason,
     opportunityContent: content.slice(0, 24_000),
     sourceUrl: input.sourceUrl,

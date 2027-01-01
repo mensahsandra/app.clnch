@@ -2,6 +2,7 @@ import type { UserProfileContext } from '../context-builder.ts';
 import { completeJsonWithFallback } from '../llm/index.ts';
 import { extractJsonObject } from '../llm/json.ts';
 import { buildProfileSummary } from '../evaluation/prompt.ts';
+import { formatRecalledContext, type MemorySearchHit } from '../memory/types.ts';
 import { FORM_DRAFT_SYSTEM_PROMPT, buildFormDraftUserPrompt } from './prompt.ts';
 import {
   FORM_DRAFT_JSON_SCHEMA,
@@ -18,6 +19,7 @@ export interface RunFormDraftInput {
   sourceUrl?: string;
   userProfile?: UserProfileContext;
   confirmedMemories?: string[];
+  recalledContext?: MemorySearchHit[];
   savedItems?: string[];
   acceptedEvaluation?: string;
 }
@@ -40,6 +42,7 @@ export async function runFormDraft(input: RunFormDraftInput): Promise<RunFormDra
     sourceUrl: input.sourceUrl,
     profileSummary: buildProfileSummary(input.userProfile),
     memories: (input.confirmedMemories || []).map((item) => `- ${item}`).join('\n'),
+    recalledContext: formatRecalledContext(input.recalledContext || []),
     items: (input.savedItems || []).map((item) => `- ${item}`).join('\n'),
     evaluation: input.acceptedEvaluation || 'not stated',
   });

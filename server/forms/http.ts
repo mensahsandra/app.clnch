@@ -6,6 +6,7 @@ import {
 import type { UserProfileContext } from '../context-builder.ts';
 import { FormDraftSchemaError, type FormFieldInput } from './schema.ts';
 import { runFormDraft } from './run.ts';
+import { recallConfirmedContext } from '../memory/index.ts';
 
 export interface FormDraftAuth {
   userId: string;
@@ -126,11 +127,12 @@ export async function handleFormDraft(req: Request, res: Response, auth: FormDra
   }
 
   try {
-    const [profile, memories, items, evaluation] = await Promise.all([
+    const [profile, memories, items, evaluation, recalledContext] = await Promise.all([
       enrichProfile(req, auth.userId, auth.userProfile),
       loadConfirmedMemories(req, auth.userId),
       loadSavedItems(req, auth.userId),
       loadAcceptedEvaluation(req, auth.userId),
+      recallConfirmedContext(auth.userId, `${rawThoughts}\n${fields.map((field) => field.label).join('\n')}`),
     ]);
     const result = await runFormDraft({
       fields,
@@ -139,6 +141,7 @@ export async function handleFormDraft(req: Request, res: Response, auth: FormDra
       sourceUrl,
       userProfile: profile,
       confirmedMemories: memories,
+      recalledContext,
       savedItems: items,
       acceptedEvaluation: evaluation,
     });
@@ -147,6 +150,7 @@ export async function handleFormDraft(req: Request, res: Response, auth: FormDra
       drafts: result.drafts,
       modelProvider: result.modelProvider,
       modelName: result.modelName,
+      recalledContext,
     });
   } catch (err) {
     if (err instanceof FormDraftSchemaError) {
