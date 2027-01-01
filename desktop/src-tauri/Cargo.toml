@@ -22,6 +22,10 @@ arboard = "3"
 sha2 = "0.10"
 hex = "0.4"
 log = "0.4"
+xcap = { version = "0.7.1", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+base64 = "0.22"
+enigo = "0.3.0"
 
 [profile.release]
 panic = "abort"

@@ -83,6 +83,7 @@ import {
   handleEvaluateOpportunity,
   handleSaveOpportunityEvaluation,
 } from './server/evaluation/http.ts';
+import { handleFormDraft } from './server/forms/http.ts';
 import {
   handleGenerateApplication,
   handleGetApplication,
@@ -1186,6 +1187,20 @@ app.post(
     await handleSaveOpportunityEvaluation(req, res, {
       userId: auth.userId!,
       accountId: auth.accountId,
+      userProfile: auth.userProfile,
+    });
+  },
+);
+
+// Draft form answers only. Auth required. Saves nothing.
+app.post(
+  '/api/forms/draft',
+  opportunityEvaluateLimiter,
+  async (req: Request, res: Response): Promise<void> => {
+    const auth = await requireAuthenticatedUser(req, res);
+    if (!auth) return;
+    await handleFormDraft(req, res, {
+      userId: auth.userId!,
       userProfile: auth.userProfile,
     });
   },

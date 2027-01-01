@@ -148,6 +148,34 @@ export function classifyClipboard(text: string): RuleClassification {
   };
 }
 
+/** Screen pages often contain a Password label. That is not a copied secret. */
+export function classifyScreenCapture(text: string): RuleClassification {
+  const base = classifyClipboard(text);
+  if (!base.isSecret) {
+    return {
+      ...base,
+      matched: true,
+      tags: unique([...base.tags, "screen"]),
+    };
+  }
+  const remaining = base.secretLabels.filter((label) => label !== "password assignment");
+  if (remaining.length === 0) {
+    const withoutPasswordLabel = classifyClipboard(text.replace(/\b(password|passwd|pwd)\b/gi, "credential-label"));
+    return {
+      ...withoutPasswordLabel,
+      matched: true,
+      isSecret: false,
+      secretLabels: [],
+      tags: unique([...withoutPasswordLabel.tags, "screen"]),
+    };
+  }
+  return {
+    ...base,
+    tags: unique([...base.tags, "screen"]),
+    secretLabels: remaining,
+  };
+}
+
 export function classifyImage(): RuleClassification {
   return {
     matched: true,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyClipboard, classifyImage, detectSecrets } from "./rules";
+import { classifyClipboard, classifyImage, classifyScreenCapture, detectSecrets } from "./rules";
 
 describe("classifyClipboard", () => {
   it("matches URLs and suggests a link reason", () => {
@@ -90,6 +90,16 @@ describe("classifyClipboard", () => {
 
   it("flags long high-entropy strings", () => {
     expect(detectSecrets("aB3$kL9mN2pQ7rS1tU5vW8xY0zC4dE6f")).toContain("high-entropy secret");
+  });
+});
+
+describe("classifyScreenCapture", () => {
+  it("does not treat a Password field label as a copied secret", () => {
+    const result = classifyScreenCapture(
+      "Acme Climate Fellowship\nFull name:\nPassword:\nCard number:\nWhy this role?",
+    );
+    expect(result.isSecret).toBe(false);
+    expect(result.tags).toContain("screen");
   });
 });
 

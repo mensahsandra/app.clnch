@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import CaptureFlow from "./components/CaptureFlow";
 import EvaluationPanel from "./components/EvaluationPanel";
+import FillAssistant from "./components/FillAssistant";
 import ReasonCard from "./components/ReasonCard";
 import Sidebar from "./components/Sidebar";
 import {
@@ -7,7 +9,23 @@ import {
   saveAcceptedEvaluation,
   type EvaluateResponse,
 } from "./lib/evaluate";
-import { classifyClipboard, classifyImage } from "./lib/rules";
+import { commandIntent, detectFieldsFromText, mergeDetectedFields } from "./lib/formDetect";
+import type { DetectedField } from "./lib/fillGate";
+import { classifyClipboard, classifyImage, classifyScreenCapture } from "./lib/rules";
+import {
+  captureScreenFrame,
+  pointerLocation,
+  scrollCaptureTarget,
+  startScreenSession,
+  stopScreenSession,
+  type ScreenCapture,
+} from "./lib/screen";
+import {
+  MAX_SCROLL_STEPS,
+  shouldStopScroll,
+  stitchTextChunks,
+  type ScrollProgress,
+} from "./lib/scrollCapture";
 import {
   deleteItem,
   getSession,
@@ -77,6 +95,15 @@ export default function App() {
   const [evalNotes, setEvalNotes] = useState("");
   const [evalReason, setEvalReason] = useState("");
   const [dueSoon, setDueSoon] = useState<DueSoonItem[]>([]);
+  const [screenReading, setScreenReading] = useState(false);
+  const [screenCapture, setScreenCapture] = useState<ScreenCapture | null>(null);
+  const [scrollProgress, setScrollProgress] = useState<ScrollProgress | null>(null);
+  const [captureError, setCaptureError] = useState<string | null>(null);
+  const [fillFields, setFillFields] = useState<DetectedField[] | null>(null);
+  const [fillPageText, setFillPageText] = useState("");
+  const [fillSource, setFillSource] = useState("");
+  const stopCaptureRef = useRef(false);
+  const runScreenCaptureRef = useRef<(scrollMore: boolean) => Promise<void>>(async () => undefined);
 
   const persistPrefs = useCallback(async (next: DesktopPrefs) => {
     setPrefs(next);
@@ -109,7 +136,7 @@ export default function App() {
       const loaded = await loadPrefs();
       if (cancelled) return;
       // Start expanded so the first launch is demoable; persist after that.
-      const next = { ...loaded, expanded: loaded.expanded || loaded.pinned };
+      const next = { ...loaded, expanded: true };
       setPrefs(next);
       setReady(true);
       await dockWindow(next.edge, next.expanded || true, false);
@@ -200,6 +227,11 @@ export default function App() {
         }),
       );
       unlisteners.push(
+        await listenEvent("capture-this", () => {
+          void runScreenCaptureRef.current(false);
+        }),
+      );
+      unlisteners.push(
         await listenEvent("toggle-sidebar", () => {
           setPrefs((prev) => {
             const next = { ...prev, expanded: !prev.expanded, pinned: !prev.expanded };
@@ -260,7 +292,10 @@ export default function App() {
         stored = await insertItem({
           content: pending.content,
           reason,
-          source: pending.source,
+          source:
+            pending.source === "screen"
+              ? `screen · ${pending.appName || "app"} · ${pending.windowTitle || "window"}`
+              : pending.source,
           tags: pending.classification.tags,
         });
       } else if (isSupabaseConfigured && !userEmail) {
@@ -360,6 +395,137 @@ export default function App() {
     }
   };
 
+  const finishScreenCapture = useCallback((capture: ScreenCapture, text: string) => {
+    const classification = classifyScreenCapture(text);
+    setPending({
+      content: text,
+      source: "screen",
+      classification: classification.matched
+        ? classification
+        : {
+            matched: true,
+            kind: "none",
+            suggestedReason: "",
+            tags: ["screen"],
+            isSecret: classification.isSecret,
+            secretLabels: classification.secretLabels,
+          },
+      sensitiveOverride: classification.isSecret,
+      thumbnailDataUrl: capture.thumbnailDataUrl,
+      windowTitle: capture.windowTitle,
+      appName: capture.appName,
+      sourceUrl: capture.url,
+      capturedAt: new Date(capture.capturedAtMs).toISOString(),
+      persistUntilDecision: true,
+    });
+    setPrefs((prev) => ({ ...prev, expanded: true }));
+  }, []);
+
+  const runScreenCapture = useCallback(
+    async (scrollMore: boolean) => {
+      stopCaptureRef.current = false;
+      setCaptureError(null);
+      setScreenReading(true);
+      setFillFields(null);
+      setPrefs((prev) => ({ ...prev, expanded: true }));
+      const chunks: string[] = screenCapture && scrollMore ? [screenCapture.text] : [];
+      try {
+        await startScreenSession();
+        const origin = await pointerLocation();
+        let lastText = chunks[0] ?? "";
+        let latest = screenCapture;
+        const maxSteps = scrollMore ? MAX_SCROLL_STEPS : 1;
+        for (let step = 1; step <= maxSteps; step += 1) {
+          if (stopCaptureRef.current) {
+            setScrollProgress({
+              step,
+              maxSteps,
+              chars: lastText.length,
+              stopped: true,
+              reason: "user-stop",
+            });
+            break;
+          }
+          if (step > 1) {
+            await scrollCaptureTarget(origin ?? undefined);
+            await new Promise((resolve) => window.setTimeout(resolve, 280));
+          }
+          const frame = await captureScreenFrame();
+          latest = frame;
+          const stitched = stitchTextChunks([...chunks, frame.text]);
+          const stop = shouldStopScroll({
+            step,
+            userStopped: stopCaptureRef.current,
+            previousText: lastText,
+            nextText: frame.text,
+            maxSteps,
+          });
+          chunks.push(frame.text);
+          lastText = stitched;
+          setScreenCapture({ ...frame, text: stitched });
+          setScrollProgress({
+            step,
+            maxSteps,
+            chars: stitched.length,
+            stopped: Boolean(scrollMore && stop.stop && step > 1),
+            reason: scrollMore ? stop.reason : undefined,
+          });
+          if (!scrollMore || (step > 1 && stop.stop)) break;
+        }
+        if (latest) {
+          const text = stitchTextChunks(chunks.length ? chunks : [latest.text]);
+          setScreenCapture({ ...latest, text });
+          finishScreenCapture(latest, text);
+        }
+      } catch (err) {
+        setCaptureError(err instanceof Error ? err.message : "Screen capture failed.");
+      } finally {
+        await stopScreenSession();
+        setScreenReading(false);
+      }
+    },
+    [finishScreenCapture, screenCapture],
+  );
+  runScreenCaptureRef.current = runScreenCapture;
+
+  const runFillAssist = useCallback(async () => {
+    setCaptureError(null);
+    setScreenReading(true);
+    setPending(null);
+    setPrefs((prev) => ({ ...prev, expanded: true }));
+    try {
+      await startScreenSession();
+      const frame = await captureScreenFrame();
+      setScreenCapture(frame);
+      const fields = mergeDetectedFields(frame.fields, detectFieldsFromText(frame.text));
+      if (fields.length === 0) {
+        setCaptureError("No questions or input boxes were found on this screen.");
+        return;
+      }
+      setFillFields(fields);
+      setFillPageText(frame.text);
+      setFillSource(frame.url || `${frame.appName} · ${frame.windowTitle}`);
+    } catch (err) {
+      setCaptureError(err instanceof Error ? err.message : "Could not read the form.");
+    } finally {
+      await stopScreenSession();
+      setScreenReading(false);
+    }
+  }, []);
+
+  const handleCommand = (text: string) => {
+    const intent = commandIntent(text);
+    if (intent === "capture") {
+      void runScreenCapture(false);
+      return;
+    }
+    if (intent === "fill") {
+      void runFillAssist();
+      return;
+    }
+    setStatus('Type "capture this" or "help me fill this".');
+  };
+
   const authForm = useMemo(() => {
     if (userEmail) return null;
     return (
@@ -447,6 +613,14 @@ export default function App() {
         onCaptureNow={() => {
           void handleCaptureNow();
         }}
+        onCaptureScreen={() => {
+          void runScreenCapture(false);
+        }}
+        onFillAssist={() => {
+          void runFillAssist();
+        }}
+        onCommand={handleCommand}
+        screenReading={screenReading}
         onDelete={(id) => {
           void handleDelete(id);
         }}
@@ -460,6 +634,29 @@ export default function App() {
         }}
       >
         {authForm}
+        <CaptureFlow
+          capture={screenCapture}
+          reading={screenReading}
+          progress={scrollProgress}
+          error={captureError}
+          onStop={() => {
+            stopCaptureRef.current = true;
+            void stopScreenSession();
+          }}
+          onScrollMore={() => {
+            void runScreenCapture(true);
+          }}
+        />
+        {fillFields && (
+          <FillAssistant
+            fields={fillFields}
+            pageText={fillPageText}
+            sourcePage={fillSource}
+            signedIn={Boolean(userEmail)}
+            profileEmail={userEmail}
+            onClose={() => setFillFields(null)}
+          />
+        )}
         {sensitiveNotice && (
           <div className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-2">
             <p className="text-xs text-[var(--muted)]">{sensitiveNotice}</p>
