@@ -22,7 +22,8 @@
     "test:suggestions": "tsx server/agent/verify-contextual-suggestions.ts",
     "test:onboarding": "tsx server/verify-onboarding-persistence.ts",
     "test:evaluation": "tsx server/verify-opportunity-evaluation.ts",
-    "test:tracker": "tsx server/verify-opportunity-tracker.ts"
+    "test:tracker": "tsx server/verify-opportunity-tracker.ts",
+    "test:applications": "tsx server/verify-application-review.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
