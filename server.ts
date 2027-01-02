@@ -166,13 +166,28 @@ function isAllowedDesktopOrigin(origin: string): boolean {
   return allowed.has(origin);
 }
 
+function isAllowedMobileOrigin(origin: string): boolean {
+  const extra = (process.env.CLNCH_MOBILE_ORIGINS || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const allowed = new Set([
+    'http://localhost:8081',
+    'http://127.0.0.1:8081',
+    'http://localhost:19006',
+    'http://127.0.0.1:19006',
+    ...extra,
+  ]);
+  return allowed.has(origin);
+}
+
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-  if (origin && isAllowedDesktopOrigin(origin)) {
+  if (origin && (isAllowedDesktopOrigin(origin) || isAllowedMobileOrigin(origin))) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Session-Id');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
   }
   if (req.method === 'OPTIONS') {
     res.status(204).end();
