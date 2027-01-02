@@ -18,6 +18,9 @@ import {
 } from './inquiry-context';
 import type { RetrieveWebOutput } from './tools/retrieve-web.tool';
 import { posthogTelemetry, UsageStoreUnavailableError } from '../usage';
+import { executeHelperTurn } from './helpers/orchestrate.ts';
+import { selectRelevantMemories } from '../perf/budget.ts';
+import { StepTimer } from '../perf/timing.ts';
 
 export interface AgentDependencies {
   registry: ToolRegistry;
@@ -73,6 +76,32 @@ export class ClnchAgent {
       state.transitionTo('UNDERSTANDING', `Analyzing inquiry: "${input.inquiry}"`);
       state.emitProgress('Understanding inquiry and context...');
 
+      const timer = new StepTimer();
+      const helperTurn = await timer.time('helper_route', () => executeHelperTurn({
+        inquiry: input.inquiry,
+        userId: state.userId,
+        sessionId: state.sessionId,
+        userProfile: state.context.userProfile as Record<string, unknown> | undefined,
+        registry: this.registry,
+        context: state.context,
+        runHandoffs: Boolean(input.parameters?.runHandoffs),
+      }));
+      if (helperTurn.helper && helperTurn.helper !== 'direct') {
+        if (helperTurn.responseMessage) state.complete(helperTurn.responseMessage);
+        const result = state.toResult();
+        return {
+          ...result,
+          helper: helperTurn.helper,
+          helperReason: helperTurn.helperReason,
+          helperConfidence: helperTurn.helperConfidence,
+          pendingHandoffs: helperTurn.pendingHandoffs,
+          confirmCard: helperTurn.confirmCard,
+          needsUserInput: helperTurn.needsUserInput ?? result.needsUserInput,
+          requiresHumanApproval: helperTurn.requiresHumanApproval ?? result.requiresHumanApproval,
+          timings: timer.snapshot(),
+        };
+      }
+
       const urlMatch = input.inquiry.match(/https?:\/\/[^\s]+/i);
       const isDirectUrl = Boolean(urlMatch);
       let retrievedPageContent: string | undefined;
@@ -96,11 +125,11 @@ export class ClnchAgent {
 
         const execId = state.recordToolStart('retrieve_web', { url: targetUrl, mode: 'url_extraction' });
         const startTime = Date.now();
-        const toolResult = await this.registry.execute(
+        const toolResult = await timer.time('retrieve_web', () => this.registry.execute(
           'retrieve_web',
           { url: targetUrl, mode: 'url_extraction' },
           state.context
-        );
+        ));
         state.recordToolCompletion(execId, toolResult, Date.now() - startTime);
 
         if (toolResult.success && toolResult.data) {
@@ -509,6 +538,7 @@ export class ClnchAgent {
               sourceUrl?: string;
             }>)
           : [];
+        const relevantMemories = selectRelevantMemories(input.inquiry, confirmedMemories);
         const activeCapture =
           input.parameters?.activeCapture && typeof input.parameters.activeCapture === 'object'
             ? (input.parameters.activeCapture as {
@@ -521,7 +551,7 @@ export class ClnchAgent {
               })
             : null;
 
-        const coachResponse = await chatWithOpportunityCoach(
+        const coachResponse = await timer.time('final_reason', () => chatWithOpportunityCoach(
           input.inquiry,
           state.context.opportunity || {},
           state.context.conversationHistory,
@@ -540,11 +570,12 @@ export class ClnchAgent {
           {
             taskMode: state.taskMode,
             deepThink: Boolean(input.parameters?.deepThink),
-            confirmedMemories,
+            confirmedMemories: relevantMemories,
             includeMemoryContext,
             activeCapture,
+            onToken: input.onToken,
           }
-        );
+        ));
 
         if (state.taskMode === 'create' && coachResponse.source === 'gemini' && coachResponse.reply.trim()) {
           state.addArtifact({
@@ -569,7 +600,14 @@ export class ClnchAgent {
         );
       }
 
-      return state.toResult();
+      return {
+        ...state.toResult(),
+        helper: helperTurn.helper,
+        helperReason: helperTurn.helperReason,
+        helperConfidence: helperTurn.helperConfidence,
+        pendingHandoffs: helperTurn.pendingHandoffs,
+        timings: timer.snapshot(),
+      };
     } catch (err: unknown) {
       if (err instanceof UsageStoreUnavailableError) {
         throw err;

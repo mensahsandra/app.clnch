@@ -26,7 +26,10 @@
     "test:memory": "tsx server/verify-memory-and-routing.ts",
     "test:forms": "tsx server/verify-form-draft.ts",
     "test:applications": "tsx server/verify-application-review.ts",
-    "test:extraction": "tsx server/verify-opportunity-extraction.ts"
+    "test:extraction": "tsx server/verify-opportunity-extraction.ts",
+    "test:helpers": "tsx server/verify-helpers.ts",
+    "test:performance": "tsx server/verify-performance.ts",
+    "bench:performance": "tsx server/verify-performance.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

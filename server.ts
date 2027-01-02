@@ -264,21 +264,20 @@ async function resolveUserProfile(authHeader?: string): Promise<ResolvedAuthCont
     const email = typeof userData.user.email === 'string' ? userData.user.email : undefined;
     const isAdmin = isAuthorizedAdmin(userData.user);
 
-    // Fetch user profile
-    const { data: profile } = await activeSupabase
-      .from('user_profiles')
-      .select('full_name, preferred_name, background, role_type, goals, opportunity_types')
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    // Fetch latest voice profile
-    const { data: voice } = await activeSupabase
-      .from('voice_profiles')
-      .select('tone_schema')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const [{ data: profile }, { data: voice }] = await Promise.all([
+      activeSupabase
+        .from('user_profiles')
+        .select('full_name, preferred_name, background, role_type, goals, opportunity_types')
+        .eq('user_id', userId)
+        .maybeSingle(),
+      activeSupabase
+        .from('voice_profiles')
+        .select('tone_schema')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
 
     const userProfile: UserProfileContext | undefined = profile
       ? {
@@ -1878,6 +1877,7 @@ async function runAuthenticatedInquiry(params: {
   auth: NonNullable<Awaited<ReturnType<typeof requireAuthenticatedUser>>>;
   req: Request;
   onProgress?: (event: { stepNumber: number; statusText: string; timestamp: string }) => void;
+  onToken?: (token: string) => void;
 }) {
   const { inquiry, sessionId, opportunityContext, conversationHistory, currentStage, taskMode, parameters } =
     params.req.body || {};
@@ -1902,6 +1902,7 @@ async function runAuthenticatedInquiry(params: {
       ? opportunityContext.id
       : undefined;
 
+  const timerStarted = Date.now();
   const [confirmedMemories, activeCapture] = await Promise.all([
     includeMemoryContext ? fetchConfirmedUserMemories(userId) : Promise.resolve([]),
     fetchActiveCaptureContext({
@@ -1910,6 +1911,36 @@ async function runAuthenticatedInquiry(params: {
       opportunityId,
     }),
   ]);
+  const contextMs = Date.now() - timerStarted;
+
+  const asyncJobs = parameters?.asyncJobs !== false;
+  if (asyncJobs && /https?:\/\/\S+/i.test(inquiry)) {
+    const { enqueueHelperJob } = await import('./server/perf/jobs.ts');
+    const urlMatch = inquiry.match(/https?:\/\/[^\s]+/i);
+    const job = await enqueueHelperJob({
+      userId,
+      kind: 'link_ingest',
+      payload: { url: urlMatch?.[0] || null, text: inquiry.trim(), sessionId: resolvedSessionId },
+    });
+    return {
+      status: 200 as const,
+      result: mapAgentResultForClient({
+        status: 'WAITING_FOR_USER',
+        sessionId: resolvedSessionId,
+        responseMessage: 'Reading the link in the background. I will show the draft when it is ready. Nothing is saved yet.',
+        currentStage: currentStage || 'inquiry',
+        needsUserInput: true,
+        requiresHumanApproval: false,
+        toolExecutions: [],
+        helper: 'jobs',
+        helperReason: 'Shared links are fetched and extracted as a background job.',
+        helperConfidence: 0.8,
+        jobId: job.id,
+        jobStatus: job.status,
+        timings: { totalMs: contextMs, steps: [{ name: 'context_reads', ms: contextMs }, { name: 'enqueue_job', ms: 0 }] },
+      }),
+    };
+  }
 
   const whyFromClient =
     parameters && typeof parameters.captureWhy === 'string' ? parameters.captureWhy.trim() : '';
@@ -1931,6 +1962,7 @@ async function runAuthenticatedInquiry(params: {
     currentStage,
     taskMode: resolvedTaskMode,
     onProgress: params.onProgress,
+    onToken: params.onToken,
     parameters: {
       ...(parameters && typeof parameters === 'object' ? parameters : {}),
       includeMemoryContext,
@@ -1954,6 +1986,9 @@ app.post('/api/agent/inquiry', async (req: Request, res: Response): Promise<void
       res.status(outcome.status).json({ error: outcome.error });
       return;
     }
+    if (outcome.result?.timings) {
+      res.setHeader('X-CLNCH-Timings', `total=${outcome.result.timings.totalMs}`);
+    }
     res.json(outcome.result);
   } catch (err: unknown) {
     sendPaidEndpointError(res, err, 'AGENT_INQUIRY_FAILED', '[CLNCH Agent API] Inquiry execution failed:');
@@ -1974,16 +2009,22 @@ app.post('/api/agent/inquiry/stream', async (req: Request, res: Response): Promi
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
+  writeEvent('ack', { status: 'received', message: 'Working on it.' });
+
   try {
     const outcome = await runAuthenticatedInquiry({
       auth,
       req,
       onProgress: (progress) => writeEvent('progress', progress),
+      onToken: (token) => writeEvent('token', { token }),
     });
     if ('error' in outcome) {
       writeEvent('error', { error: outcome.error });
       res.end();
       return;
+    }
+    if (outcome.result?.timings) {
+      res.setHeader('X-CLNCH-Timings', `total=${outcome.result.timings.totalMs}`);
     }
     writeEvent('result', outcome.result);
     res.end();
@@ -1991,6 +2032,80 @@ app.post('/api/agent/inquiry/stream', async (req: Request, res: Response): Promi
     const safeMsg = redactSecrets(err instanceof Error ? err.message : String(err));
     writeEvent('error', { error: safeMsg, code: 'AGENT_INQUIRY_FAILED' });
     res.end();
+  }
+});
+
+app.get('/api/agent/jobs/:id', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  const { getHelperJob, processHelperJob } = await import('./server/perf/jobs.ts');
+  const existing = await getHelperJob(auth.userId!, req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Job not found.' });
+    return;
+  }
+  const job = existing.status === 'queued' ? await processHelperJob(auth.userId!, req.params.id) : existing;
+  res.json({ job });
+});
+
+app.post('/api/agent/jobs/:id/run', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  const { processHelperJob } = await import('./server/perf/jobs.ts');
+  const job = await processHelperJob(auth.userId!, req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'Job not found.' });
+    return;
+  }
+  res.json({ job });
+});
+
+app.get('/api/agent/handoffs', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  const { listHandoffs } = await import('./server/agent/helpers/memory.ts');
+  res.json({ handoffs: await listHandoffs(auth.userId!) });
+});
+
+app.post('/api/agent/handoffs/:id/cancel', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  const { updateHandoffStatus } = await import('./server/agent/helpers/memory.ts');
+  const updated = await updateHandoffStatus(auth.userId!, req.params.id, 'canceled');
+  if (!updated) {
+    res.status(404).json({ error: 'Handoff not found.' });
+    return;
+  }
+  res.json({ handoff: updated });
+});
+
+app.post('/api/agent/stories', async (req: Request, res: Response): Promise<void> => {
+  const auth = await requireAuthenticatedUser(req, res);
+  if (!auth) return;
+  if (req.body?.confirm !== true) {
+    res.status(400).json({ error: 'Stories are saved only after you confirm them.', saved: false });
+    return;
+  }
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+  if (!reason || !title) {
+    res.status(400).json({ error: 'title and reason are required.', saved: false });
+    return;
+  }
+  try {
+    const { upsertStory } = await import('./server/agent/helpers/memory.ts');
+    const story = await upsertStory(auth.userId!, {
+      title,
+      situation: typeof req.body?.situation === 'string' ? req.body.situation : null,
+      task: typeof req.body?.task === 'string' ? req.body.task : null,
+      action: typeof req.body?.action === 'string' ? req.body.action : null,
+      result: typeof req.body?.result === 'string' ? req.body.result : null,
+      confirm: true,
+      user_reason: reason,
+    });
+    res.json({ saved: true, story });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not save story.', saved: false });
   }
 });
 

@@ -369,6 +369,8 @@ export default function UnifiedChatWorkspace({
   );
   const [opportunity, setOpportunity] = useState<Opportunity | null>(null);
   const [messages, setMessages] = useState<UnifiedChatMessage[]>([]);
+  const [helperBanner, setHelperBanner] = useState<{ helper?: string; reason?: string; handoffs?: Array<{ id: string; to_helper: string; status: string }> } | null>(null);
+  const [confirmCard, setConfirmCard] = useState<{ title?: string; summary?: string } | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(Boolean(targetId && !initialSession));
   const [sessionMissing, setSessionMissing] = useState(false);
 
@@ -713,6 +715,19 @@ export default function UnifiedChatWorkspace({
                 onProgress: (statusText) => {
                   if (isMounted) setProgressStatus(statusText);
                 },
+                onAck: (message) => {
+                  if (isMounted) setProgressStatus(message);
+                },
+                onToken: (token) => {
+                  if (!isMounted) return;
+                  setMessages((prev) => {
+                    const last = prev[prev.length - 1];
+                    if (last?.role === 'assistant' && last.isStreaming) {
+                      return [...prev.slice(0, -1), { ...last, content: `${last.content}${token}` }];
+                    }
+                    return [...prev, { id: `stream-${Date.now()}`, role: 'assistant', content: token, createdAt: new Date(), isStreaming: true }];
+                  });
+                },
               })
                 .then((res) => {
                   if (!isMounted) return;
@@ -722,7 +737,19 @@ export default function UnifiedChatWorkspace({
                     content: res.responseMessage,
                     createdAt: new Date(),
                   };
-                  setMessages((prev) => [...prev, assistantMsg]);
+                  setMessages((prev) => {
+                    const last = prev[prev.length - 1];
+                    if (last?.role === 'assistant' && last.isStreaming) {
+                      return [...prev.slice(0, -1), assistantMsg];
+                    }
+                    return [...prev, assistantMsg];
+                  });
+                  setHelperBanner({
+                    helper: res.helper,
+                    reason: res.helperReason,
+                    handoffs: Array.isArray(res.pendingHandoffs) ? res.pendingHandoffs : [],
+                  });
+                  setConfirmCard(res.confirmCard || null);
                   appendSessionMessage(session.id, 'assistant', res.responseMessage);
                   onSessionUpdated?.(session.id, {
                     last_message_preview: res.responseMessage.slice(0, 120),
@@ -1416,6 +1443,16 @@ export default function UnifiedChatWorkspace({
         },
         signal: controller.signal,
         onProgress: (statusText) => setProgressStatus(statusText),
+        onAck: (message) => setProgressStatus(message),
+        onToken: (token) => {
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (last?.role === 'assistant' && last.isStreaming) {
+              return [...prev.slice(0, -1), { ...last, content: `${last.content}${token}` }];
+            }
+            return [...prev, { id: `stream-${Date.now()}`, role: 'assistant', content: token, createdAt: new Date(), isStreaming: true }];
+          });
+        },
       });
 
       lastFailedRequestRef.current = null;
@@ -1435,7 +1472,19 @@ export default function UnifiedChatWorkspace({
         content: res.responseMessage,
         createdAt: new Date(),
       };
-      setMessages((prev) => [...prev, assistantMsg]);
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (last?.role === 'assistant' && last.isStreaming) {
+          return [...prev.slice(0, -1), assistantMsg];
+        }
+        return [...prev, assistantMsg];
+      });
+      setHelperBanner({
+        helper: res.helper,
+        reason: res.helperReason,
+        handoffs: Array.isArray(res.pendingHandoffs) ? res.pendingHandoffs : [],
+      });
+      setConfirmCard(res.confirmCard || null);
       await saveMessage(assistantMsg);
 
       const metaPatch: Record<string, unknown> = {};
@@ -1809,6 +1858,16 @@ export default function UnifiedChatWorkspace({
           parameters: contextParams,
           signal: controller.signal,
           onProgress: (statusText) => setProgressStatus(statusText),
+          onAck: (message) => setProgressStatus(message),
+          onToken: (token) => {
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              if (last?.role === 'assistant' && last.isStreaming) {
+                return [...prev.slice(0, -1), { ...last, content: `${last.content}${token}` }];
+              }
+              return [...prev, { id: `stream-${Date.now()}`, role: 'assistant', content: token, createdAt: new Date(), isStreaming: true }];
+            });
+          },
         });
 
         const assistantMsg: UnifiedChatMessage = {
@@ -1817,7 +1876,19 @@ export default function UnifiedChatWorkspace({
           content: res.responseMessage,
           createdAt: new Date(),
         };
-        setMessages((prev) => [...prev, assistantMsg]);
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last?.role === 'assistant' && last.isStreaming) {
+            return [...prev.slice(0, -1), assistantMsg];
+          }
+          return [...prev, assistantMsg];
+        });
+        setHelperBanner({
+          helper: res.helper,
+          reason: res.helperReason,
+          handoffs: Array.isArray(res.pendingHandoffs) ? res.pendingHandoffs : [],
+        });
+        setConfirmCard(res.confirmCard || null);
         await appendSessionMessage(newSess.id, 'assistant', res.responseMessage);
         onSessionUpdated?.(newSess.id, {
           last_message_preview: res.responseMessage.slice(0, 120),
@@ -2844,6 +2915,25 @@ export default function UnifiedChatWorkspace({
                     />
                   </div>
                 ))
+              )}
+
+              {helperBanner?.helper && (
+                <div className="mb-3 rounded-lg border border-card-border bg-card-white px-3 py-2 text-xs text-charcoal">
+                  <p>Helper: {helperBanner.helper}{helperBanner.reason ? ` — ${helperBanner.reason}` : ''}</p>
+                  {helperBanner.handoffs && helperBanner.handoffs.length > 0 && (
+                    <ul className="mt-1 space-y-0.5 text-slate">
+                      {helperBanner.handoffs.slice(0, 5).map((handoff) => (
+                        <li key={handoff.id}>Handoff to {handoff.to_helper || 'helper'}: {handoff.status || 'queued'}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+              {confirmCard && (
+                <div className="mb-3 rounded-lg border border-warm-accent/40 bg-warm-accent/10 px-3 py-2 text-xs">
+                  <p className="font-medium">{confirmCard.title || 'Confirm before saving'}</p>
+                  <p>{confirmCard.summary || 'Add a reason and confirm. Nothing is saved yet.'}</p>
+                </div>
               )}
 
               {sessionExecutionSteps.length > 0 && (

@@ -66,12 +66,17 @@ export function defaultRouteChain(): LlmRouteHop[] {
   return hops;
 }
 
-export function defaultExtractionChain(): LlmRouteHop[] {
+export function defaultFastChain(): LlmRouteHop[] {
+  const groqModel = (process.env.GROQ_FAST_MODEL || 'openai/gpt-oss-120b').trim();
   return [
-    { provider: 'groq', model: 'openai/gpt-oss-120b' },
-    { provider: 'gemini', model: 'gemini-3.8-flash' },
+    { provider: 'groq', model: groqModel },
+    { provider: 'gemini', model: 'gemini-3.1-flash-lite' },
     { provider: 'openrouter', model: 'google/gemma-4-31b-it:free' },
   ];
+}
+
+export function defaultExtractionChain(): LlmRouteHop[] {
+  return defaultFastChain();
 }
 
 export function resolveTaskRoute(task: LlmTask = 'default'): LlmRouteHop[] {
@@ -82,12 +87,18 @@ export function resolveTaskRoute(task: LlmTask = 'default'): LlmRouteHop[] {
         ? process.env.ROUTE_SUMMARIZATION
         : task === 'extraction'
           ? process.env.ROUTE_EXTRACTION
-          : process.env.ROUTE_DEFAULT;
+          : task === 'routing'
+            ? process.env.ROUTE_ROUTING
+            : process.env.ROUTE_DEFAULT;
   const parsed = parseRouteChain(envKey);
   if (parsed.length) return withOptionalKeyless(parsed, task);
 
   if (task === 'extraction') {
     return withOptionalKeyless(defaultExtractionChain(), task);
+  }
+
+  if (task === 'routing') {
+    return withOptionalKeyless(defaultFastChain(), task);
   }
 
   if (task === 'evaluation' || task === 'summarization') {

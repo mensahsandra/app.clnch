@@ -39,7 +39,7 @@ export class GeminiProvider implements LlmProvider {
     if (!client) {
       throw new LlmProviderError('gemini', 'GEMINI_API_KEY is not configured');
     }
-    const timeoutMs = request.timeoutMs ?? 45_000;
+    const timeoutMs = request.timeoutMs ?? 10_000;
     let lastError: unknown;
     const models = request.model?.trim() ? [request.model.trim(), ...GEMINI_MODELS.filter((item) => item !== request.model)] : GEMINI_MODELS;
 
@@ -67,7 +67,7 @@ export class GeminiProvider implements LlmProvider {
             provider: 'gemini' as const,
             model,
           };
-        }, 2, 400);
+        }, 1, 0);
         return result;
       } catch (err) {
         lastError = err;
@@ -85,7 +85,7 @@ export class GeminiProvider implements LlmProvider {
 async function completeGeminiViaGateway(request: LlmJsonRequest, url: string): Promise<LlmJsonResponse> {
   const apiKey = getGeminiApiKey();
   const model = (request.model || GEMINI_MODELS[0]).trim();
-  const timeoutMs = request.timeoutMs ?? 45_000;
+  const timeoutMs = request.timeoutMs ?? 10_000;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
     'Content-Type': 'application/json',

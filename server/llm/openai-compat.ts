@@ -96,7 +96,7 @@ export class OpenAiCompatProvider implements LlmProvider {
     }
 
     const apiKey = this.config.keyless ? 'not-needed' : readProviderKey(this.config.keyEnv);
-    const timeoutMs = request.timeoutMs ?? 30_000;
+    const timeoutMs = request.timeoutMs ?? 10_000;
     const fetchFn = fetchOverride ?? fetch;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,

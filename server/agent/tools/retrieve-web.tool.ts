@@ -1,4 +1,5 @@
 import { UsageStoreUnavailableError } from '../../usage';
+import { readLinkCache, writeLinkCache } from '../../perf/link-cache.ts';
 import {
   webRouter,
   validateTargetUrl,
@@ -138,6 +139,35 @@ export const retrieveWebTool: ToolDefinition<RetrieveWebInput, RetrieveWebOutput
           }
         : undefined;
 
+      if (input.url && _context.userId) {
+        const cached = await readLinkCache(_context.userId, input.url.trim());
+        if (cached) {
+          return {
+            success: true,
+            data: {
+              url: cached.url,
+              title: cached.title,
+              markdown: cached.markdown,
+              contentLength: cached.markdown.length,
+              source: 'cache',
+              provider: 'cache',
+              capability: 'retrieval',
+              status: 'success',
+              retrievalResult: {
+                url: cached.url,
+                content: cached.markdown,
+                title: cached.title,
+                provider: 'firecrawl',
+                capability: 'retrieval',
+                status: 'success',
+                retrievedAt: cached.fetchedAt,
+              },
+            },
+            metadata: { cacheHit: true },
+          };
+        }
+      }
+
       const result = await webRouter.retrieve({
         url: input.url?.trim(),
         query: input.query?.trim(),
@@ -150,6 +180,8 @@ export const retrieveWebTool: ToolDefinition<RetrieveWebInput, RetrieveWebOutput
         requiresJavascript: input.requiresJavascript,
         requiresInteraction: input.requiresInteraction,
         alexandriaTool: sanitizedAlexandriaTool,
+        timeoutMs: 8_000,
+        maxRetries: 0,
       });
 
       if (result.status === 'failed' || (!result.content && (!result.sources || result.sources.length === 0))) {
@@ -164,6 +196,15 @@ export const retrieveWebTool: ToolDefinition<RetrieveWebInput, RetrieveWebOutput
             usageAttribution: result.usageAttribution,
           },
         };
+      }
+
+      if (input.url && _context.userId && result.content) {
+        await writeLinkCache({
+          userId: _context.userId,
+          url: input.url.trim(),
+          title: result.title,
+          markdown: result.content,
+        });
       }
 
       return {
