@@ -26,6 +26,7 @@ import {
   saveTrackerRecord,
 } from '../services/opportunityTrackerService';
 import { getValidAccessToken } from '../services/supabase';
+import OpportunityExtractCard from '../components/OpportunityExtractCard';
 
 const STATUS_COLORS: Record<TrackerStatus, string> = {
   Interested: 'bg-cream-fill text-charcoal',
@@ -126,6 +127,8 @@ export default function OpportunityTrackerPage({ embedded = false }: { embedded?
             </button>
           </div>
         </div>
+
+        <OpportunityExtractCard onSaved={() => void reload()} />
 
         <section className="mb-5 rounded-xl border border-card-border bg-card-white p-4">
           <h2 className="mb-2 text-sm font-semibold">Do first</h2>

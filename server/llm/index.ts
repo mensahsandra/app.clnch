@@ -1,4 +1,10 @@
 import { GeminiProvider, setGeminiJsonClientForTesting } from './gemini.ts';
+import {
+  createBlockRunProvider,
+  createGroqProvider,
+  createOpenRouterProvider,
+  setOpenAiCompatFetchForTesting,
+} from './openai-compat.ts';
 import { WorkersAiProvider, setWorkersAiFetchForTesting } from './workers-ai.ts';
 import { XaiProvider, setXaiFetchForTesting } from './xai.ts';
 import { resolveTaskRoute } from './routing.ts';
@@ -22,15 +28,25 @@ export type {
   LlmRouteHop,
   LlmTask,
 };
-export { LlmProviderError, setGeminiJsonClientForTesting, setXaiFetchForTesting, setWorkersAiFetchForTesting };
+export {
+  LlmProviderError,
+  setGeminiJsonClientForTesting,
+  setXaiFetchForTesting,
+  setWorkersAiFetchForTesting,
+  setOpenAiCompatFetchForTesting,
+};
 export { resolveTaskRoute, parseRouteChain } from './routing.ts';
 export { getGatewayConfig, isGatewayEnabled } from './gateway.ts';
+export { isFreeOpenRouterModel, keylessAllowed } from './openai-compat.ts';
 
-const xai = new XaiProvider();
-const gemini = new GeminiProvider();
-const workersAi = new WorkersAiProvider();
-
-const PROVIDERS: Record<LlmProviderId, LlmProvider> = { xai, gemini, 'workers-ai': workersAi };
+const PROVIDERS: Record<LlmProviderId, LlmProvider> = {
+  xai: new XaiProvider(),
+  gemini: new GeminiProvider(),
+  'workers-ai': new WorkersAiProvider(),
+  groq: createGroqProvider(),
+  openrouter: createOpenRouterProvider(),
+  blockrun: createBlockRunProvider(),
+};
 
 let providerOverride: LlmProvider[] | undefined;
 
@@ -63,7 +79,7 @@ export async function completeJsonWithFallback(
   options?: CompleteJsonOptions,
 ): Promise<LlmJsonResponse> {
   if (providerOverride) {
-    return completeWithProviders(providerOverride, request);
+    return completeWithProviders(providerOverride, request, options?.validate);
   }
 
   const hops = resolveTaskRoute(options?.task || 'default');
@@ -80,7 +96,9 @@ export async function completeJsonWithFallback(
       continue;
     }
     try {
-      return await provider.completeJson({ ...request, model: hop.model || request.model });
+      const completion = await provider.completeJson({ ...request, model: hop.model || request.model });
+      options?.validate?.(completion.text);
+      return completion;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       errors.push(`${provider.id}: ${message}`);
@@ -96,6 +114,7 @@ export async function completeJsonWithFallback(
 async function completeWithProviders(
   providers: LlmProvider[],
   request: LlmJsonRequest,
+  validate?: (text: string) => void,
 ): Promise<LlmJsonResponse> {
   const errors: string[] = [];
 
@@ -105,7 +124,9 @@ async function completeWithProviders(
       continue;
     }
     try {
-      return await provider.completeJson(request);
+      const completion = await provider.completeJson(request);
+      validate?.(completion.text);
+      return completion;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       errors.push(`${provider.id}: ${message}`);

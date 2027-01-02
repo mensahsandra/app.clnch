@@ -50,6 +50,7 @@ import CaptureTimelineCard, {
 import ThreadsWorkspaceView from '../components/ThreadsWorkspaceView';
 import CaptureDetailModal from '../components/CaptureDetailModal';
 import OpportunityTrackerPage from './OpportunityTrackerPage';
+import OpportunityExtractCard from '../components/OpportunityExtractCard';
 import type { ApplicationSession } from '../types';
 
 type FilterTabId = 'all' | 'links' | 'screenshots' | 'documents' | 'notes' | 'conversations';
@@ -759,6 +760,7 @@ export default function CapturesPage() {
           </>
         ) : (
           <>
+            <OpportunityExtractCard />
             {/* Editorial Tagline + Dashed Paper Plane Flourish */}
             <div className="flex items-center justify-between gap-4 pb-3.5">
               <p className="font-editorial italic text-[14.5px] sm:text-[15.5px] text-charcoal leading-snug">

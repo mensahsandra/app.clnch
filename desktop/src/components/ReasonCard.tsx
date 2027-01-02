@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isOpportunityCapture, previewText } from "../lib/rules";
 import type { PendingCapture } from "../lib/types";
+import type { DesktopSuggestion } from "../lib/extract";
 
 const AUTO_DISMISS_MS = 20_000;
 
@@ -13,6 +14,9 @@ interface ReasonCardProps {
   signedIn: boolean;
   evaluating: boolean;
   onEvaluate?: (reason: string) => void;
+  suggestion?: DesktopSuggestion | null;
+  alreadySaved?: boolean;
+  extracting?: boolean;
 }
 
 export default function ReasonCard({
@@ -24,6 +28,9 @@ export default function ReasonCard({
   signedIn,
   evaluating,
   onEvaluate,
+  suggestion,
+  alreadySaved,
+  extracting,
 }: ReasonCardProps) {
   const canEvaluate =
     Boolean(onEvaluate) &&
@@ -118,6 +125,21 @@ export default function ReasonCard({
               {tag}
             </span>
           ))}
+        </div>
+      )}
+      {extracting && (
+        <p className="mb-2 text-[11px] text-[var(--muted)]">Drafting suggested opportunity fields…</p>
+      )}
+      {alreadySaved && (
+        <p className="mb-2 rounded-md border border-[var(--border)] px-2 py-1 text-xs">already saved</p>
+      )}
+      {suggestion && !alreadySaved && (
+        <div className="mb-2 rounded-md border border-[var(--border)] p-2 text-xs">
+          <p className="font-medium">Suggested · not saved to Opportunities</p>
+          <p>{suggestion.organisation} — {suggestion.programme}</p>
+          <p className="text-[var(--muted)]">
+            Interested · deadline {suggestion.date || "not found"} · unverified
+          </p>
         </div>
       )}
       <label className="mb-1 block text-[11px] text-[var(--muted)]" htmlFor="clnch-reason">
