@@ -163,6 +163,11 @@ async function main() {
   assert(migration.includes('helper_jobs'), 'migration adds background jobs');
   assert(migration.includes('REVOKE ALL ON public.helper_jobs FROM PUBLIC, anon'), 'anon is revoked from jobs');
 
+  const analyticsSrc = readFileSync(resolve('src/services/analytics.ts'), 'utf8');
+  const posthogAiSrc = readFileSync(resolve('server/posthog-ai.ts'), 'utf8');
+  assert(analyticsSrc.includes('autocapture: false'), 'browser PostHog autocapture stays off so chat text is not collected');
+  assert(!posthogAiSrc.includes('$ai_input:') && !posthogAiSrc.includes('$ai_output_choices'), 'server AI capture omits prompt and completion text');
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }
