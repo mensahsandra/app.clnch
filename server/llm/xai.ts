@@ -33,7 +33,7 @@ export class XaiProvider implements LlmProvider {
       throw new LlmProviderError('xai', 'XAI_API_KEY is not configured');
     }
     const model = (request.model || getXaiModel()).trim() || getXaiModel();
-    const timeoutMs = request.timeoutMs ?? 45_000;
+    const timeoutMs = request.timeoutMs ?? 20_000;
     const fetchFn = fetchOverride ?? fetch;
     const url = xaiChatCompletionsUrl();
 
@@ -94,7 +94,7 @@ export class XaiProvider implements LlmProvider {
     };
 
     try {
-      return await withRetry(run, 2, 400);
+      return await withRetry(run, 1, 0);
     } catch (err) {
       if (err instanceof LlmProviderError) throw err;
       throw new LlmProviderError('xai', err instanceof Error ? err.message : String(err), true);

@@ -207,6 +207,14 @@ export interface AgentInquiryResult {
   updatedOpportunity?: OpportunityContextData;
   assessment?: AssessmentResultData;
   error?: string;
+  helper?: string;
+  helperReason?: string;
+  helperConfidence?: number;
+  pendingHandoffs?: Array<{ id: string; to_helper?: string; status?: string; reason?: string }>;
+  confirmCard?: { title?: string; summary?: string; kind?: string };
+  timings?: { totalMs: number; steps: Array<{ name: string; ms: number }> };
+  jobId?: string;
+  jobStatus?: string;
 }
 
 export type ContextualSuggestionCategory =

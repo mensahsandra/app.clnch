@@ -91,7 +91,7 @@ function getActiveAiUsageStore(): UsageLedgerStore {
   return aiUsageStoreOverrideForTesting ?? sharedUsageLedgerStore;
 }
 
-function getAiClient(): Pick<GoogleGenAI, 'models'> | null {
+export function getAiClient(): Pick<GoogleGenAI, 'models'> | null {
   if (aiClientOverrideForTesting !== undefined) {
     return aiClientOverrideForTesting;
   }
@@ -263,14 +263,20 @@ async function generateWithFallback(
       const callStartedAt = Date.now();
       const startedAt = performance.now();
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: contents as any,
-          config: {
-            thinkingConfig: { thinkingLevel: meta?.thinkingLevel || ThinkingLevel.LOW },
-            ...(isJson ? { responseMimeType: 'application/json' } : {}),
-          },
-        });
+        const timeoutMs = Number(process.env.LLM_FINAL_TIMEOUT_MS || 20_000);
+        const response = await Promise.race([
+          ai.models.generateContent({
+            model,
+            contents: contents as any,
+            config: {
+              thinkingConfig: { thinkingLevel: meta?.thinkingLevel || ThinkingLevel.LOW },
+              ...(isJson ? { responseMimeType: 'application/json' } : {}),
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error(`Gemini ${model} timed out after ${timeoutMs}ms`)), timeoutMs);
+          }),
+        ]);
 
         const usage = response.usageMetadata;
         const text = response.text?.trim();
@@ -347,10 +353,12 @@ async function generateWithFallback(
         );
 
         if (status === 404 || status === 400 || isQuotaExhausted) {
-          // Break inner loop immediately and try next candidate model
+          // Fail fast to the next model. Do not block the user on Retry-After.
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
       }
     }
   }
@@ -598,6 +606,7 @@ export async function chatWithOpportunityCoach(
     confirmedMemories?: import('./context-builder.ts').ConfirmedMemoryPromptFact[];
     includeMemoryContext?: boolean;
     activeCapture?: import('./context-builder.ts').ActiveCapturePromptContext | null;
+    onToken?: (token: string) => void;
   }
 ): Promise<{ reply: string; source: string }> {
   const systemPrompt = buildAssistantSystemPrompt({
@@ -654,6 +663,14 @@ Assistant:`;
     options?.taskMode === 'research' ||
     options?.taskMode === 'analyze';
 
+  if (typeof requestContents === 'string' && options?.onToken) {
+    const { streamFinalReasoning, chunkText } = await import('./perf/stream-reason.ts');
+    const streamed = await streamFinalReasoning(requestContents, options.onToken);
+    if (streamed?.reply) {
+      return { reply: streamed.reply, source: streamed.source };
+    }
+  }
+
   const reply = await generateWithFallback(requestContents, false, {
     operation: 'opportunity_coach_chat',
     thinkingLevel: useDeeperThinking ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
@@ -662,6 +679,10 @@ Assistant:`;
       feature: tracking?.feature || 'ai_chat',
     },
   });
+  if (reply && options?.onToken) {
+    const { chunkText } = await import('./perf/stream-reason.ts');
+    chunkText(reply, options.onToken);
+  }
   if (!reply) {
     const oppTitle = opportunity.title || 'this opportunity';
     const org = opportunity.org ? ` by ${opportunity.org}` : '';
