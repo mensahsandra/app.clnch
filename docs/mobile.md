@@ -26,7 +26,7 @@ EXPO_PUBLIC_GOOGLE_AUTH_ENABLED=false
 
 Use the same public Supabase URL and anon key as the web app (`VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`). Never put the service-role key in the mobile app.
 
-`EXPO_PUBLIC_CLNCH_API_URL` is the deployed CLNCH API, for example the Vercel origin. Extract, confirm, Evaluate fit, and Check deadline call:
+`EXPO_PUBLIC_CLNCH_API_URL` is the deployed CLNCH API. For preview APKs this is `https://app.clnch.tech`. Extract, confirm, Evaluate fit, and Check deadline call:
 
 - `POST /api/opportunities/extract`
 - `POST /api/opportunities/extract/confirm`
@@ -36,13 +36,24 @@ Use the same public Supabase URL and anon key as the web app (`VITE_SUPABASE_URL
 
 Those routes already accept a Supabase Bearer token. Native Android requests usually send no `Origin` header. If you run the Expo web target, add that origin to `CLNCH_MOBILE_ORIGINS`.
 
-In Supabase Auth → URL configuration, add the app redirect:
+In Supabase Auth → URL configuration, add the app redirect. Magic link and Google sign-in both need it:
 
 ```
 clnch://auth/callback
 ```
 
 Google sign-in stays hidden unless `EXPO_PUBLIC_GOOGLE_AUTH_ENABLED=true` and Google is enabled on the same Supabase project.
+
+EAS preview builds read the public client values from the **preview** environment on [expo.dev](https://expo.dev), not from a committed `.env` file:
+
+```
+EXPO_PUBLIC_SUPABASE_URL=
+EXPO_PUBLIC_SUPABASE_ANON_KEY=
+EXPO_PUBLIC_CLNCH_API_URL=https://app.clnch.tech
+EXPO_PUBLIC_GOOGLE_AUTH_ENABLED=false
+```
+
+The Expo project is `@coreaxis-hq/clnch` (`ce3372ee-3315-4340-ad9e-cb17fad748f6`). `EAS_PROJECT_ID` can still override the project ID in `mobile/app.config.ts`.
 
 ## Run locally
 
@@ -68,7 +79,7 @@ npx eas-cli@latest login
 npx eas-cli@latest build -p android --profile preview
 ```
 
-The `preview` profile writes an APK (`android.buildType: apk`). A development client APK uses `--profile development`.
+The `preview` profile writes an APK (`android.buildType: apk`) and uses the EAS `preview` environment. A development client APK uses `--profile development`.
 
 This repository does not run EAS builds until `EXPO_TOKEN` is available.
 
@@ -110,7 +121,7 @@ Root `tsconfig.json` still includes only `src/`, so the Expo app does not enter 
 - Shared images keep the file name and a note that CLNCH did not invent text from the image. There is no image OCR in this phase.
 - Evaluate fit and extraction need the CLNCH API and a signed-in session.
 - iOS is not a Phase 1 target.
-- EAS project ID is optional until the first cloud build.
+- Preview APKs need the EAS `preview` environment variables and the Supabase redirect `clnch://auth/callback`.
 
 ## Credits
 

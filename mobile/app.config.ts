@@ -3,6 +3,7 @@ import type { ExpoConfig } from 'expo/config';
 const config: ExpoConfig = {
   name: 'CLNCH',
   slug: 'clnch',
+  owner: 'coreaxis-hq',
   version: '0.1.0',
   orientation: 'portrait',
   icon: './assets/icon.png',
@@ -57,7 +58,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     eas: {
-      projectId: process.env.EAS_PROJECT_ID || undefined,
+      projectId: process.env.EAS_PROJECT_ID || 'ce3372ee-3315-4340-ad9e-cb17fad748f6',
     },
   },
 };
