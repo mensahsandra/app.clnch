@@ -54,7 +54,15 @@ function sanitizeProps(props?: Record<string, unknown>): Record<string, unknown>
       lowerKey === 'page_content' ||
       lowerKey === 'description' ||
       lowerKey === 'message' ||
-      lowerKey === 'inquiry'
+      lowerKey === 'inquiry' ||
+      lowerKey === 'content' ||
+      lowerKey === 'text' ||
+      lowerKey === 'reply' ||
+      lowerKey === 'email' ||
+      lowerKey === 'full_name' ||
+      lowerKey === 'fullname' ||
+      lowerKey === 'name' ||
+      lowerKey === 'phone'
     ) {
       continue;
     }
@@ -173,7 +181,7 @@ class ClnchAnalytics {
         respect_dnt: true,
         capture_pageview: false,
         capture_pageleave: true,
-        autocapture: true,
+        autocapture: false,
         person_profiles: 'identified_only',
         session_recording: {
           maskAllInputs: true,
@@ -293,10 +301,9 @@ class ClnchAnalytics {
   }
 
   public trackPageView(pathname: string, title?: string): void {
+    void title;
     this.capture('$pageview', {
       pathname,
-      page_title: title,
-      $current_url: typeof window !== 'undefined' ? window.location.href : pathname,
     });
   }
 
