@@ -130,6 +130,8 @@ Grok remains the default for evaluation and summarization. Existing `LLM_PROVIDE
 Provider-specific AI Gateway paths:
 
 - xAI / Grok: `https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/grok/v1/chat/completions`
+- Groq: `https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/groq/chat/completions`
+- OpenRouter: `https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/openrouter/v1/chat/completions`
 - Google AI Studio: `https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/google-ai-studio/...`
 - OpenAI-compat / unified: `https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/compat/chat/completions` with model ids such as `grok/grok-4.7`, `google-ai-studio/gemini-3.8-flash`, `workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast`
 - Newer REST API: `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions`
@@ -150,6 +152,31 @@ ROUTE_SUMMARIZATION=xai:grok-4.7,gemini:gemini-3.8-flash
 `completeJsonWithFallback(request, { task: 'evaluation' })` walks that chain, skips unconfigured providers, and returns the provider/model that actually answered. Evaluations already store `model_provider` and `model_name`.
 
 When `CF_AI_GATEWAY_ENABLED=true`, xAI, Gemini, and Workers AI calls go through the gateway. Direct calls stay the default.
+
+If `ROUTE_EVALUATION` / `ROUTE_SUMMARIZATION` are unset, Grok stays first, Gemini stays the first fallback, then Groq and OpenRouter `:free` extend the chain so Gemini is not a single point of failure.
+
+## Part C — Free fallback providers
+
+CLNCH ports the tested OpenAI-compatible fallback idea to TypeScript. There is no Python runtime.
+
+| Provider | Key | Default model | Notes |
+| --- | --- | --- | --- |
+| Groq | `GROQ_API_KEY` | `openai/gpt-oss-120b` | Skipped when the key is missing |
+| Gemini | `GEMINI_API_KEY` | `gemini-3.8-flash` | Existing provider; still used as evaluation fallback |
+| OpenRouter | `OPENROUTER_API_KEY` | `google/gemma-4-31b-it:free` | Only `:free` models unless `OPENROUTER_ALLOW_PAID=true`. CLNCH never auto-switches to a paid model |
+| BlockRun | none | `nvidia/nemotron-3.5-lightning` | Keyless third party. **Off** unless `LLM_ALLOW_KEYLESS=true` |
+
+Fallback triggers: missing key (skip), network error, HTTP 429/5xx, timeout, empty answer, invalid JSON.
+
+`ROUTE_EXTRACTION` defaults to `groq -> gemini -> openrouter`.
+
+### Free-provider privacy
+
+- **BlockRun** is a keyless third party whose data handling CLNCH has not verified. It stays off by default and is never used for evaluation or form drafts that contain profile data unless `LLM_ALLOW_KEYLESS=true`.
+- **OpenRouter** does not store prompts by default, but free-model upstream providers have their own policies. Some free endpoints may retain or train on prompts. CLNCH sends `provider.data_collection = deny` and keeps the default model on Gemma, whose public notes say Google does not train on those prompts but may retain them. Do not send secrets. Review OpenRouter privacy settings before enabling free models for personal data.
+- Prompts go only to the provider that answers. Gateway logging stays off as described below.
+
+When `CF_AI_GATEWAY_ENABLED=true`, Groq and OpenRouter also have gateway paths. BlockRun has no Cloudflare provider path and stays direct.
 
 ### Privacy
 
@@ -192,6 +219,10 @@ CLOUDFLARE_API_TOKEN=
 WORKERS_AI_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast
 ROUTE_EVALUATION=xai:grok-4.7,gemini:gemini-3.8-flash,workers-ai:@cf/meta/llama-3.3-70b-instruct-fp8-fast
 ROUTE_SUMMARIZATION=xai:grok-4.7,gemini:gemini-3.8-flash
+GROQ_API_KEY=
+OPENROUTER_API_KEY=
+ROUTE_EXTRACTION=groq:openai/gpt-oss-120b,gemini:gemini-3.8-flash,openrouter:google/gemma-4-31b-it:free
+LLM_ALLOW_KEYLESS=false
 ```
 
 `completeJsonWithFallback` remains backward compatible: existing callers that pass only a request still work, and `LLM_PROVIDER` / `LLM_FALLBACK` still choose the default chain.

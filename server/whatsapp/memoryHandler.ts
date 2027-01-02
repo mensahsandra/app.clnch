@@ -639,6 +639,51 @@ export async function processIncomingWhatsAppMessage(
 
   const incomingText = (msg.text || msg.caption || '').trim();
 
+  const confirmMatch = incomingText.match(/^confirm\s+(.{3,400})$/i);
+  if (msg.type === 'text' && confirmMatch) {
+    const reason = confirmMatch[1].trim();
+    const memories = await loadUserMemories();
+    const target = memories[0];
+    if (!target) {
+      return emitReply(
+        formatFourBeatMemoryMessage({
+          acknowledge: 'Nothing to confirm yet.',
+          includePlaneSignature: false,
+          nextStep: 'Share an opportunity link first, then reply CONFIRM and your reason.',
+        }),
+      );
+    }
+    await deps.supabase
+      .from('opportunities')
+      .update({
+        user_reason: reason,
+        tracker_status: 'Interested',
+        status_detail: 'Confirmed from WhatsApp after extraction',
+        last_activity_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', target.id)
+      .eq('user_id', userId);
+    await deps.supabase.from('opportunity_activity').insert({
+      opportunity_id: target.id,
+      user_id: userId,
+      actor: 'user',
+      action: 'confirmed_extraction',
+      evidence: reason,
+    });
+    return emitReply(
+      formatFourBeatMemoryMessage({
+        acknowledge: 'Confirmed.',
+        includePlaneSignature: true,
+        opportunity: target,
+        extraBody: `Saved to Opportunities with your reason: ${reason}`,
+        nextStep: 'Open CLNCH Opportunities to review the suggested fields.',
+      }),
+      undefined,
+      target.id,
+    );
+  }
+
   // 4. Follow-up note editing (preserves immutable original_capture_note!)
   if (msg.type === 'text' && convState.awaitingNoteForId && incomingText) {
     const oppId = convState.awaitingNoteForId;
@@ -891,6 +936,24 @@ export async function processIncomingWhatsAppMessage(
         image_storage_path: imageStoragePath,
         external_message_id: msg.id,
       });
+      try {
+        const { runOpportunityExtraction } = await import('../extraction/run.ts');
+        const extractedDraft = await runOpportunityExtraction({
+          text: [extracted.title, extracted.description, incomingText].filter(Boolean).join('\n'),
+          sourceUrl: sharedUrl || undefined,
+        });
+        await deps.supabase
+          .from('opportunities')
+          .update({
+            suggested_fields: extractedDraft.extraction,
+            deadline_verified: false,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', inserted.id)
+          .eq('user_id', userId);
+      } catch {
+        // Extraction is optional. The capture itself is already stored.
+      }
     }
 
     const confirmedLines = [
@@ -910,7 +973,7 @@ export async function processIncomingWhatsAppMessage(
         opportunity: savedMemory,
         confirmedLines,
         uncertainLines,
-        nextStep: 'Next step: Shall I check the eligibility requirements?',
+        nextStep: 'Suggested tracker fields are unconfirmed. Reply CONFIRM and your reason to add this to Opportunities, or ignore to leave it as a capture only.',
         buttons: [
           { id: `looks_right:${savedMemory.id}`, title: 'Looks right' },
           { id: `edit_note:${savedMemory.id}`, title: 'Edit my note' },

@@ -11,7 +11,12 @@ import {
 } from "./lib/evaluate";
 import { commandIntent, detectFieldsFromText, mergeDetectedFields } from "./lib/formDetect";
 import type { DetectedField } from "./lib/fillGate";
-import { classifyClipboard, classifyImage, classifyScreenCapture } from "./lib/rules";
+import { classifyClipboard, classifyImage, classifyScreenCapture, isOpportunityCapture } from "./lib/rules";
+import {
+  confirmOpportunityDraft,
+  extractOpportunityDraft,
+  type DesktopSuggestion,
+} from "./lib/extract";
 import {
   captureScreenFrame,
   pointerLocation,
@@ -102,6 +107,9 @@ export default function App() {
   const [fillFields, setFillFields] = useState<DetectedField[] | null>(null);
   const [fillPageText, setFillPageText] = useState("");
   const [fillSource, setFillSource] = useState("");
+  const [extractSuggestion, setExtractSuggestion] = useState<DesktopSuggestion | null>(null);
+  const [extractAlreadySaved, setExtractAlreadySaved] = useState(false);
+  const [extracting, setExtracting] = useState(false);
   const stopCaptureRef = useRef(false);
   const runScreenCaptureRef = useRef<(scrollMore: boolean) => Promise<void>>(async () => undefined);
 
@@ -271,6 +279,32 @@ export default function App() {
     };
   }, [openCapture, refreshItems]);
 
+  useEffect(() => {
+    setExtractSuggestion(null);
+    setExtractAlreadySaved(false);
+    if (!pending || !userEmail || !isOpportunityCapture(pending.classification, pending.content)) {
+      return;
+    }
+    let cancelled = false;
+    setExtracting(true);
+    const urlMatch = pending.content.match(/\bhttps?:\/\/[^\s<>"']+/i);
+    void extractOpportunityDraft(pending.content, urlMatch?.[0])
+      .then((result) => {
+        if (cancelled) return;
+        setExtractSuggestion(result.suggestion || null);
+        setExtractAlreadySaved(Boolean(result.alreadySaved));
+      })
+      .catch(() => {
+        if (!cancelled) setExtractSuggestion(null);
+      })
+      .finally(() => {
+        if (!cancelled) setExtracting(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pending, userEmail]);
+
   const handleSave = async (reason: string) => {
     if (!pending) return;
     setSaving(true);
@@ -303,7 +337,17 @@ export default function App() {
       }
       const nextLocal = [stored, ...loadLocalItems().filter((item) => item.id !== stored.id)];
       saveLocalItems(nextLocal);
+      if (extractSuggestion && !extractAlreadySaved && userEmail) {
+        try {
+          await confirmOpportunityDraft(reason, extractSuggestion);
+          setDueSoon(await listDueSoon());
+        } catch {
+          /* tracker confirm is optional if the API is unavailable */
+        }
+      }
       setPending(null);
+      setExtractSuggestion(null);
+      setExtractAlreadySaved(false);
       await refreshItems();
     } catch (err) {
       const nextLocal = [localItem, ...loadLocalItems()];
@@ -708,9 +752,14 @@ export default function App() {
               onSave={(reason) => {
                 void handleSave(reason);
               }}
+              suggestion={extractSuggestion}
+              alreadySaved={extractAlreadySaved}
+              extracting={extracting}
               onSkip={() => {
                 setPending(null);
                 setEvaluationResult(null);
+                setExtractSuggestion(null);
+                setExtractAlreadySaved(false);
                 setError(null);
               }}
             />

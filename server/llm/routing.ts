@@ -1,4 +1,5 @@
 import type { LlmProviderId, LlmRouteHop, LlmTask } from './types.ts';
+import { keylessAllowed } from './openai-compat.ts';
 
 const PROVIDER_ALIASES: Record<string, LlmProviderId> = {
   xai: 'xai',
@@ -9,7 +10,15 @@ const PROVIDER_ALIASES: Record<string, LlmProviderId> = {
   'workers-ai': 'workers-ai',
   workers: 'workers-ai',
   cloudflare: 'workers-ai',
+  groq: 'groq',
+  openrouter: 'openrouter',
+  blockrun: 'blockrun',
 };
+
+const FREE_FALLBACKS: LlmRouteHop[] = [
+  { provider: 'groq', model: 'openai/gpt-oss-120b' },
+  { provider: 'openrouter', model: 'google/gemma-4-31b-it:free' },
+];
 
 export function parseProviderId(value: string | undefined): LlmProviderId | null {
   const normalized = (value || '').trim().toLowerCase();
@@ -32,6 +41,22 @@ export function parseRouteChain(raw: string | undefined): LlmRouteHop[] {
   return hops;
 }
 
+function appendUnique(hops: LlmRouteHop[], extra: LlmRouteHop[]): LlmRouteHop[] {
+  const seen = new Set(hops.map((hop) => hop.provider));
+  const next = [...hops];
+  for (const hop of extra) {
+    if (seen.has(hop.provider)) continue;
+    seen.add(hop.provider);
+    next.push(hop);
+  }
+  return next;
+}
+
+function withOptionalKeyless(hops: LlmRouteHop[], _task: LlmTask): LlmRouteHop[] {
+  if (!keylessAllowed()) return hops.filter((hop) => hop.provider !== 'blockrun');
+  return hops;
+}
+
 export function defaultRouteChain(): LlmRouteHop[] {
   const primary = parseProviderId(process.env.LLM_PROVIDER) || 'xai';
   const fallbackRaw = (process.env.LLM_FALLBACK || (primary === 'xai' ? 'gemini' : 'xai')).trim();
@@ -41,18 +66,35 @@ export function defaultRouteChain(): LlmRouteHop[] {
   return hops;
 }
 
+export function defaultExtractionChain(): LlmRouteHop[] {
+  return [
+    { provider: 'groq', model: 'openai/gpt-oss-120b' },
+    { provider: 'gemini', model: 'gemini-3.8-flash' },
+    { provider: 'openrouter', model: 'google/gemma-4-31b-it:free' },
+  ];
+}
+
 export function resolveTaskRoute(task: LlmTask = 'default'): LlmRouteHop[] {
   const envKey =
     task === 'evaluation'
       ? process.env.ROUTE_EVALUATION
       : task === 'summarization'
         ? process.env.ROUTE_SUMMARIZATION
-        : process.env.ROUTE_DEFAULT;
+        : task === 'extraction'
+          ? process.env.ROUTE_EXTRACTION
+          : process.env.ROUTE_DEFAULT;
   const parsed = parseRouteChain(envKey);
-  if (parsed.length) return parsed;
+  if (parsed.length) return withOptionalKeyless(parsed, task);
+
+  if (task === 'extraction') {
+    return withOptionalKeyless(defaultExtractionChain(), task);
+  }
+
   if (task === 'evaluation' || task === 'summarization') {
     const fallback = parseRouteChain(process.env.ROUTE_DEFAULT);
-    if (fallback.length) return fallback;
+    const base = fallback.length ? fallback : defaultRouteChain();
+    return withOptionalKeyless(appendUnique(base, FREE_FALLBACKS), task);
   }
-  return defaultRouteChain();
+
+  return withOptionalKeyless(appendUnique(defaultRouteChain(), FREE_FALLBACKS), task);
 }

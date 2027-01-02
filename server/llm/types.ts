@@ -1,6 +1,6 @@
-export type LlmProviderId = 'xai' | 'gemini' | 'workers-ai';
+export type LlmProviderId = 'xai' | 'gemini' | 'workers-ai' | 'groq' | 'openrouter' | 'blockrun';
 
-export type LlmTask = 'evaluation' | 'summarization' | 'default';
+export type LlmTask = 'evaluation' | 'summarization' | 'extraction' | 'default';
 
 export interface LlmJsonRequest {
   system: string;
@@ -44,4 +44,5 @@ export interface LlmRouteHop {
 
 export interface CompleteJsonOptions {
   task?: LlmTask;
+  validate?: (text: string) => void;
 }

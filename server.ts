@@ -83,6 +83,10 @@ import {
   handleEvaluateOpportunity,
   handleSaveOpportunityEvaluation,
 } from './server/evaluation/http.ts';
+import {
+  handleConfirmExtractedOpportunity,
+  handleExtractOpportunity,
+} from './server/extraction/http.ts';
 import { handleFormDraft } from './server/forms/http.ts';
 import {
   handleConfirmMemory,
@@ -499,6 +503,7 @@ app.get('/api/health', publicHealthLimiter, async (_req: Request, res: Response)
       memoryLayer: isMemoryLayerConfigured() ? 'mem0' : 'off',
       aiGatewayEnabled: isGatewayEnabled(),
       evaluationRoute: resolveTaskRoute('evaluation'),
+      extractionRoute: resolveTaskRoute('extraction'),
       supabaseConfigured: privilegedSupabaseConfigured || (!isProductionDeployment() && hasAnyUserScopedSupabaseConfig()),
       privilegedSupabaseConfigured,
       posthogConfigured: posthogTelemetry.isConfigured(),
@@ -1149,6 +1154,32 @@ app.post(
       userId: auth.userId!,
       accountId: auth.accountId,
       userProfile: auth.userProfile,
+    });
+  },
+);
+
+app.post(
+  '/api/opportunities/extract',
+  opportunityEvaluateLimiter,
+  async (req: Request, res: Response): Promise<void> => {
+    const auth = await requireAuthenticatedUser(req, res);
+    if (!auth) return;
+    await handleExtractOpportunity(req, res, {
+      userId: auth.userId!,
+      accountId: auth.accountId,
+    });
+  },
+);
+
+app.post(
+  '/api/opportunities/extract/confirm',
+  opportunityEvaluateLimiter,
+  async (req: Request, res: Response): Promise<void> => {
+    const auth = await requireAuthenticatedUser(req, res);
+    if (!auth) return;
+    await handleConfirmExtractedOpportunity(req, res, {
+      userId: auth.userId!,
+      accountId: auth.accountId,
     });
   },
 );
