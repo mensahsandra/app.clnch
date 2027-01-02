@@ -4,6 +4,7 @@ import {
   getPrivilegedSupabaseClient,
 } from '../agent/supabase-client.ts';
 import { routeWebIntelligence } from '../web-intelligence.ts';
+import { readLinkCache, writeLinkCache } from '../perf/link-cache.ts';
 import { validateTargetUrl } from '../web/security.ts';
 import { ExtractionSchemaError } from './schema.ts';
 import { runOpportunityExtraction } from './run.ts';
@@ -86,7 +87,13 @@ export async function handleExtractOpportunity(
       if (!urlCheck.valid) {
         fetchError = urlCheck.error || 'URL is not allowed.';
       } else {
-        try {
+        const cached = await readLinkCache(auth.userId, sourceUrl);
+        if (cached) {
+          content = cached.markdown;
+          retrievedText = cached.markdown;
+          fetched = true;
+        } else {
+          try {
           const retrieved = await routeWebIntelligence({
             url: sourceUrl,
             userId: auth.userId,
@@ -94,16 +101,24 @@ export async function handleExtractOpportunity(
             sessionId: typeof body.sessionId === 'string' ? body.sessionId : `extract_${Date.now()}`,
             feature: 'web_retrieval',
             allowFallback: true,
+            timeoutMs: 8_000,
           });
           if (retrieved.status !== 'failed' && retrieved.content?.trim()) {
             retrievedText = retrieved.content.trim();
             content = retrievedText;
             fetched = true;
+            await writeLinkCache({
+              userId: auth.userId,
+              url: sourceUrl,
+              title: retrieved.title,
+              markdown: retrievedText,
+            });
           } else {
             fetchError = retrieved.error?.message || 'The page could not be retrieved.';
           }
-        } catch (err) {
-          fetchError = err instanceof Error ? err.message : 'The page could not be retrieved.';
+          } catch (err) {
+            fetchError = err instanceof Error ? err.message : 'The page could not be retrieved.';
+          }
         }
       }
     }

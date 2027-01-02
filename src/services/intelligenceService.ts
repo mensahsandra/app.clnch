@@ -335,6 +335,8 @@ export async function executeAgentInquiry(
     parameters?: Record<string, unknown>;
     signal?: AbortSignal;
     onProgress?: (statusText: string) => void;
+    onToken?: (token: string) => void;
+    onAck?: (message: string) => void;
   }
 ): Promise<import('../types/intelligence').AgentInquiryResult> {
   const headers = await getAuthHeaders();
@@ -382,6 +384,10 @@ export async function executeAgentInquiry(
           const payload = JSON.parse(dataMatch[1]);
           if (eventMatch?.[1] === 'progress' && payload?.statusText) {
             context?.onProgress?.(String(payload.statusText));
+          } else if (eventMatch?.[1] === 'ack') {
+            context?.onAck?.(String(payload?.message || 'Working on it.'));
+          } else if (eventMatch?.[1] === 'token' && payload?.token) {
+            context?.onToken?.(String(payload.token));
           } else if (eventMatch?.[1] === 'result') {
             result = payload;
           } else if (eventMatch?.[1] === 'error') {
@@ -391,6 +397,9 @@ export async function executeAgentInquiry(
       }
 
       if (streamError) throw new Error(streamError);
+      if (result?.jobId) {
+        return pollHelperJob(result, headers, context?.signal, context?.onProgress);
+      }
       if (result) return result;
     }
   } catch (err) {
@@ -410,7 +419,59 @@ export async function executeAgentInquiry(
     throw new Error(data.error || `Agent inquiry failed (${response.status})`);
   }
 
-  return response.json();
+  const inquiryResult = await response.json();
+  if (inquiryResult?.jobId) {
+    return pollHelperJob(inquiryResult, headers, context?.signal, context?.onProgress);
+  }
+  return inquiryResult;
+}
+
+async function pollHelperJob(
+  initial: import('../types/intelligence').AgentInquiryResult,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+  onProgress?: (statusText: string) => void,
+): Promise<import('../types/intelligence').AgentInquiryResult> {
+  const jobId = initial.jobId;
+  if (!jobId) return initial;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    onProgress?.(attempt === 0 ? 'Reading the link…' : 'Still reading the link…');
+    const response = await fetch(`/api/agent/jobs/${encodeURIComponent(jobId)}`, { headers, signal });
+    if (!response.ok) break;
+    const data = await response.json();
+    const job = data.job;
+    if (!job) break;
+    if (job.status === 'waiting_on_user' || job.status === 'done') {
+      const extraction = job.result?.extraction;
+      const title = job.result?.title || extraction?.title || 'Link draft';
+      return {
+        ...initial,
+        status: 'WAITING_FOR_APPROVAL',
+        jobStatus: job.status,
+        responseMessage: [
+          `${title}`,
+          `Deadline: ${job.result?.deadline || 'not found'}.`,
+          job.result?.note || 'Nothing was saved.',
+        ].join('\n'),
+        confirmCard: {
+          kind: 'save_opportunity',
+          title,
+          summary: 'Suggested fields are unconfirmed. Add a reason to save.',
+        },
+        needsUserInput: true,
+      };
+    }
+    if (job.status === 'failed') {
+      return {
+        ...initial,
+        status: 'FAILED',
+        jobStatus: job.status,
+        responseMessage: job.error || 'The link could not be read. Paste the text and try again.',
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+  return initial;
 }
 
 // 6b. Contextual Suggestions Control (deterministic, capability-aware, zero LLM calls)

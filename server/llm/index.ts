@@ -96,7 +96,11 @@ export async function completeJsonWithFallback(
       continue;
     }
     try {
-      const completion = await provider.completeJson({ ...request, model: hop.model || request.model });
+      const completion = await provider.completeJson({
+        ...request,
+        model: hop.model || request.model,
+        timeoutMs: options?.timeoutMs ?? request.timeoutMs ?? (options?.task === 'routing' || options?.task === 'extraction' ? 10_000 : request.timeoutMs),
+      });
       options?.validate?.(completion.text);
       return completion;
     } catch (err) {

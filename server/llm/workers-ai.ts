@@ -38,7 +38,7 @@ export class WorkersAiProvider implements LlmProvider {
       throw new LlmProviderError('workers-ai', 'CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID are required');
     }
     const model = (request.model || getWorkersAiModel()).trim();
-    const timeoutMs = request.timeoutMs ?? 45_000;
+    const timeoutMs = request.timeoutMs ?? 10_000;
     const fetchFn = fetchOverride ?? fetch;
     const url = workersAiChatCompletionsUrl();
 

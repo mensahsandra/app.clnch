@@ -128,6 +128,7 @@ export interface AgentInput {
   taskMode?: ClnchTaskMode;
   parameters?: Record<string, unknown>;
   onProgress?: (event: ProgressEvent) => void;
+  onToken?: (token: string) => void;
 }
 
 export interface AgentContext {
@@ -238,6 +239,14 @@ export interface AgentResult {
   progressEvents?: ProgressEvent[];
   updatedOpportunity?: OpportunityContext;
   assessment?: AssessmentResult;
+  helper?: string;
+  helperReason?: string;
+  helperConfidence?: number;
+  pendingHandoffs?: unknown[];
+  confirmCard?: unknown;
+  timings?: { totalMs: number; steps: Array<{ name: string; ms: number }> };
+  jobId?: string;
+  jobStatus?: string;
 }
 
 export interface AgentError {
