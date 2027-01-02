@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { handleOptions, errorResponse, jsonResponse } from "../_shared/ai-provider.ts";
+import { createAiObservationContext } from "../_shared/posthog-ai.ts";
 import { assertNoForgedUserId, requireVerifiedEdgeUser } from "../_shared/auth.ts";
 import {
   buildAssessmentSystemPrompt,
@@ -65,7 +66,11 @@ Deno.serve(async (req: Request) => {
       userProfile,
     });
 
-    const assessment: AssessmentResult = await callAssessment(systemPrompt, 800);
+    const assessment: AssessmentResult = await callAssessment(
+      systemPrompt,
+      800,
+      createAiObservationContext(userId)
+    );
 
     return jsonResponse({ assessment, source: "claude" });
   } catch (error) {

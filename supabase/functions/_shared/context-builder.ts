@@ -1,4 +1,5 @@
 import { callClaude, type AIMessage } from "./ai-provider.ts";
+import type { AiObservationContext } from "./posthog-ai.ts";
 
 export interface OpportunityContext {
   title?: string;
@@ -155,7 +156,8 @@ export function buildAssessmentSystemPrompt(opts: AssessmentSystemPromptOptions)
 export async function callAssistant(
   systemPrompt: string,
   conversation: ConversationMessage[],
-  maxTokens?: number
+  maxTokens?: number,
+  observability?: AiObservationContext
 ): Promise<string> {
   const messages: AIMessage[] = conversation.map((m) => ({
     role: m.role,
@@ -166,6 +168,7 @@ export async function callAssistant(
     system: systemPrompt,
     messages,
     maxTokens: maxTokens ?? 1024,
+    observability,
   });
 
   return result.text;
@@ -181,12 +184,14 @@ export interface AssessmentResult {
 
 export async function callAssessment(
   systemPrompt: string,
-  maxTokens?: number
+  maxTokens?: number,
+  observability?: AiObservationContext
 ): Promise<AssessmentResult> {
   const result = await callClaude({
     system: systemPrompt,
     messages: [{ role: "user", content: "Assess my fit for this opportunity." }],
     maxTokens: maxTokens ?? 800,
+    observability,
   });
 
   const text = result.text.trim();

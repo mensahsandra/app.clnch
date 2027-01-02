@@ -19,6 +19,10 @@ import {
   type UsageFeature,
 } from './usage/index.ts';
 import { redactSecrets } from './web/security.ts';
+import {
+  captureAiGeneration,
+  createAiObservationContext,
+} from './posthog-ai.ts';
 
 export interface StructuredExtraction {
   title: string;
@@ -247,6 +251,9 @@ async function generateWithFallback(
 
   await getActiveAiUsageStore().ensureUsageAccountingReady();
 
+  const observation = createAiObservationContext(
+    meta?.tracking?.distinctId || meta?.tracking?.userId
+  );
   let lastError: unknown;
   let totalAttempts = 0;
 
@@ -254,6 +261,7 @@ async function generateWithFallback(
     for (let attempt = 1; attempt <= 2; attempt++) {
       totalAttempts += 1;
       const callStartedAt = Date.now();
+      const startedAt = performance.now();
       try {
         const response = await ai.models.generateContent({
           model,
@@ -266,6 +274,14 @@ async function generateWithFallback(
 
         const usage = response.usageMetadata;
         const text = response.text?.trim();
+
+        captureAiGeneration({
+          context: observation,
+          model,
+          inputTokens: usage?.promptTokenCount,
+          outputTokens: usage?.candidatesTokenCount,
+          latency: (performance.now() - startedAt) / 1000,
+        });
 
         await emitGeminiUsage({
           tracking: meta?.tracking,
@@ -288,6 +304,12 @@ async function generateWithFallback(
         if (err instanceof UsageStoreUnavailableError) {
           throw err;
         }
+        captureAiGeneration({
+          context: observation,
+          model,
+          latency: (performance.now() - startedAt) / 1000,
+          error: err,
+        });
         lastError = err;
         const status = (err as { status?: number })?.status;
         const errStr = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -1021,4 +1043,3 @@ Return ONLY valid JSON conforming exactly to this schema:
     };
   }
 }
-

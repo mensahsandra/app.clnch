@@ -51,6 +51,11 @@ export default function FastCaptureFAB() {
       const messageContent = parts.join('\n\n') || 'Captured new content into this conversation.';
 
       await appendSessionMessage(data.targetSessionId, 'user', messageContent);
+      analytics.capture('capture_saved', {
+        destination: 'existing_chat',
+        has_link: Boolean(data.link),
+        attachment_count: data.screenshots?.length ?? 0,
+      });
       return { sessionId: data.targetSessionId };
     }
 
@@ -83,6 +88,11 @@ export default function FastCaptureFAB() {
         thumbnailDataUrl: data.screenshotPreviews?.[0],
         threadLabel: result.extraction?.category || result.opportunity?.category,
         createdAt: new Date().toISOString(),
+      });
+      analytics.capture('capture_saved', {
+        destination: 'new_chat',
+        has_link: true,
+        attachment_count: data.screenshots?.length ?? 0,
       });
       return { sessionId: result.sessionId };
     }
@@ -126,6 +136,11 @@ export default function FastCaptureFAB() {
     const messageContent = parts.join('\n\n') || 'Captured item into CLNCH workspace.';
 
     await appendSessionMessage(session.id, 'user', messageContent);
+    analytics.capture('capture_saved', {
+      destination: 'new_chat',
+      has_link: Boolean(data.link),
+      attachment_count: data.screenshots?.length ?? 0,
+    });
 
     const filesToSend = [...(data.attachedFiles || []), ...(data.screenshots || [])].slice(0, 4);
     const attachments = await Promise.all(

@@ -15,6 +15,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useMemory } from '../context/MemoryContext';
+import { analytics } from '../services/analytics';
 
 export default function ImportsPage() {
   const { imports, addImport, commitImportToMemory, deleteImport } = useMemory();
@@ -53,6 +54,7 @@ export default function ImportsPage() {
         status: 'ready',
         extractedText: simulatedText,
       });
+      analytics.capture('document_imported');
 
       setIsUploading(false);
     }, 800);
@@ -227,7 +229,10 @@ export default function ImportsPage() {
 
                 {!selectedRecord.memoryCreated ? (
                   <button
-                    onClick={() => commitImportToMemory(selectedRecord.id)}
+                    onClick={() => {
+                      commitImportToMemory(selectedRecord.id);
+                      analytics.capture('import_committed_to_memory');
+                    }}
                     className="px-4 py-2 bg-burnt-orange text-white rounded-xl text-xs font-semibold hover:bg-burnt-orange/90 transition-colors shadow-xs flex items-center gap-1.5"
                   >
                     <Brain className="w-3.5 h-3.5" />

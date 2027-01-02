@@ -1041,6 +1041,10 @@ export default function UnifiedChatWorkspace({
         fit_rating: result.assessment.fit_rating,
         category: opportunity.category,
       });
+      analytics.capture('fit_assessment_completed', {
+        opportunity_category: opportunity.category,
+        has_deadline: Boolean(opportunity.deadline),
+      });
 
       const sid = resolvedSessionId || activeSession?.id;
       if (sid) {
@@ -1166,6 +1170,13 @@ export default function UnifiedChatWorkspace({
         await saveMessage(confirmMsg);
       }
       analytics.trackResearchEvent('action_approved', { action_type: action.actionType });
+      analytics.capture('prepared_action_approved', {
+        action_type: action.actionType,
+        new_status:
+          action.actionType === 'status_change'
+            ? action.targetPayload?.newStatus || 'in_progress'
+            : undefined,
+      });
       setShowApprovalModal(false);
       setPreparedAction(null);
     } catch (err) {
@@ -1351,6 +1362,7 @@ export default function UnifiedChatWorkspace({
     }
 
     await saveMessage(userMsg);
+    analytics.capture('chat_message_sent', { contains_url: isUrl });
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -1774,6 +1786,9 @@ export default function UnifiedChatWorkspace({
           initialMessage: textToSend,
         });
         await appendSessionMessage(newSess.id, 'user', textToSend);
+        analytics.capture('chat_message_sent', {
+          contains_url: Boolean(textToSend.match(/https?:\/\/[^\s]+/i)),
+        });
 
         loadedTargetRef.current = newSess.id;
         setInternalNewChat(false);

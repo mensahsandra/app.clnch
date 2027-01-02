@@ -135,4 +135,3 @@ export function validateEdgeTargetUrl(rawUrl: string): {
 
   return { valid: true, normalizedUrl: parsed.href };
 }
-

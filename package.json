@@ -30,6 +30,10 @@
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
+    "@opentelemetry/api-logs": "0.217.0",
+    "@opentelemetry/exporter-logs-otlp-http": "0.217.0",
+    "@opentelemetry/resources": "2.0.1",
+    "@opentelemetry/sdk-logs": "0.217.0",
     "@supabase/supabase-js": "^2.116.0",
     "@tailwindcss/vite": "^4.1.14",
     "@types/qrcode": "^1.5.6",

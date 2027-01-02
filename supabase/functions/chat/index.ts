@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { handleOptions, errorResponse, jsonResponse } from "../_shared/ai-provider.ts";
+import { createAiObservationContext } from "../_shared/posthog-ai.ts";
 import { assertNoForgedUserId, requireVerifiedEdgeUser } from "../_shared/auth.ts";
 import {
   buildAssistantSystemPrompt,
@@ -95,7 +96,12 @@ Deno.serve(async (req: Request) => {
       { role: "user", content: body.message },
     ];
 
-    const reply = await callAssistant(systemPrompt, conversation, 1024);
+    const reply = await callAssistant(
+      systemPrompt,
+      conversation,
+      1024,
+      createAiObservationContext(userId)
+    );
 
     return jsonResponse({ reply, source: "claude" });
   } catch (error) {

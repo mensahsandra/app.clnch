@@ -42,6 +42,7 @@ import {
   isGeminiAvailable,
 } from './server/ai-service.ts';
 import type { UserProfileContext, VoiceProfileContext } from './server/context-builder.ts';
+import { emitPostHogLog, shutdownPostHogLogs } from './server/posthog-logs.ts';
 import { ClnchAgent } from './server/agent/agent.ts';
 import { ToolRegistry } from './server/agent/registry.ts';
 import { registerAllClnchTools } from './server/agent/tools/index.ts';
@@ -1028,6 +1029,11 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
     const imageProvenance = extractOpportunityImageProvenance(scraped.metadata);
     const sourceDomain = extractSourceDomain(urlCheck.normalizedUrl);
     console.log(`[CLNCH Pipeline] Success: Extracted "${structured.title}" (${structured.category})`);
+    emitPostHogLog('INFO', 'opportunity_extraction_completed', {
+      route: '/api/extract',
+      outcome: 'success',
+      provider: 'web_retrieval_gemini',
+    });
     res.json({
       ...structured,
       source_domain: sourceDomain || undefined,
@@ -1058,6 +1064,11 @@ app.post('/api/extract', async (req: Request, res: Response): Promise<void> => {
         : undefined,
     });
   } catch (err: unknown) {
+    emitPostHogLog('ERROR', 'opportunity_extraction_completed', {
+      route: '/api/extract',
+      outcome: 'failed',
+      provider: 'web_retrieval_gemini',
+    });
     sendPaidEndpointError(res, err, 'EXTRACTION_FAILED', '[CLNCH Pipeline] Extraction failed:');
   }
 });
@@ -3238,10 +3249,14 @@ async function start() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`CLNCH full-stack server running on http://0.0.0.0:${PORT}`);
+    emitPostHogLog('INFO', 'server_started', {
+      port: PORT,
+      runtime: 'express',
+    });
   });
 
   const handleShutdown = () => {
-    void posthogTelemetry.shutdown().finally(() => {
+    void Promise.all([posthogTelemetry.shutdown(), shutdownPostHogLogs()]).finally(() => {
       process.exit(0);
     });
   };

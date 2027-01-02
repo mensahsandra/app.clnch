@@ -703,6 +703,7 @@ export default function OnboardingWizard() {
         goal_categories_count: finalProfile.goalCategories.length,
         has_cv: Boolean(finalProfile.cvFileName),
       });
+      analytics.capture('onboarding_completed');
 
       navigate('/');
     } finally {

@@ -371,6 +371,10 @@ export default function DiscoverPage() {
       category: item.category,
       is_demo: Boolean(item.isDemo),
     });
+    analytics.capture('opportunity_saved', {
+      opportunity_category: item.category,
+      is_demo: Boolean(item.isDemo),
+    });
     return newOpp;
   };
 
@@ -381,6 +385,10 @@ export default function DiscoverPage() {
     setTrackedMap(updated);
     analytics.trackFeatureUsage('discover', 'pursuit_started', {
       category: item.category,
+    });
+    analytics.capture('opportunity_tracking_started', {
+      opportunity_category: item.category,
+      is_demo: Boolean(item.isDemo),
     });
   };
 
@@ -405,6 +413,9 @@ export default function DiscoverPage() {
       });
       analytics.trackFeatureUsage('discover', 'page_watch_started', {
         category: trackItem.category,
+      });
+      analytics.capture('opportunity_monitor_created', {
+        opportunity_category: trackItem.category,
       });
       setTrackItem(null);
     } catch (err) {
